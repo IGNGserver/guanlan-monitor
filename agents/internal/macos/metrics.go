@@ -158,7 +158,31 @@ func Frequency(channels []FrequencyChannel) *float64 {
 type GPU struct {
 	ID, Name, Class, MemoryKind, Driver string
 	Usage, Frequency, Temperature       *float64
-	MemoryUsed, MemoryTotal             *uint64
+	MemoryUsed, MemoryTotal, MemoryFree *uint64
+	// Board-level telemetry that only some discrete drivers publish. Absent
+	// values stay nil: a zero here would read as a real 0 RPM / 0 W.
+	PowerWatts, FanRPM, FanPercent *float64
+}
+
+// EngineUtilization is the physical engine busy ratio of one GPU over the last
+// hardware window. Media is the video engine (encode and decode share it on
+// every Mac driver that publishes the counter); it is never split into
+// encode/decode, because no driver exposes two counters.
+type EngineUtilization struct {
+	Overall  *float64
+	Graphics *float64
+	Media    *float64
+	Compute  *float64
+	DMA      *float64
+}
+
+// DisplayProfile is the per-display inventory `system_profiler
+// SPDisplaysDataType` publishes. It is the only source for the total VRAM of a
+// discrete AMD/Intel adapter: the driver's PerformanceStatistics exposes used
+// and free bytes, never the installed size.
+type DisplayProfile struct {
+	Model          string
+	VRAMTotalBytes *uint64
 }
 
 // Registry topology paths persist across reboot; numeric registry entry IDs do
@@ -174,6 +198,11 @@ type SMCValue struct {
 }
 type Hardware struct {
 	AppleSilicon                       bool
+	// CPUNominalMHz is the rated frequency sysctl publishes; nil on Apple
+	// silicon, where the value does not exist.
+	CPUNominalMHz                      *float64
+	VirtualMachine                     bool
+	VirtualizationSignals              []string
 	GPUs                               []GPU
 	SMC                                []SMCValue
 	CPUChannels                        []FrequencyChannel

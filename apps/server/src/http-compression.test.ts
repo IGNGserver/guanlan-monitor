@@ -137,9 +137,16 @@ function samplePayload(timestamp: string, overrides: Partial<AgentMetricsPayload
         memoryUsedBytes: 512 * 1024 * 1024,
         memoryTotalBytes: 4 * 1024 * 1024 * 1024,
         temperatureC: 47,
-        driverVersion: "550.90.07"
+        driverVersion: "550.90.07",
+        fanRpm: 900,
+        engines: { overallPercent: 15, graphicsPercent: 12, mediaPercent: 2 }
       }
     ],
+    machine: { virtualMachine: false, appleSilicon: false },
+    metricQuality: {
+      gpuMemory: { state: "direct", source: "IOKit driver allocation counters" },
+      gpuEncode: { state: "unavailable", reason: "媒体引擎只有合计占用（IOReport Video Busy）" }
+    },
     fans: [
       {
         id: "fan1",
@@ -304,7 +311,9 @@ test("gzip ingest, liveWanted signaling, inventory delta hydration, ETag 304, gz
           utilizationPercent: 42,
           memoryUsedBytes: 768 * 1024 * 1024,
           memoryTotalBytes: 4 * 1024 * 1024 * 1024,
-          temperatureC: 55
+          temperatureC: 55,
+          fanRpm: 900,
+          engines: { overallPercent: 15, graphicsPercent: 12, mediaPercent: 2 }
         }
       ],
       sensorBackends: undefined
@@ -407,6 +416,20 @@ test("gzip ingest, liveWanted signaling, inventory delta hydration, ETag 304, gz
     assert.equal(fullMetricsJson.latest.networkInterfaces[0].macAddress, "00:11:22:33:44:55");
     assert.equal(fullMetricsJson.latest.gpus[0].driverVersion, "550.90.07");
     assert.equal(fullMetricsJson.latest.sensorBackends.length, 1);
+    // Provenance and machine profile travel with `latest`: the console needs
+    // them to explain every unavailable metric instead of printing a key list.
+    // Side-car metadata: it must not live inside `latest`, because the Hub's
+    // rollback contract compares `latest` against what an older Hub renders
+    // from the same payload.
+    assert.equal(fullMetricsJson.latest.machine, undefined);
+    assert.equal(fullMetricsJson.latest.metricQuality, undefined);
+    assert.equal(fullMetricsJson.provenance.machine.virtualMachine, false);
+    assert.equal(fullMetricsJson.provenance.metricQuality.gpuEncode.state, "unavailable");
+    assert.match(fullMetricsJson.provenance.metricQuality.gpuEncode.reason, /合计/);
+    // Payload arrays pass through an older Hub unchanged, so GPU additions may
+    // stay inside `latest.gpus`.
+    assert.equal(fullMetricsJson.latest.gpus[0].engines.mediaPercent, 2);
+    assert.equal(fullMetricsJson.latest.gpus[0].fanRpm, 900);
 
     // 7. Incremental metrics query (?since=t2) returns only t3 while preserving availableMetrics and latest
     const deltaMetricsRes = await app.inject({

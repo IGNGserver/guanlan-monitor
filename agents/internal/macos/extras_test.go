@@ -321,3 +321,114 @@ func TestPressureNames(t *testing.T) {
 		t.Fatal("memory pressure mapping")
 	}
 }
+
+func TestParseDisplayProfileParsesVRAMBudgets(t *testing.T) {
+	raw := []byte(`{"SPDisplaysDataType":[
+		{"_name":"AMD Radeon RX 580","sppci_model":"AMD Radeon RX 580","spdisplays_vram":"8 GB"},
+		{"_name":"Intel UHD 630","sppci_model":"Intel UHD Graphics 630","spdisplays_vram":"1536 MB"},
+		{"_name":"Apple M2","sppci_model":"Apple M2"}]}`)
+	profiles := ParseDisplayProfile(raw)
+	if len(profiles) != 3 {
+		t.Fatalf("profiles=%v", profiles)
+	}
+	if profiles[0].VRAMTotalBytes == nil || *profiles[0].VRAMTotalBytes != 8*1024*1024*1024 {
+		t.Fatalf("8 GB not decoded: %+v", profiles[0])
+	}
+	if profiles[1].VRAMTotalBytes == nil || *profiles[1].VRAMTotalBytes != 1536*1024*1024 {
+		t.Fatalf("1536 MB not decoded: %+v", profiles[1])
+	}
+	if profiles[2].VRAMTotalBytes != nil {
+		t.Fatalf("unified memory invented a VRAM budget: %+v", profiles[2])
+	}
+	if ParseDisplayProfile([]byte("not json")) != nil || ParseDisplayProfile([]byte("{}")) == nil {
+		t.Fatal("garbage or empty report should yield an empty profile list")
+	}
+}
+
+func TestParseKextVersionsReadsBundleVersions(t *testing.T) {
+	raw := []byte(`  143    0 0xffffff7f80f93000 0x3f6088   0x3f6088   com.apple.kext.AMDRadeonX4000 (7.0.1) 5D0B64FE-9944-3382-A0FA-26D1CAC4BC01 <142 103 87>
+  103   14 0xffffff7f959cd000 0x2e24a    0x2e24a    com.apple.iokit.IOGraphicsFamily (600) 74AA6483-8AB4-3A94-8143-5E306C16D7DA <19 9 7>
+unparseable line`)
+	versions := ParseKextVersions(raw)
+	if versions["com.apple.kext.AMDRadeonX4000"] != "7.0.1" || versions["com.apple.iokit.IOGraphicsFamily"] != "600" {
+		t.Fatalf("versions=%v", versions)
+	}
+	if len(versions) != 2 {
+		t.Fatalf("unexpected extra versions: %v", versions)
+	}
+}
+
+func TestEngineBusyRatiosRejectInconsistentCounters(t *testing.T) {
+	// Real AMD channel names: "3d Busy"/"3d total time", video shares one counter.
+	channels := []EngineChannel{
+		{Name: "Overall GPU Busy", Value: 1539636004}, {Name: "Overall GPU total time", Value: 2000493484},
+		{Name: "3d Busy", Value: 1341931703}, {Name: "3d total time", Value: 2000493511},
+		{Name: "Video Busy", Value: 89159336}, {Name: "Video total time", Value: 2000493675},
+		{Name: "Compute Busy", Value: 0}, {Name: "Compute total time", Value: 0},
+	}
+	util := EngineBusyRatios(channels)
+	if util.Overall == nil || math.Abs(*util.Overall-76.96) > 0.1 {
+		t.Fatalf("overall=%v", util.Overall)
+	}
+	if util.Media == nil || math.Abs(*util.Media-4.46) > 0.1 {
+		t.Fatalf("media=%v", util.Media)
+	}
+	if util.Graphics == nil || util.DMA != nil {
+		t.Fatal("missing pair should not be invented")
+	}
+	if util.Compute != nil {
+		t.Fatal("zero total time reported as an engine")
+	}
+	// Busy time outside the window means the counter reset mid-window.
+	reset := EngineBusyRatios([]EngineChannel{{Name: "Overall GPU Busy", Value: 50}, {Name: "Overall GPU total time", Value: 10}})
+	if reset.Overall != nil {
+		t.Fatal("reset counter produced a ratio")
+	}
+	// An all-idle window is a valid zero, not a missing engine.
+	idle := EngineBusyRatios([]EngineChannel{{Name: "Video Busy", Value: 0}, {Name: "Video total time", Value: 2000}})
+	if idle.Media == nil || *idle.Media != 0 {
+		t.Fatalf("idle media=%v", idle.Media)
+	}
+}
+
+func TestParseEngineReportDropsInvalidChannels(t *testing.T) {
+	raw := []byte(`{"Seconds":2,"Channels":[{"Name":"Overall GPU Busy","Value":10},{"Name":"","Value":5},{"Name":"Overall GPU total time","Value":-1}]}`)
+	report, err := ParseEngineReport(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Channels) != 1 || report.Channels[0].Name != "Overall GPU Busy" || report.Seconds != 2 {
+		t.Fatalf("report=%+v", report)
+	}
+	if _, err := ParseEngineReport([]byte("nope")); err == nil {
+		t.Fatal("garbage accepted")
+	}
+	empty, err := ParseEngineReport([]byte(`{"Error":"IOReport baseline warming or wake gap"}`))
+	if err != nil || len(empty.Channels) != 0 || empty.Error == "" {
+		t.Fatalf("empty report=%+v err=%v", empty, err)
+	}
+}
+
+func TestGPUUsageComesFromPerformanceStateResidency(t *testing.T) {
+	// Apple silicon publishes P-states plus an idle state on the GPUPH channel.
+	channels := []FrequencyChannel{{Name: "GPUPH", States: []State{{Name: "OFF", Residency: 750}, {Name: "P1", Residency: 200}, {Name: "P2", Residency: 50}}}}
+	usage := GPUUsage(channels)
+	if usage == nil || *usage != 25 {
+		t.Fatalf("usage=%v", usage)
+	}
+	// An idle-only window is a real 0%, not a missing sample.
+	idle := GPUUsage([]FrequencyChannel{{Name: "GPUPH", States: []State{{Name: "OFF", Residency: 100}}}})
+	if idle == nil || *idle != 0 {
+		t.Fatalf("idle usage=%v", idle)
+	}
+	// Unknown state names are unavailable instead of being guessed.
+	if GPUUsage([]FrequencyChannel{{Name: "GPUPH", States: []State{{Name: "mystery", Residency: 5}}}}) != nil {
+		t.Fatal("unrecognised states produced a ratio")
+	}
+	if GPUUsage([]FrequencyChannel{{Name: "GPUPH", States: []State{{Name: "OFF", Residency: -1}}}}) != nil {
+		t.Fatal("negative residency produced a ratio")
+	}
+	if GPUUsage(nil) != nil {
+		t.Fatal("no channels produced a ratio")
+	}
+}

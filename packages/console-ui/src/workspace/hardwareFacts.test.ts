@@ -71,3 +71,40 @@ test("unit boundary rounding never emits 1024.0 KB, 1000.0 Mbps, 1 小时 60 分
   assert.equal(describeBattery({ observedAt, source: "x", chargePercent: 60, charging: true, timeRemainingMinutes: 119.6 }), "60% · 充电中 · 充满还需 2 小时 0 分");
   assert.equal(describeBattery({ observedAt, source: "x", chargePercent: 60, charging: false, externalPower: false, timeRemainingMinutes: -1 }), "60% · 放电中");
 });
+
+test("GPU engine and fan facts are described when the driver publishes them", () => {
+  const rows = extraHardwareRows(latest({
+    gpus: [{
+      id: "gpu-0", name: "AMD Radeon RX 580", utilizationPercent: 21,
+      memoryUsedBytes: 2 * 1024 ** 3, memoryTotalBytes: 8 * 1024 ** 3,
+      engines: { overallPercent: 21.4, graphicsPercent: 18.2, mediaPercent: 4.6, computePercent: 0, dmaPercent: 3.1 },
+      fanRpm: 1722, fanPercent: 50
+    }]
+  }), { cpuBaseFrequencyMHz: 2420 });
+  const facts = Object.fromEntries(rows.map((row) => [row.label, row.value]));
+  assert.equal(facts["标称主频"], "2.42 GHz 标称");
+  assert.equal(facts["GPU 引擎"], "总 21% / 3D 18% / 媒体 5%（编解码合计） / 计算 0% / DMA 3%");
+  assert.equal(facts["GPU 风扇"], "1722 RPM（50%）");
+});
+
+test("absent GPU engines and fans produce no rows rather than a placeholder", () => {
+  const rows = extraHardwareRows(latest({
+    gpus: [{ id: "gpu-0", name: "Apple M2", utilizationPercent: 4, memoryUsedBytes: 1, memoryTotalBytes: 0 }]
+  }));
+  const labels = rows.map((row) => row.label);
+  assert.equal(labels.includes("GPU 引擎"), false);
+  assert.equal(labels.includes("GPU 风扇"), false);
+  assert.equal(labels.includes("标称主频"), false);
+});
+
+test("failed sensor backends are listed with the collector's own reason", () => {
+  const rows = extraHardwareRows(latest({
+    sensorBackends: [
+      { id: "darwin-iokit", label: "IOKit GPU", ok: true },
+      { id: "darwin-ioreport", label: "IOReport CPU 频率", ok: false, detail: "IOReport CPU states unavailable" }
+    ]
+  }));
+  const facts = Object.fromEntries(rows.map((row) => [row.label, row.value]));
+  assert.equal(facts["采集后端异常"], "IOReport CPU 频率：IOReport CPU states unavailable");
+  assert.deepEqual(extraHardwareRows(latest({ sensorBackends: [{ id: "darwin-mach", label: "Mach", ok: true }] })), []);
+});

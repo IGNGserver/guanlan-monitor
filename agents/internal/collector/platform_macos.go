@@ -30,6 +30,10 @@ func collectDarwinHardwareSensors() hardwareSensorMetrics {
 		{ID: "darwin-iokit", Label: "IOKit GPU", OK: readings.GPUError == "", Detail: readings.GPUError},
 		{ID: "darwin-ioreport", Label: "IOReport CPU frequency", OK: false, Detail: "无明确频率标签或等待首个采样窗口"},
 	}
+	// Machine profile: a metric that is missing because the host has no such
+	// hardware must not be reported with the generic "counter unreadable".
+	result.machine = darwinMachineProfile(readings)
+	result.cpuNominalFrequencyMHz = readings.CPUNominalMHz
 	result.cpuFrequencyMHz = macos.Frequency(readings.CPUChannels)
 	if result.cpuFrequencyMHz != nil {
 		result.sensorBackends[2].OK = true
@@ -40,6 +44,11 @@ func collectDarwinHardwareSensors() hardwareSensorMetrics {
 	}
 	for _, entry := range readings.GPUs {
 		gpu := gpuDeviceStats{ID: entry.ID, Name: entry.Name, MemoryKind: entry.MemoryKind, Integrated: entry.MemoryKind == "shared" || entry.MemoryKind == "unified", FrequencyMHz: entry.Frequency, TemperatureC: entry.Temperature, TemperatureSource: "IOKit", DriverVersion: entry.Driver}
+		if entry.FanRPM != nil {
+			value := int(*entry.FanRPM)
+			gpu.FanRPM = &value
+		}
+		gpu.FanPercent = entry.FanPercent
 		if entry.Usage != nil {
 			gpu.UtilizationPercent = *entry.Usage
 			gpu.utilizationObserved = true
@@ -219,6 +228,10 @@ func applyDarwinMetricQuality(payload *metricsPayload, maxHardwareAge time.Durat
 	if payload.CPUFrequencyMHz != nil {
 		q := quality["cpuFrequency"]
 		q.State = "derived"
+		if payload.CPUFrequencySource == "powermetrics" {
+			q.Source = "powermetrics average frequency (root)"
+			q.Reason = "窗口平均频率，来自 root powermetrics 采样"
+		}
 		quality["cpuFrequency"] = q
 	}
 	set("cpuTemperature", payload.CPUTemperatureC != nil, "AppleSMC TCAD")
@@ -306,14 +319,14 @@ func applyDarwinMetricQuality(payload *metricsPayload, maxHardwareAge time.Durat
 		driver = driver || gpu.DriverVersion != ""
 	}
 	set("gpuUsage", usage, "IOKit PerformanceStatistics")
-	set("gpuMemory", memory, "driver allocation counters")
+	set("gpuMemory", memory, "IOKit driver allocation counters + display VRAM inventory")
 	set("gpuFrequency", frequency, "IOKit Core Clock / IOReport GPU performance states")
 	set("gpuTemperature", temperature, "IOKit GPU temperature / Apple HID GPU sensors")
-	set("gpuDriverInfo", driver, "driver version")
+	set("gpuDriverInfo", driver, "Apple graphics kext identifier and version")
 	set("gpuEncode", false, "no encoder counter")
 	set("gpuDecode", false, "no decoder counter")
-	set("temperatureSources", len(payload.TemperatureSensors) > 0, "AppleSMC / Apple HID / SMART")
-	set("fanRpm", len(payload.Fans) > 0, "AppleSMC F<n>Ac")
+	set("temperatureSources", len(payload.TemperatureSensors) > 0, "AppleSMC / Apple HID / IOKit GPU / SMART")
+	set("fanRpm", len(payload.Fans) > 0, "AppleSMC F<n>Ac / IOKit GPU tachometer")
 	mode := false
 	for _, fan := range payload.Fans {
 		mode = mode || fan.ControlMode != ""
@@ -322,8 +335,11 @@ func applyDarwinMetricQuality(payload *metricsPayload, maxHardwareAge time.Durat
 	for _, key := range []string{"fanTargetTemperature", "fanPwm"} {
 		quality[key] = metricQuality{State: "not_applicable", Reason: "no supported read-only mapping"}
 	}
-	set("fanChannelState", len(payload.Fans) > 0, "AppleSMC observation")
-	set("fanNote", len(payload.Fans) > 0, "user configuration")
+	set("fanChannelState", len(payload.Fans) > 0, "AppleSMC / IOKit GPU observation")
+	// fanNote is user data owned by the Hub, not a hardware reading. Gating it
+	// on the presence of a hardware fan (the old behaviour) marked a per-device
+	// user note unavailable on every fanless or virtual machine.
+	set("fanNote", true, "user configuration")
 	hardwareKeys := []string{"cpuFrequency", "cpuTemperature", "gpuUsage", "gpuMemory", "gpuFrequency", "gpuTemperature", "gpuDriverInfo", "temperatureSources", "fanRpm", "fanControl", "fanChannelState"}
 	sampledAt, err := time.Parse(time.RFC3339, payload.HardwareSampledAt)
 	for _, key := range hardwareKeys {
@@ -335,6 +351,7 @@ func applyDarwinMetricQuality(payload *metricsPayload, maxHardwareAge time.Durat
 		}
 		quality[key] = q
 	}
+	applyDarwinUnavailableReasons(quality, payload)
 	payload.MetricQuality = quality
 	for _, key := range payload.UnavailableMetrics {
 		q := quality[key]
@@ -349,4 +366,70 @@ func applyDarwinMetricQuality(payload *metricsPayload, maxHardwareAge time.Durat
 		}
 	}
 	payload.UnavailableMetrics = uniqueStrings(payload.UnavailableMetrics)
+}
+
+// darwinMachineProfile records what the host actually exposes, so an
+// unavailable metric can name the cause instead of reporting a generic
+// sampling failure. A virtual machine looks like a Mac from the outside while
+// missing every SMC sensor; that distinction has to survive into the UI.
+func darwinMachineProfile(readings macos.Hardware) *machineProfile {
+	profile := &machineProfile{
+		VirtualMachine:        readings.VirtualMachine,
+		VirtualizationSignals: readings.VirtualizationSignals,
+		AppleSilicon:          readings.AppleSilicon,
+		SMCKeys:               len(readings.SMC),
+	}
+	for _, entry := range readings.SMC {
+		if len(entry.Key) == 0 {
+			continue
+		}
+		if entry.Key[0] == 'T' {
+			profile.SMCTemperatureSensors++
+		}
+		if len(entry.Key) == 4 && entry.Key[0] == 'F' && entry.Key[2:] == "Ac" {
+			profile.SMCFans++
+		}
+	}
+	return profile
+}
+
+// applyDarwinUnavailableReasons names why a metric has no reading. Three
+// causes are actionable for a user and must not be collapsed into one line:
+// the platform has no such concept, this machine's hardware does not expose
+// it, and the value would need a privilege the agent does not have.
+func applyDarwinUnavailableReasons(quality map[string]metricQuality, payload *metricsPayload) {
+	virtualMachine := payload.Machine != nil && payload.Machine.VirtualMachine
+	smcFans := payload.Machine != nil && payload.Machine.SMCFans > 0
+	reason := func(key, text string) {
+		entry := quality[key]
+		if entry.State != "unavailable" && entry.State != "not_applicable" {
+			return
+		}
+		entry.Reason = text
+		quality[key] = entry
+	}
+	if virtualMachine {
+		reason("cpuTemperature", "虚拟机：宿主没有向客户机暴露 SMC/片上温度传感器")
+		reason("temperatureSources", "虚拟机：SMC/HID 均未暴露温度传感器")
+		reason("fanRpm", "虚拟机：没有 SMC 风扇键，显卡驱动也没有转速遥测")
+		reason("fanChannelState", "虚拟机：没有 SMC 风扇通道")
+		reason("diskHealth", "虚拟机：虚拟磁盘不提供 SMART 数据")
+		reason("cpuFrequency", "虚拟机：没有 IOReport CPU 频率组；Intel 实时频率需要宿主 powermetrics")
+	} else {
+		reason("cpuTemperature", "SMC/HID 未暴露 CPU 温度键")
+		reason("temperatureSources", "本机 SMC/HID/IOKit GPU 均未暴露温度传感器")
+		reason("fanRpm", "SMC 未暴露风扇转速键，显卡驱动也没有转速遥测")
+		reason("fanChannelState", "SMC 未暴露风扇通道")
+		reason("diskHealth", "磁盘未暴露可读的 NVMe/ATA SMART 数据")
+		reason("cpuFrequency", "本机无 IOReport CPU 频率组；Intel 实时频率只能由 root powermetrics 提供")
+	}
+	if !smcFans {
+		reason("fanControl", "风扇控制模式来自 SMC F<n>Md；本机没有可读的 SMC 风扇（只读采集，不写 SMC）")
+	}
+	reason("gpuMemory", "显卡驱动未提供显存分配计数，显示清单也没有 VRAM 总量")
+	reason("gpuDriverInfo", "GPU 驱动没有暴露 kext 标识")
+	// The video engine always publishes one combined busy counter. Reporting it
+	// twice as encode and decode utilization would be a fabricated split.
+	reason("gpuEncode", "媒体引擎只有合计占用（IOReport Video Busy），无法拆成编码利用率")
+	reason("gpuDecode", "媒体引擎只有合计占用（IOReport Video Busy），无法拆成解码利用率")
 }

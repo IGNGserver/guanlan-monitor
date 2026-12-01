@@ -33,6 +33,7 @@ import {
 import { Button, Icon, StatusDot } from "../ui";
 import { DeviceChartCells, type DeviceChartContext, type DeviceSectionControls } from "./deviceCharts";
 import { describeIssue, evaluateDevice, metricTone } from "../health";
+import { describeUnavailableGroups, groupUnavailableMetrics } from "../unavailableMetrics";
 import { CapacityBar } from "../charts";
 import { DeviceKpiStrip, capacityCaption, shareOf } from "./DeviceKpiStrip";
 import { LiveTopicPanel, useLiveCapabilities } from "./LiveDevicePanel";
@@ -258,6 +259,10 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
         ? "range"
         : "none";
   const latest = metrics?.latest;
+  // Grouping is a handful of set lookups per render; a hook here would run
+  // after the page's early returns, so it is deliberately plain computation.
+  const provenance = metrics?.provenance;
+  const unavailableGroups = groupUnavailableMetrics(selectedDevice.unavailableMetrics, provenance?.metricQuality, provenance?.machine, formatMetricKeyLabel);
   const series = metrics?.series;
   const metricUnavailable = (key: DeviceMetricKey) => isMetricUnavailable(selectedDevice, key, latest);
   const enabledDeviceIds = metrics?.enabledDeviceIds;
@@ -340,6 +345,7 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
   const chartContext: DeviceChartContext = {
     device: selectedDevice,
     filteredLatest,
+    provenance,
     series,
     unavailable: metricUnavailable,
     hasInstanceConfiguration,
@@ -713,7 +719,16 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
         const tone = selectedDevice.status === "online" ? metricTone(reading, healthThresholds[metric]) : "normal";
         return <div key={key} className={`is-${tone}`}><span>{label}</span><strong>{touchPercent(selectedDevice, key, value)}</strong><CapacityBar percent={reading} tone={tone} marks={healthThresholds[metric]} size="sm" /><small>最近一次上报</small></div>;
       })}</div>}
-      {selectedDevice.unavailableMetrics?.length ? <div className="workspace-inline-note" role="status"><Icon name="about" size={15} />本机不适用指标：{selectedDevice.unavailableMetrics.map(formatMetricKeyLabel).join("、")}；对应图表会留空而不是估算。</div> : null}
+      {unavailableGroups.length ? <div className="workspace-inline-note" role="status">
+        <Icon name="about" size={15} />
+        <span>
+          本机不适用指标 —— {unavailableGroups.map((group, groupIndex) => <span key={group.id}>
+            {groupIndex > 0 ? " · " : null}
+            <strong>{group.label}</strong>：{group.items.map((item, itemIndex) => <span key={item.key} title={item.reason ?? undefined}>{item.label}{itemIndex === group.items.length - 1 ? "" : "、"}</span>)}
+          </span>)}；对应图表会留空而不是估算。
+          {unavailableGroups.some((group) => group.id === "machine" && provenance?.machine?.virtualMachine) ? " 本机是虚拟机，宿主没有向客户机暴露这些传感器。" : null}
+        </span>
+      </div> : null}
 
       {/* The same verdict the overview lists, on the machine it is about. Offline
           is already the state banner below, so only resource issues show here. */}

@@ -96,6 +96,24 @@ static NSNumber *number(id value,double min,double max) {
     if (![value isKindOfClass:[NSNumber class]]) return nil;
     double n=[value doubleValue]; return isfinite(n) && n>=min && n<=max ? value : nil;
 }
+// Likely-virtual-machine signals. A VM still reports a Mac model identifier and
+// an "Unknown" CPU name, so the guest must be recognised structurally (virtio
+// devices) instead of from the marketing model.
+static BOOL serviceClassExists(const char *className) {
+    io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching(className));
+    if (!service) return NO;
+    IOObjectRelease(service);
+    return YES;
+}
+static NSArray *virtualizationSignals(void) {
+    NSMutableArray *signals=[NSMutableArray array];
+    for (NSString *className in @[@"AppleVirtIOBlockStorageDevice",@"AppleVirtIOBalloon",@"AppleVirtIONetworkDevice"]) {
+        if (serviceClassExists(className.UTF8String)) [signals addObject:className];
+    }
+    int present=0; size_t size=sizeof(present);
+    if (!sysctlbyname("kern.hv_vmm_present",&present,&size,NULL,0) && present==1) [signals addObject:@"kern.hv_vmm_present"];
+    return signals;
+}
 static NSArray *readGPUs(NSMutableDictionary *report) {
     NSMutableArray *gpus=[NSMutableArray array]; io_iterator_t iterator=0;
     if (IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("IOAccelerator"),&iterator)!=KERN_SUCCESS) { report[@"GPUError"]=@"IOAccelerator unavailable"; return gpus; }
@@ -117,10 +135,27 @@ static NSArray *readGPUs(NSMutableDictionary *report) {
             if (usage) gpu[@"Usage"]=usage;
             NSNumber *clock=number(stats[@"Core Clock(MHz)"],1,10000); if (clock) gpu[@"Frequency"]=clock;
             NSNumber *temperature=number(stats[@"Temperature(C)"],1,125); if (temperature) gpu[@"Temperature"]=temperature;
-            // These are allocation counters, never total machine RAM. No made-up
+            // Driver identity: macOS ships the graphics driver with the OS, so
+            // there is no vendor build number. The bundle identifier and the
+            // accelerator class are the only stable, comparable facts.
+            NSString *bundle=[p[@"CFBundleIdentifierKernel"] isKindOfClass:[NSString class]] ? p[@"CFBundleIdentifierKernel"]
+                : ([p[@"CFBundleIdentifier"] isKindOfClass:[NSString class]] ? p[@"CFBundleIdentifier"]
+                : ([p[@"IOGLBundleName"] isKindOfClass:[NSString class]] ? p[@"IOGLBundleName"] : nil));
+            if (bundle) gpu[@"Driver"]=bundle;
+            // Allocation counters, never total machine RAM. Drivers disagree on
+            // the key names: Intel iGPU drivers publish vramUsedBytes, AMD
+            // publishes inUseVidMemoryBytes plus vramFreeBytes. No made-up
             // "VRAM total" for unified memory when a driver supplies no budget.
-            NSNumber *used=number(stats[@"vramUsedBytes"],0,1e15); if (used) gpu[@"MemoryUsed"]=used;
+            NSNumber *used=number(stats[@"vramUsedBytes"],0,1e15) ?: number(stats[@"inUseVidMemoryBytes"],0,1e15);
+            if (used) gpu[@"MemoryUsed"]=used;
+            NSNumber *free=number(stats[@"vramFreeBytes"],0,1e15); if (free) gpu[@"MemoryFree"]=free;
             NSNumber *total=number(stats[@"vramTotalBytes"],1,1e15); if (total && !integrated) { gpu[@"MemoryTotal"]=total; gpu[@"MemoryKind"]=@"dedicated"; }
+            else if (!integrated && !unified && (used || free)) gpu[@"MemoryKind"]=@"dedicated";
+            // Board-level telemetry some discrete drivers publish. GPU power is
+            // the total board power, not the whole-system input power.
+            NSNumber *power=number(stats[@"Total Power(W)"],0,2000); if (power) gpu[@"PowerWatts"]=power;
+            NSNumber *fanRPM=number(stats[@"Fan Speed(RPM)"],0,60000); if (fanRPM) gpu[@"FanRPM"]=fanRPM;
+            NSNumber *fanPercent=number(stats[@"Fan Speed(%)"],0,100); if (fanPercent) gpu[@"FanPercent"]=fanPercent;
             [gpus addObject:gpu]; CFRelease(properties);
         }
         IOObjectRelease(service);
@@ -222,6 +257,13 @@ char *guanlan_hardware(void) {
         sysctlbyname("hw.optional.arm64",&arm64,&size,NULL,0);
         // A C comparison boxes as a number (0/1), not a JSON boolean.
         report[@"AppleSilicon"]=arm64==1 ? @YES : @NO;
+        // Rated frequency. Intel Macs and VMs publish it; it is a static label,
+        // never a live clock, so it travels as a hardware fact.
+        uint64_t cpuFrequency=0; size_t frequencySize=sizeof(cpuFrequency);
+        if (!sysctlbyname("hw.cpufrequency",&cpuFrequency,&frequencySize,NULL,0) && cpuFrequency>0) report[@"CPUNominalMHz"]=@(cpuFrequency/1000000.0);
+        NSArray *signals=virtualizationSignals();
+        report[@"VirtualMachine"]=signals.count ? @YES : @NO;
+        report[@"VirtualizationSignals"]=signals;
         report[@"GPUs"]=readGPUs(report); report[@"SMC"]=readSMC(report);
         report[@"CPUChannels"]=readFrequency(report);
         return jsonCopy(report);

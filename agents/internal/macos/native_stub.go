@@ -34,6 +34,15 @@ func ReadPowerSources() (PowerSourcesReport, error) {
 func ReadMemoryProfile() (MemoryHardware, error) {
 	return MemoryHardware{}, errors.New("Darwin native collector requires macOS and cgo")
 }
+func ReadDisplayProfile() ([]DisplayProfile, error) {
+	return nil, errors.New("Darwin native collector requires macOS and cgo")
+}
+func ReadKextVersions() (map[string]string, error) {
+	return nil, errors.New("Darwin native collector requires macOS and cgo")
+}
+func ReadGPUEngines() (EngineReport, bool, error) {
+	return EngineReport{}, false, errors.New("Darwin native collector requires macOS and cgo")
+}
 func ReadGPUClientTime() (map[int32]uint64, bool, error) {
 	return nil, false, errors.New("Darwin native collector requires macOS and cgo")
 }

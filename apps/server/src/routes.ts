@@ -496,6 +496,14 @@ export async function registerRoutes(
         enabledDeviceIds: metricConfig.enabledDeviceIds ?? {},
         instanceMetricConfig: metricConfig.instanceMetricConfig ?? {},
         availableMetrics,
+        // Side-car metadata: an older Hub serving the same payload cannot
+        // reproduce a field that was never part of the snapshot, and the
+        // rollback acceptance check compares `latest` byte for byte.
+        provenance: {
+          cpuBaseFrequencyMHz: latest.cpuBaseFrequencyMHz ?? null,
+          machine: latest.machine ?? null,
+          metricQuality: latest.metricQuality ?? {}
+        },
         latest: {
           hardwareSampledAt: latest.hardwareSampledAt ?? null,
           cpuTemperatureSampledAt: latest.cpuTemperatureSampledAt ?? null,
