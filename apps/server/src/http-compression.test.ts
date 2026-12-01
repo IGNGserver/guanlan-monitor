@@ -418,9 +418,16 @@ test("gzip ingest, liveWanted signaling, inventory delta hydration, ETag 304, gz
     assert.equal(fullMetricsJson.latest.sensorBackends.length, 1);
     // Provenance and machine profile travel with `latest`: the console needs
     // them to explain every unavailable metric instead of printing a key list.
-    assert.equal(fullMetricsJson.latest.machine.virtualMachine, false);
-    assert.equal(fullMetricsJson.latest.metricQuality.gpuEncode.state, "unavailable");
-    assert.match(fullMetricsJson.latest.metricQuality.gpuEncode.reason, /合计/);
+    // Side-car metadata: it must not live inside `latest`, because the Hub's
+    // rollback contract compares `latest` against what an older Hub renders
+    // from the same payload.
+    assert.equal(fullMetricsJson.latest.machine, undefined);
+    assert.equal(fullMetricsJson.latest.metricQuality, undefined);
+    assert.equal(fullMetricsJson.provenance.machine.virtualMachine, false);
+    assert.equal(fullMetricsJson.provenance.metricQuality.gpuEncode.state, "unavailable");
+    assert.match(fullMetricsJson.provenance.metricQuality.gpuEncode.reason, /合计/);
+    // Payload arrays pass through an older Hub unchanged, so GPU additions may
+    // stay inside `latest.gpus`.
     assert.equal(fullMetricsJson.latest.gpus[0].engines.mediaPercent, 2);
     assert.equal(fullMetricsJson.latest.gpus[0].fanRpm, 900);
 

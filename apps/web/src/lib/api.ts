@@ -187,9 +187,7 @@ export function getMetrics(deviceId: string, window: MetricWindow, init?: Reques
       networkInterfaces: payload.latest.networkInterfaces ?? [],
       gpus: payload.latest.gpus ?? [],
       fans: payload.latest.fans ?? [],
-      sensorBackends: payload.latest.sensorBackends ?? [],
-      machine: payload.latest.machine ?? null,
-      metricQuality: payload.latest.metricQuality ?? {}
+      sensorBackends: payload.latest.sensorBackends ?? []
     },
     series: {
       ...payload.series,

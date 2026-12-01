@@ -496,6 +496,14 @@ export async function registerRoutes(
         enabledDeviceIds: metricConfig.enabledDeviceIds ?? {},
         instanceMetricConfig: metricConfig.instanceMetricConfig ?? {},
         availableMetrics,
+        // Side-car metadata: an older Hub serving the same payload cannot
+        // reproduce a field that was never part of the snapshot, and the
+        // rollback acceptance check compares `latest` byte for byte.
+        provenance: {
+          cpuBaseFrequencyMHz: latest.cpuBaseFrequencyMHz ?? null,
+          machine: latest.machine ?? null,
+          metricQuality: latest.metricQuality ?? {}
+        },
         latest: {
           hardwareSampledAt: latest.hardwareSampledAt ?? null,
           cpuTemperatureSampledAt: latest.cpuTemperatureSampledAt ?? null,
@@ -531,12 +539,7 @@ export async function registerRoutes(
           gpus: latest.gpus,
           temperatureSensors: latest.temperatureSensors ?? [],
           sensorBackends: latest.sensorBackends ?? [],
-          machine: latest.machine ?? null,
-          cpuBaseFrequencyMHz: latest.cpuBaseFrequencyMHz ?? null,
           unavailableMetrics: latest.unavailableMetrics ?? [],
-          // Provenance for every metric key. Without it the console can only
-          // print a bare list of keys and cannot say which of them are.
-          metricQuality: latest.metricQuality ?? {},
           fans: (latest.fans ?? []).map((fan) => {
             const rpmEnabled = enabledMetrics.includes("fanRpm") &&
               (metricConfig.instanceMetricConfig?.[fan.id]?.includes("fanRpm") ?? true);

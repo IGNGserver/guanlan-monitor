@@ -261,7 +261,8 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
   const latest = metrics?.latest;
   // Grouping is a handful of set lookups per render; a hook here would run
   // after the page's early returns, so it is deliberately plain computation.
-  const unavailableGroups = groupUnavailableMetrics(selectedDevice.unavailableMetrics, latest?.metricQuality, latest?.machine, formatMetricKeyLabel);
+  const provenance = metrics?.provenance;
+  const unavailableGroups = groupUnavailableMetrics(selectedDevice.unavailableMetrics, provenance?.metricQuality, provenance?.machine, formatMetricKeyLabel);
   const series = metrics?.series;
   const metricUnavailable = (key: DeviceMetricKey) => isMetricUnavailable(selectedDevice, key, latest);
   const enabledDeviceIds = metrics?.enabledDeviceIds;
@@ -344,6 +345,7 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
   const chartContext: DeviceChartContext = {
     device: selectedDevice,
     filteredLatest,
+    provenance,
     series,
     unavailable: metricUnavailable,
     hasInstanceConfiguration,
@@ -724,7 +726,7 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
             {groupIndex > 0 ? " · " : null}
             <strong>{group.label}</strong>：{group.items.map((item, itemIndex) => <span key={item.key} title={item.reason ?? undefined}>{item.label}{itemIndex === group.items.length - 1 ? "" : "、"}</span>)}
           </span>)}；对应图表会留空而不是估算。
-          {unavailableGroups.some((group) => group.id === "machine" && latest?.machine?.virtualMachine) ? " 本机是虚拟机，宿主没有向客户机暴露这些传感器。" : null}
+          {unavailableGroups.some((group) => group.id === "machine" && provenance?.machine?.virtualMachine) ? " 本机是虚拟机，宿主没有向客户机暴露这些传感器。" : null}
         </span>
       </div> : null}
 

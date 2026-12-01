@@ -1,4 +1,4 @@
-import type { BatteryStats, CpuClusterStats, GpuDeviceStats, MemoryPressureLevel, MetricsLatest, NetworkInterfaceStats, PowerStats, SensorBackendStatus, ThermalPressureLevel } from "@dsc/shared";
+import type { BatteryStats, CpuClusterStats, GpuDeviceStats, MemoryPressureLevel, MetricsLatest, MetricsProvenance, NetworkInterfaceStats, PowerStats, SensorBackendStatus, ThermalPressureLevel } from "@dsc/shared";
 
 /**
  * Plain-text descriptions of hardware facts that some platforms report and
@@ -188,14 +188,14 @@ export function describeBaseFrequency(mhz: number | null | undefined): string | 
   return `${(mhz / 1000).toFixed(2)} GHz 标称`;
 }
 
-export function extraHardwareRows(latest: MetricsLatest | undefined): Array<{ label: string; value: string }> {
+export function extraHardwareRows(latest: MetricsLatest | undefined, provenance?: MetricsProvenance): Array<{ label: string; value: string }> {
   if (!latest) return [];
   const rows: Array<{ label: string; value: string }> = [];
   const push = (label: string, value: string | null) => {
     if (value) rows.push({ label, value });
   };
   push("CPU 集群", describeClusters(latest.cpuPackages.length === 1 ? latest.cpuPackages[0].clusters : undefined));
-  push("标称主频", describeBaseFrequency(latest.cpuBaseFrequencyMHz));
+  push("标称主频", describeBaseFrequency(provenance?.cpuBaseFrequencyMHz));
   push("内存规格", describeMemoryModules(latest));
   if (latest.memoryCompressedBytes != null && latest.memoryCompressedBytes > 0) push("压缩内存", bytesSize(latest.memoryCompressedBytes));
   push("内存压力", describeMemoryPressure(latest.memoryPressureLevel));

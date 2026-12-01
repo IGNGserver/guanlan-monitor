@@ -11,23 +11,7 @@
  * `DashboardCell`，栅格跨度始终由布局常量决定。
  */
 import React from "react";
-import type {
-  CpuMetricSeries,
-  DeviceBlockKey,
-  DeviceMetricKey,
-  DeviceSummary,
-  DiskMetricSeries,
-  FanMetricSeries,
-  GpuMetricSeries,
-  MetricSeries,
-  MetricsLatest,
-  NetworkMetricSeries,
-  SamplePoint,
-  StoragePoolMetricSeries,
-  StoragePoolStats,
-  TrafficCalendarMode,
-  TrafficCalendarResponse
-} from "@dsc/shared";
+import type { CpuMetricSeries, DeviceBlockKey, DeviceMetricKey, DeviceSummary, DiskMetricSeries, FanMetricSeries, GpuMetricSeries, MetricSeries, MetricsLatest, MetricsProvenance, NetworkMetricSeries, SamplePoint, StoragePoolMetricSeries, StoragePoolStats, TrafficCalendarMode, TrafficCalendarResponse } from "@dsc/shared";
 import {
   CapacityList,
   NumberGrid,
@@ -104,6 +88,8 @@ export interface DeviceChartContext {
   device: DeviceSummary;
   /** 按「启用实例」过滤后的 latest；容量汇总一律用它，避免把已关闭的硬盘算进来。 */
   filteredLatest: MetricsLatest | undefined;
+  /** Response metadata beside `latest` (machine profile, metric provenance). */
+  provenance?: MetricsProvenance | undefined;
   series: MetricSeries | undefined;
   unavailable: (key: DeviceMetricKey) => boolean;
   hasInstanceConfiguration: (block: DeviceBlockKey) => boolean;
@@ -303,7 +289,7 @@ function hardwareRows(context: DeviceChartContext): Array<{ label: string; value
     { label: "进程 / 系统线程 / 句柄", value: context.unavailable("systemOverview") ? UNAVAILABLE_METRIC_LABEL : `${formatCount(latest?.system.processCount)} / ${formatCount(latest?.system.threadCount)} / ${formatCount(latest?.system.handleCount)}` },
     { label: "内存容量", value: latest ? formatCapacitySummary(latest.memoryUsedBytes, latest.memoryTotalBytes, context.unavailable("memoryUsage")) : "未采集" },
     { label: "磁盘容量", value: latest ? formatCapacitySummary(latest.diskUsedBytes, latest.diskTotalBytes, context.unavailable("diskUsage")) : "未采集" },
-    ...extraHardwareRows(latest)
+    ...extraHardwareRows(latest, context.provenance)
   ];
 }
 

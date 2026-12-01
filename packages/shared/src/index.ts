@@ -826,11 +826,24 @@ export interface MetricsLatest {
   temperatureSensors: TemperatureSensorReading[];
   sensorBackends: SensorBackendStatus[];
   fans: FanSensorStats[];
-  machine?: MachineProfile | null;
   unavailableMetrics?: DeviceMetricKey[];
+}
+
+/**
+ * Response metadata that travels beside `latest`, never inside it.
+ *
+ * The Hub's rollback contract requires an older Hub to render the same `latest`
+ * object from the same stored payload, so observation snapshots may only grow
+ * through payload arrays (which older Hubs pass through). Anything the old
+ * route cannot know — per-metric provenance, the machine profile, static host
+ * facts — lives here, where its absence on an old Hub simply means "unknown".
+ */
+export interface MetricsProvenance {
+  /** Rated CPU clock: a static hardware fact, not a live reading. */
+  cpuBaseFrequencyMHz?: number | null;
+  machine?: MachineProfile | null;
   /** Per-metric provenance, so the console can explain every unavailable key. */
   metricQuality?: Partial<Record<DeviceMetricKey, MetricQuality>>;
-  cpuBaseFrequencyMHz?: number | null;
 }
 
 export interface MetricsResponse {
@@ -848,6 +861,7 @@ export interface MetricsResponse {
   availableMetrics: DeviceMetricOption[];
   latest: MetricsLatest;
   series: MetricSeries;
+  provenance?: MetricsProvenance;
 }
 
 /** One instance's overview chart series: each overview line is one instance. */

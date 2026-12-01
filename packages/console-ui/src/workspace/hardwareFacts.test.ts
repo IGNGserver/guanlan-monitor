@@ -74,14 +74,13 @@ test("unit boundary rounding never emits 1024.0 KB, 1000.0 Mbps, 1 小时 60 分
 
 test("GPU engine and fan facts are described when the driver publishes them", () => {
   const rows = extraHardwareRows(latest({
-    cpuBaseFrequencyMHz: 2420,
     gpus: [{
       id: "gpu-0", name: "AMD Radeon RX 580", utilizationPercent: 21,
       memoryUsedBytes: 2 * 1024 ** 3, memoryTotalBytes: 8 * 1024 ** 3,
       engines: { overallPercent: 21.4, graphicsPercent: 18.2, mediaPercent: 4.6, computePercent: 0, dmaPercent: 3.1 },
       fanRpm: 1722, fanPercent: 50
     }]
-  }));
+  }), { cpuBaseFrequencyMHz: 2420 });
   const facts = Object.fromEntries(rows.map((row) => [row.label, row.value]));
   assert.equal(facts["标称主频"], "2.42 GHz 标称");
   assert.equal(facts["GPU 引擎"], "总 21% / 3D 18% / 媒体 5%（编解码合计） / 计算 0% / DMA 3%");
