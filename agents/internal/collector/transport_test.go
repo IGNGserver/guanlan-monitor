@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -235,5 +236,102 @@ func TestPendingStoreSkipsDiskWritesInHealthySteadyState(t *testing.T) {
 	}
 	if !info2.ModTime().Equal(info1.ModTime()) {
 		t.Fatalf("healthy steady-state upload rewrote state file unnecessarily: %v -> %v", info1.ModTime(), info2.ModTime())
+	}
+}
+
+func TestPostMetricsFallsBackToIdentityEncodingWhenHubCannotDecodeGzip(t *testing.T) {
+	var gzipAttempts, identityAttempts atomic.Int32
+	rejectGzip := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			gzipAttempts.Add(1)
+			if rejectGzip {
+				// A Hub that advertises gzip in its capability response but still
+				// parses the compressed bytes as JSON.
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_agent_payload"}`))
+				return
+			}
+		} else {
+			identityAttempts.Add(1)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		var payload metricsPayload
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			gr, gzipErr := gzip.NewReader(bytes.NewReader(body))
+			if gzipErr != nil {
+				t.Errorf("invalid gzip stream: %v", gzipErr)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body, _ = io.ReadAll(gr)
+			_ = gr.Close()
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Errorf("invalid json payload: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":           true,
+			"capabilities": map[string]bool{"gzip": true, "liveOnDemand": true, "inventoryDelta": true},
+			"liveWanted":   false,
+		})
+	}))
+	defer server.Close()
+
+	session := newHubSessionState()
+	client := newAgentHTTPClient()
+	sample := metricsPayload{
+		Identity: agentIdentity{
+			DeviceID: "dev-gzip-fallback",
+			Hostname: "Fallback Host",
+			OS:       "darwin",
+			Platform: "macOS",
+			Arch:     "amd64",
+		},
+		Timestamp:       time.Now().UTC().Format(time.RFC3339),
+		HeartbeatAt:     time.Now().UTC().Format(time.RFC3339),
+		CPUUsagePercent: 12.5,
+		Memory:          memoryStats{TotalBytes: 16 << 30, UsedBytes: 4 << 30, MemoryType: "DDR5"},
+		GPUs:            []gpuDeviceStats{},
+		Fans:            []fanSensorStats{},
+	}
+
+	// The first upload is always uncompressed and teaches the session that this
+	// Hub claims gzip support.
+	if err := postMetricsWithSession(context.Background(), client, session, server.URL, "secret", sample); err != nil {
+		t.Fatalf("first ingest: %v", err)
+	}
+	if !session.useGzip(server.URL) {
+		t.Fatal("session did not learn gzip capability")
+	}
+
+	// The second upload is large enough to compress; the Hub rejects it and the
+	// agent must retry the identical sample uncompressed instead of failing.
+	sample.CPUUsagePercent = 42
+	sample.Timestamp = time.Now().Add(time.Second).UTC().Format(time.RFC3339)
+	sample.HeartbeatAt = sample.Timestamp
+	if err := postMetricsWithSession(context.Background(), client, session, server.URL, "secret", sample); err != nil {
+		t.Fatalf("ingest with rejected gzip: %v", err)
+	}
+	if gzipAttempts.Load() != 1 || identityAttempts.Load() < 2 {
+		t.Fatalf("gzip=%d identity=%d", gzipAttempts.Load(), identityAttempts.Load())
+	}
+	if session.useGzip(server.URL) {
+		t.Fatal("session still compresses after the Hub rejected a gzip body")
+	}
+
+	// Later cycles must not keep paying for a compression attempt the Hub cannot
+	// decode.
+	sample.Timestamp = time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	sample.HeartbeatAt = sample.Timestamp
+	if err := postMetricsWithSession(context.Background(), client, session, server.URL, "secret", sample); err != nil {
+		t.Fatalf("third ingest: %v", err)
+	}
+	if gzipAttempts.Load() != 1 {
+		t.Fatalf("expected no further gzip attempts, got %d", gzipAttempts.Load())
 	}
 }

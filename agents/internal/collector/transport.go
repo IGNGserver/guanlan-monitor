@@ -99,6 +99,7 @@ type hubSessionState struct {
 	mu                      sync.Mutex
 	serverURL               string
 	gzipSupported           bool
+	gzipRejected            bool
 	liveOnDemand            bool
 	liveWanted              bool
 	inventoryDeltaSupported bool
@@ -121,6 +122,7 @@ func (s *hubSessionState) ensureLocked(normalizedServerURL string) {
 	if s.serverURL != normalizedServerURL {
 		s.serverURL = normalizedServerURL
 		s.gzipSupported = false
+		s.gzipRejected = false
 		s.liveOnDemand = false
 		s.liveWanted = false
 		s.inventoryDeltaSupported = false
@@ -169,6 +171,7 @@ func (s *hubSessionState) disableGzip(normalizedServerURL string) {
 	defer s.mu.Unlock()
 	if s.serverURL == normalizedServerURL {
 		s.gzipSupported = false
+		s.gzipRejected = true
 	}
 }
 
@@ -204,7 +207,10 @@ func (s *hubSessionState) observeResponse(normalizedServerURL, deviceID, fullHas
 	var shouldWake bool
 	s.ensureLocked(normalizedServerURL)
 	if resp.Capabilities != nil {
-		s.gzipSupported = resp.Capabilities.Gzip
+		// A Hub that once rejected a compressed body keeps advertising gzip in
+		// every capability response; remember the rejection so the session does
+		// not renegotiate itself back into a broken path.
+		s.gzipSupported = resp.Capabilities.Gzip && !s.gzipRejected
 		s.liveOnDemand = resp.Capabilities.LiveOnDemand
 		s.inventoryDeltaSupported = resp.Capabilities.InventoryDelta
 	}
@@ -1047,12 +1053,23 @@ func sendIngestRequest(
 	if err != nil {
 		return hubIngestResponse{}, err
 	}
-	if useGzip && statusCode == http.StatusUnsupportedMediaType {
-		session.disableGzip(normalizedServerURL)
-		resp, statusCode, statusText, err = doIngestHTTP(ctx, client, normalizedServerURL, secret, rawBody, false)
-		if err != nil {
-			return hubIngestResponse{}, err
+	// Some Hubs advertise gzip support but fail to decode the body (a stale
+	// image behind a newer capability string is the case observed in the field).
+	// Retry the identical sample uncompressed once; only a successful retry
+	// proves the compression was the problem, and then this session stops
+	// compressing so every later cycle is one request again.
+	if useGzip && (statusCode == http.StatusUnsupportedMediaType || statusCode == http.StatusBadRequest) {
+		retryResp, retryStatus, retryText, retryErr := doIngestHTTP(ctx, client, normalizedServerURL, secret, rawBody, false)
+		if retryErr != nil {
+			return hubIngestResponse{}, retryErr
 		}
+		if retryStatus < 300 {
+			session.disableGzip(normalizedServerURL)
+			logCategoryf(logCategoryUpload, "hub rejected a gzip request; continuing with identity encoding")
+			return retryResp, nil
+		}
+		// The payload itself is invalid; leave compression enabled.
+		return hubIngestResponse{}, &httpStatusError{StatusCode: retryStatus, Status: retryText}
 	}
 	if statusCode >= 300 {
 		return hubIngestResponse{}, &httpStatusError{StatusCode: statusCode, Status: statusText}
