@@ -10,7 +10,7 @@ import (
 
 func TestDarwinQualityCoversEveryMetricAndValidZeros(t *testing.T) {
 	now := time.Now().UTC().Format(time.RFC3339)
-	payload := metricsPayload{Timestamp: now, HardwareSampledAt: now, Memory: memoryStats{TotalBytes: 100, AvailableBytes: 100}, Fans: []fanSensorStats{{RPM: 0, RPMStatus: "valid"}}}
+	payload := metricsPayload{Timestamp: now, HardwareSampledAt: now, Memory: memoryStats{TotalBytes: 100, AvailableBytes: 100}, Fans: []fanSensorStats{{RPM: 0, RPMStatus: "observed"}}}
 	applyDarwinMetricQuality(&payload, time.Minute)
 	for _, key := range allMetricKeys {
 		if payload.MetricQuality[key].State == "" {
@@ -194,5 +194,24 @@ func TestDarwinUnavailableReasonsNameVirtualMachineCauses(t *testing.T) {
 	applyDarwinUnavailableReasons(quality, &metricsPayload{Machine: vm})
 	if quality["cpuTemperature"].Reason != "" {
 		t.Fatalf("direct reading rewritten: %+v", quality["cpuTemperature"])
+	}
+}
+
+// The wire schema accepts only observed/disabled/unavailable. A Darwin fan used
+// to be stamped "valid", which made the Hub reject the whole payload with
+// invalid_agent_payload on any Mac that reported a fan — the collector looked
+// online but every upload after the first slow sample failed.
+func TestDarwinFanStatusesUseWireValues(t *testing.T) {
+	allowed := map[string]bool{"observed": true, "disabled": true, "unavailable": true}
+	rpm := 1722
+	fans := appendDarwinGPUFans(nil, []gpuDeviceStats{{ID: "gpu-0", Name: "AMD Radeon RX 580", FanRPM: &rpm}})
+	if len(fans) != 1 {
+		t.Fatalf("gpu fan=%+v", fans)
+	}
+	fans = append(fans, fanSensorStats{ID: "smc-F0", Label: "SMC F0", Interface: "AppleSMC", RPM: 900, RPMStatus: "observed"})
+	for _, fan := range fans {
+		if !allowed[fan.RPMStatus] {
+			t.Fatalf("fan %s status %q is not a wire value", fan.ID, fan.RPMStatus)
+		}
 	}
 }

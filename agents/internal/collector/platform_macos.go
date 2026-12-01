@@ -94,7 +94,7 @@ func collectDarwinHardwareSensors() hardwareSensorMetrics {
 			result.temperatureSensors = append(result.temperatureSensors, temperatureSensorReading{ID: "smc-" + entry.Key, Source: "AppleSMC", Backend: "darwin-smc", RawName: entry.Key, DisplayName: "SMC " + entry.Key, Role: role, Confidence: confidence, Status: "valid", CurrentC: value, ObservedAt: now, Note: "只读 SMC；未映射键不作逐核或封装温度"})
 		}
 		if len(entry.Key) == 4 && entry.Key[0] == 'F' && entry.Key[2:] == "Ac" && *value >= 0 && *value <= 30000 {
-			result.fans = append(result.fans, fanSensorStats{ID: "smc-" + entry.Key[:2], Label: "SMC " + entry.Key[:2], Interface: "AppleSMC", RPM: int(*value), RPMStatus: "valid", ChannelState: "observed"})
+			result.fans = append(result.fans, fanSensorStats{ID: "smc-" + entry.Key[:2], Label: "SMC " + entry.Key[:2], Interface: "AppleSMC", RPM: int(*value), RPMStatus: "observed", ChannelState: "observed"})
 		}
 	}
 	// Apple HID die sensors come before the SMC zone mean: their names are

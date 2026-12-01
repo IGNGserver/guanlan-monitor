@@ -546,7 +546,7 @@ func appendDarwinGPUFans(fans []fanSensorStats, gpus []gpuDeviceStats) []fanSens
 			Label:        label,
 			Interface:    "IOKit GPU 驱动遥测",
 			RPM:          rpm,
-			RPMStatus:    "valid",
+			RPMStatus:    "observed",
 			ChannelState: "observed",
 			Note:         "GPU 板卡风扇（读取自显卡驱动的 PerformanceStatistics，不是 SMC 系统风扇）",
 		})
