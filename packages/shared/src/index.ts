@@ -335,6 +335,17 @@ export interface ThermalStats {
   pressureLevel: ThermalPressureLevel;
 }
 
+/** Physical engine utilisation of one GPU, 0-100. Media is the video engine and
+ * always covers encode and decode together: no Mac driver publishes two
+ * counters, so it is never split into encode/decode percentages. */
+export interface GpuEngineStats {
+  overallPercent?: number | null;
+  graphicsPercent?: number | null;
+  mediaPercent?: number | null;
+  computePercent?: number | null;
+  dmaPercent?: number | null;
+}
+
 export interface GpuDeviceStats {
   id: string;
   name: string;
@@ -349,6 +360,10 @@ export interface GpuDeviceStats {
   temperatureC?: number | null;
   temperatureSource?: string | null;
   driverVersion?: string | null;
+  /** Board tachometer from the graphics driver, distinct from SMC system fans. */
+  fanRpm?: number | null;
+  fanPercent?: number | null;
+  engines?: GpuEngineStats | null;
 }
 
 export type TemperatureSensorRole =
@@ -481,6 +496,8 @@ export interface AgentMetricsPayload {
   system: SystemStats;
   cpuUsagePercent: number;
   cpuFrequencyMHz?: number | null;
+  /** Rated frequency; a static label, not a live clock. */
+  cpuBaseFrequencyMHz?: number | null;
   cpuTemperatureC?: number | null;
   cpuPackages?: CpuPackageStats[];
   memory: MemoryStats;
@@ -494,6 +511,7 @@ export interface AgentMetricsPayload {
   fans: FanSensorStats[];
   temperatureSensors?: TemperatureSensorReading[];
   sensorBackends?: SensorBackendStatus[];
+  machine?: MachineProfile | null;
   /**
    * External probe processes the collector started during this sample, keyed by
    * executable name. Additive and optional: it exists so the collector's own
@@ -514,6 +532,20 @@ export interface MetricQuality {
   source?: string;
   reason?: string;
   observedAt?: string;
+}
+
+/**
+ * What kind of host the collector is running on. A virtual machine reports a
+ * Mac model while missing every SMC sensor; without this the console cannot
+ * tell "this Mac has no such hardware" from "the collector failed".
+ */
+export interface MachineProfile {
+  virtualMachine: boolean;
+  virtualizationSignals?: string[];
+  appleSilicon?: boolean;
+  smcKeys?: number;
+  smcTemperatureSensors?: number;
+  smcFans?: number;
 }
 
 export interface CollectorStatsReport {
@@ -794,7 +826,11 @@ export interface MetricsLatest {
   temperatureSensors: TemperatureSensorReading[];
   sensorBackends: SensorBackendStatus[];
   fans: FanSensorStats[];
+  machine?: MachineProfile | null;
   unavailableMetrics?: DeviceMetricKey[];
+  /** Per-metric provenance, so the console can explain every unavailable key. */
+  metricQuality?: Partial<Record<DeviceMetricKey, MetricQuality>>;
+  cpuBaseFrequencyMHz?: number | null;
 }
 
 export interface MetricsResponse {

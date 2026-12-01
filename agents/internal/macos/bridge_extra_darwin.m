@@ -472,6 +472,36 @@ char *guanlan_energy(void) {
     }
 }
 
+// GPU engine busy time. Wide GPUs publish an "Internal Statistics" IOReport
+// group (AMD does; Apple silicon does not) whose simple counters are cumulative
+// nanoseconds. Busy/total over one window is the engine's utilisation; the
+// video engine shares one counter between encode and decode, so it is reported
+// as media, never split. Counts are returned raw: ratios are computed in Go
+// where the mapping is unit tested.
+char *guanlan_gpu_engines(void) {
+    @autoreleasepool {
+        static Sampler engines;
+        if (!engines.group) { engines.group = CFSTR("Internal Statistics"); engines.subgroup = NULL; }
+        NSMutableDictionary *report = [NSMutableDictionary dictionary];
+        double seconds = 0; NSString *error = nil;
+        NSArray *channels = samplerDelta(&engines, &seconds, &error);
+        if (channels) {
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSDictionary *channel in channels) {
+                if (![channel isKindOfClass:[NSDictionary class]]) continue;
+                CFDictionaryRef item = (__bridge CFDictionaryRef)channel;
+                NSString *name = (__bridge NSString *)ior.channelName(item);
+                if (!name) continue;
+                if (ior.stateCount(item) > 0) continue;
+                if (![name hasSuffix:@"Busy"] && ![name hasSuffix:@"total time"]) continue;
+                [items addObject:@{@"Name": name, @"Value": @(ior.integer(item, 0))}];
+            }
+            report[@"Channels"] = items; report[@"Seconds"] = @(seconds);
+        } else if (error) report[@"Error"] = error;
+        return extraJSON(report);
+    }
+}
+
 // ---------------------------------------------------------------- battery and power adapter
 
 char *guanlan_power_sources(void) {

@@ -14,6 +14,7 @@ char *guanlan_network(void);
 char *guanlan_system(int);
 char *guanlan_hid_temperatures(void);
 char *guanlan_energy(void);
+char *guanlan_gpu_engines(void);
 char *guanlan_power_sources(void);
 char *guanlan_gpu_clients(void);
 */
@@ -135,6 +136,22 @@ func ReadHIDTemperatures() (HIDReport, error) {
 	return ParseHID(raw)
 }
 
+// ReadGPUEngines samples the driver's physical engine busy counters. ok is
+// false when the driver publishes no such group (Apple silicon, Intel iGPU).
+func ReadGPUEngines() (EngineReport, bool, error) {
+	nativeMu.Lock()
+	defer nativeMu.Unlock()
+	raw, err := rawNative(C.guanlan_gpu_engines())
+	if err != nil {
+		return EngineReport{}, false, err
+	}
+	report, err := ParseEngineReport(raw)
+	if err != nil {
+		return EngineReport{}, false, err
+	}
+	return report, len(report.Channels) > 0, nil
+}
+
 func ReadEnergy() (EnergyReport, error) {
 	nativeMu.Lock()
 	defer nativeMu.Unlock()
@@ -151,6 +168,43 @@ func ReadPowerSources() (PowerSourcesReport, error) {
 		return PowerSourcesReport{}, err
 	}
 	return ParsePowerSources(raw)
+}
+
+// ReadDisplayProfile runs system_profiler once; callers cache it for the
+// hardware inventory TTL because installed VRAM cannot change while booted.
+func ReadDisplayProfile() ([]DisplayProfile, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", "SPDisplaysDataType", "-json", "-detailLevel", "mini").Output()
+	if err != nil {
+		return nil, err
+	}
+	profiles := ParseDisplayProfile(data)
+	if len(profiles) == 0 {
+		return nil, errors.New("no display profile data")
+	}
+	return profiles, nil
+}
+
+// ReadKextVersions runs kextstat once and maps bundle identifiers to versions.
+// The macOS graphics driver ships with the OS, so this is the only version
+// macOS has for it. Callers cache it on the hardware inventory TTL.
+func ReadKextVersions() (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// Fixed system tool, no shell, no configurable executable under root.
+	data, err := exec.CommandContext(ctx, "/usr/sbin/kextstat").Output()
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > 4*1024*1024 {
+		return nil, errors.New("invalid kextstat output size")
+	}
+	versions := ParseKextVersions(data)
+	if len(versions) == 0 {
+		return nil, errors.New("no kext versions parsed")
+	}
+	return versions, nil
 }
 
 // ReadMemoryProfile runs system_profiler once; callers cache it for the

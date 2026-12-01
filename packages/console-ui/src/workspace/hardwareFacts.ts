@@ -1,4 +1,4 @@
-import type { BatteryStats, CpuClusterStats, MemoryPressureLevel, MetricsLatest, NetworkInterfaceStats, PowerStats, ThermalPressureLevel } from "@dsc/shared";
+import type { BatteryStats, CpuClusterStats, GpuDeviceStats, MemoryPressureLevel, MetricsLatest, NetworkInterfaceStats, PowerStats, SensorBackendStatus, ThermalPressureLevel } from "@dsc/shared";
 
 /**
  * Plain-text descriptions of hardware facts that some platforms report and
@@ -143,6 +143,51 @@ export function describeNetworkLink(network: Pick<NetworkInterfaceStats, "connec
 }
 
 /** Rows appended to the hardware table only when the device reported them. */
+/** The graphics driver's engine counters, when the driver publishes them. */
+export function describeGpuEngines(gpus: readonly GpuDeviceStats[] | undefined): string | null {
+  if (!gpus?.length) return null;
+  const parts: string[] = [];
+  for (const gpu of gpus) {
+    const engines = gpu.engines;
+    if (!engines) continue;
+    const detail: string[] = [];
+    if (engines.overallPercent != null) detail.push(`总 ${engines.overallPercent.toFixed(0)}%`);
+    if (engines.graphicsPercent != null) detail.push(`3D ${engines.graphicsPercent.toFixed(0)}%`);
+    if (engines.mediaPercent != null) detail.push(`媒体 ${engines.mediaPercent.toFixed(0)}%（编解码合计）`);
+    if (engines.computePercent != null) detail.push(`计算 ${engines.computePercent.toFixed(0)}%`);
+    if (engines.dmaPercent != null) detail.push(`DMA ${engines.dmaPercent.toFixed(0)}%`);
+    if (!detail.length) continue;
+    parts.push(`${gpus.length > 1 ? `${gpu.name} ` : ""}${detail.join(" / ")}`);
+  }
+  return parts.length ? parts.join("；") : null;
+}
+
+/** Board tachometer a discrete driver reports, separate from SMC system fans. */
+export function describeGpuFans(gpus: readonly GpuDeviceStats[] | undefined): string | null {
+  if (!gpus?.length) return null;
+  const parts: string[] = [];
+  for (const gpu of gpus) {
+    if (gpu.fanRpm == null || !Number.isFinite(gpu.fanRpm) || gpu.fanRpm <= 0) continue;
+    const percent = gpu.fanPercent != null ? `（${gpu.fanPercent.toFixed(0)}%）` : "";
+    parts.push(`${gpus.length > 1 ? `${gpu.name} ` : ""}${Math.round(gpu.fanRpm)} RPM${percent}`);
+  }
+  return parts.length ? parts.join("；") : null;
+}
+
+/** Backends that were probed and failed, with the reason the collector recorded. */
+export function describeSensorBackends(backends: readonly SensorBackendStatus[] | undefined): string | null {
+  if (!backends?.length) return null;
+  const failures = backends.filter((backend) => !backend.ok);
+  if (!failures.length) return null;
+  return failures.map((backend) => `${backend.label}：${backend.detail || "不可用"}`).join("；");
+}
+
+/** Rated CPU clock: a hardware label, not a live reading. */
+export function describeBaseFrequency(mhz: number | null | undefined): string | null {
+  if (mhz == null || !Number.isFinite(mhz) || mhz <= 0) return null;
+  return `${(mhz / 1000).toFixed(2)} GHz 标称`;
+}
+
 export function extraHardwareRows(latest: MetricsLatest | undefined): Array<{ label: string; value: string }> {
   if (!latest) return [];
   const rows: Array<{ label: string; value: string }> = [];
@@ -150,11 +195,15 @@ export function extraHardwareRows(latest: MetricsLatest | undefined): Array<{ la
     if (value) rows.push({ label, value });
   };
   push("CPU 集群", describeClusters(latest.cpuPackages.length === 1 ? latest.cpuPackages[0].clusters : undefined));
+  push("标称主频", describeBaseFrequency(latest.cpuBaseFrequencyMHz));
   push("内存规格", describeMemoryModules(latest));
   if (latest.memoryCompressedBytes != null && latest.memoryCompressedBytes > 0) push("压缩内存", bytesSize(latest.memoryCompressedBytes));
   push("内存压力", describeMemoryPressure(latest.memoryPressureLevel));
   push("热压力", describeThermalPressure(latest.thermal?.pressureLevel));
   push("供电", describePowerSource(latest.power, latest.battery));
+  push("采集后端异常", describeSensorBackends(latest.sensorBackends));
+  push("GPU 引擎", describeGpuEngines(latest.gpus));
+  push("GPU 风扇", describeGpuFans(latest.gpus));
   push("功耗", describePower(latest.power));
   push("电池", describeBattery(latest.battery));
   push("电池健康", describeBatteryHealth(latest.battery));

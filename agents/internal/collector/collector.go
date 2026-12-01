@@ -97,6 +97,7 @@ const (
 	logCategoryConfigRead  = "config_read"
 	logCategoryUpload      = "upload"
 	logCategoryCPUSlow     = "cpu_slow"
+	logCategoryGPUSlow     = "gpu_slow"
 	logCategoryDiskSlow    = "disk_slow"
 	logCategoryDiskFast    = "disk_fast"
 	logCategoryStorageSlow = "storage_slow"
@@ -266,6 +267,28 @@ type networkInterfaceStats struct {
 	NoiseDbm              *float64 `json:"noiseDbm,omitempty"`
 }
 
+// gpuEngineStats mirrors macos.EngineUtilization in the wire schema. Percent
+// values are 0-100; a nil engine is absent, never zero.
+type gpuEngineStats struct {
+	OverallPercent  *float64 `json:"overallPercent,omitempty"`
+	GraphicsPercent *float64 `json:"graphicsPercent,omitempty"`
+	MediaPercent    *float64 `json:"mediaPercent,omitempty"`
+	ComputePercent  *float64 `json:"computePercent,omitempty"`
+	DMAPercent      *float64 `json:"dmaPercent,omitempty"`
+}
+
+// machineProfile records what kind of Mac this is, so an unavailable metric
+// can say "this virtual machine has no SMC sensors" instead of the generic
+// "counter source unreadable".
+type machineProfile struct {
+	VirtualMachine        bool     `json:"virtualMachine"`
+	VirtualizationSignals []string `json:"virtualizationSignals,omitempty"`
+	AppleSilicon          bool     `json:"appleSilicon,omitempty"`
+	SMCKeys               int      `json:"smcKeys"`
+	SMCTemperatureSensors int      `json:"smcTemperatureSensors"`
+	SMCFans               int      `json:"smcFans"`
+}
+
 type gpuDeviceStats struct {
 	ID                       string   `json:"id"`
 	Name                     string   `json:"name"`
@@ -280,8 +303,16 @@ type gpuDeviceStats struct {
 	TemperatureC             *float64 `json:"temperatureC,omitempty"`
 	TemperatureSource        string   `json:"temperatureSource,omitempty"`
 	DriverVersion            string   `json:"driverVersion,omitempty"`
-	utilizationObserved      bool     `json:"-"`
-	memoryObserved           bool     `json:"-"`
+	// Board telemetry published by discrete drivers. A GPU fan is a different
+	// physical fan from the SMC system fans, so it is reported on the GPU and
+	// only promoted into fans[] when the machine has no SMC fans at all.
+	FanRPM     *int     `json:"fanRpm,omitempty"`
+	FanPercent *float64 `json:"fanPercent,omitempty"`
+	// EngineUtilization is the driver's physical engine busy ratio (IOReport
+	// Internal Statistics on AMD). Media is encode+decode combined.
+	Engines             *gpuEngineStats `json:"engines,omitempty"`
+	utilizationObserved bool            `json:"-"`
+	memoryObserved      bool            `json:"-"`
 }
 
 type fanSensorStats struct {
@@ -328,32 +359,37 @@ type sensorBackendStatus struct {
 }
 
 type metricsPayload struct {
-	SampleID                string                     `json:"sampleId,omitempty"`
-	InventoryHash           string                     `json:"inventoryHash,omitempty"`
-	InventoryOmitted        bool                       `json:"inventoryOmitted,omitempty"`
-	Identity                agentIdentity              `json:"identity"`
-	Timestamp               string                     `json:"timestamp"`
-	HeartbeatAt             string                     `json:"heartbeatAt"`
-	HardwareSampledAt       string                     `json:"hardwareSampledAt,omitempty"`
-	CPUTemperatureSampledAt string                     `json:"cpuTemperatureSampledAt,omitempty"`
-	System                  systemStats                `json:"system"`
-	CPUUsagePercent         float64                    `json:"cpuUsagePercent"`
-	CPUFrequencyMHz         *float64                   `json:"cpuFrequencyMHz,omitempty"`
-	CPUTemperatureC         *float64                   `json:"cpuTemperatureC,omitempty"`
-	CPUPackages             []cpuPackageStats          `json:"cpuPackages,omitempty"`
-	Memory                  memoryStats                `json:"memory"`
-	DiskUsage               storageUsage               `json:"diskUsage"`
-	Disks                   []diskDeviceStats          `json:"disks,omitempty"`
-	StoragePools            []storagePoolStats         `json:"storagePools,omitempty"`
-	DiskRate                rateStats                  `json:"diskRate"`
-	NetworkRate             networkTrafficStats        `json:"networkRate"`
-	NetworkIfaces           []networkInterfaceStats    `json:"networkInterfaces,omitempty"`
-	GPUs                    []gpuDeviceStats           `json:"gpus"`
-	Fans                    []fanSensorStats           `json:"fans"`
-	TemperatureSensors      []temperatureSensorReading `json:"temperatureSensors,omitempty"`
-	SensorBackends          []sensorBackendStatus      `json:"sensorBackends,omitempty"`
-	UnavailableMetrics      []string                   `json:"unavailableMetrics,omitempty"`
-	MetricQuality           map[string]metricQuality   `json:"metricQuality,omitempty"`
+	SampleID                string        `json:"sampleId,omitempty"`
+	InventoryHash           string        `json:"inventoryHash,omitempty"`
+	InventoryOmitted        bool          `json:"inventoryOmitted,omitempty"`
+	Identity                agentIdentity `json:"identity"`
+	Timestamp               string        `json:"timestamp"`
+	HeartbeatAt             string        `json:"heartbeatAt"`
+	HardwareSampledAt       string        `json:"hardwareSampledAt,omitempty"`
+	CPUTemperatureSampledAt string        `json:"cpuTemperatureSampledAt,omitempty"`
+	System                  systemStats   `json:"system"`
+	CPUUsagePercent         float64       `json:"cpuUsagePercent"`
+	CPUFrequencyMHz         *float64      `json:"cpuFrequencyMHz,omitempty"`
+	// CPUFrequencySource distinguishes the unprivileged residency average from
+	// the root powermetrics average; it is provenance, not telemetry.
+	CPUFrequencySource  string                     `json:"-"`
+	CPUBaseFrequencyMHz *float64                   `json:"cpuBaseFrequencyMHz,omitempty"`
+	CPUTemperatureC     *float64                   `json:"cpuTemperatureC,omitempty"`
+	CPUPackages         []cpuPackageStats          `json:"cpuPackages,omitempty"`
+	Memory              memoryStats                `json:"memory"`
+	DiskUsage           storageUsage               `json:"diskUsage"`
+	Disks               []diskDeviceStats          `json:"disks,omitempty"`
+	StoragePools        []storagePoolStats         `json:"storagePools,omitempty"`
+	DiskRate            rateStats                  `json:"diskRate"`
+	NetworkRate         networkTrafficStats        `json:"networkRate"`
+	NetworkIfaces       []networkInterfaceStats    `json:"networkInterfaces,omitempty"`
+	GPUs                []gpuDeviceStats           `json:"gpus"`
+	Fans                []fanSensorStats           `json:"fans"`
+	TemperatureSensors  []temperatureSensorReading `json:"temperatureSensors,omitempty"`
+	SensorBackends      []sensorBackendStatus      `json:"sensorBackends,omitempty"`
+	Machine             *machineProfile            `json:"machine,omitempty"`
+	UnavailableMetrics  []string                   `json:"unavailableMetrics,omitempty"`
+	MetricQuality       map[string]metricQuality   `json:"metricQuality,omitempty"`
 	// External probe processes started during this cycle, by executable, and the
 	// wall time of the last slow collection. Optional and additive: it makes the
 	// collector's own process churn an observable number for the performance job
@@ -493,6 +529,7 @@ type windowsHardwareMetadata struct {
 }
 
 type slowMetrics struct {
+	machine                 *machineProfile
 	power                   *powerStats
 	battery                 *batteryStats
 	thermal                 *thermalStats
@@ -505,6 +542,8 @@ type slowMetrics struct {
 	networkCollected        bool
 	hardwareCollected       bool
 	cpuFrequencyMHz         *float64
+	cpuFrequencySource      string
+	cpuNominalFrequencyMHz  *float64
 	cpuTemperatureC         *float64
 	cpuTemperatureSampledAt string
 	memorySpeedMHz          *float64
@@ -600,6 +639,13 @@ type hardwareAssetCache struct {
 	// darwinMemory is the system_profiler module inventory, refreshed on the
 	// same TTL as the other platforms' memory inventory.
 	darwinMemory *darwinMemoryMetadata
+	// darwinDisplays is the per-display inventory. It is the only source for
+	// installed VRAM, which the accelerator's PerformanceStatistics does not
+	// publish. Refreshed with the rest of the Darwin inventory.
+	darwinDisplays []macos.DisplayProfile
+	// darwinKexts maps graphics kext bundle identifiers to versions; macOS has
+	// no vendor driver version, so this is what "driver version" means here.
+	darwinKexts map[string]string
 }
 
 // linuxMemoryMetadata is the static memory inventory dmidecode reports.
@@ -1515,6 +1561,8 @@ func (s *agentState) collectPayload(cfg agentRuntimeConfig) metricsPayload {
 		System:                  system,
 		CPUUsagePercent:         cpuUsagePercent,
 		CPUFrequencyMHz:         cpuFrequencyMHz,
+		CPUFrequencySource:      slow.cpuFrequencySource,
+		CPUBaseFrequencyMHz:     slow.cpuNominalFrequencyMHz,
 		CPUTemperatureC:         cpuTemperatureC,
 		CPUPackages:             ensureCPUPackages(cpuPackages),
 		Memory:                  memory,
@@ -1526,6 +1574,7 @@ func (s *agentState) collectPayload(cfg agentRuntimeConfig) metricsPayload {
 		NetworkIfaces:           slow.networkInterfaces,
 		GPUs:                    ensureGPUs(slow.gpus),
 		Fans:                    ensureFans(slow.fans),
+		Machine:                 slow.machine,
 		TemperatureSensors:      append([]temperatureSensorReading{}, slow.temperatureSensors...),
 		SensorBackends:          slow.sensorBackends,
 		Power:                   slow.power,
@@ -2319,10 +2368,14 @@ func collectSlowMetrics(assets hardwareAssetCache, plan collectionPlan) (slowMet
 			assets.collectedAt = time.Now().UTC()
 		case "darwin":
 			// One system_profiler run per TTL; a failure is cached the same
-			// way as the Linux dmidecode attempt.
+			// way as the Linux dmidecode attempt. The display inventory and the
+			// graphics kext versions ride along: both are boot-stable and the
+			// collector already pays for the inventory refresh here.
 			if memory := collectDarwinMemoryMetadata(); memory != nil {
 				assets.darwinMemory = memory
 			}
+			assets.darwinDisplays = collectDarwinDisplays()
+			assets.darwinKexts = collectDarwinKextVersions()
 			assets.collectedAt = time.Now().UTC()
 		}
 	}
@@ -2510,6 +2563,11 @@ func collectSlowMetrics(assets hardwareAssetCache, plan collectionPlan) (slowMet
 		}
 	} else if runtime.GOOS == "darwin" {
 		gpus = hardware.gpus
+		applyDarwinGPUInventory(gpus, assets.darwinDisplays, assets.darwinKexts)
+		// The GPU's own IOKit temperature is a real sensor; without this the
+		// sensor list stays empty on machines whose SMC exposes no T keys.
+		appendGPUTemperatureSensors(&temperatureSensors, gpus, "darwin-iokit")
+		hardware.fans = appendDarwinGPUFans(hardware.fans, gpus)
 	} else {
 		var nvidiaGpus []gpuDeviceStats
 		if plan.gpu {
@@ -2526,12 +2584,24 @@ func collectSlowMetrics(assets hardwareAssetCache, plan collectionPlan) (slowMet
 	if hardware.cpuFrequencyMHz == nil {
 		hardware.cpuFrequencyMHz = collectWindowsCPUFrequency(cpuFrequencyMHz)
 	}
+	if hardware.cpuFrequencyMHz == nil && runtime.GOOS == "darwin" && hardware.machine != nil && !hardware.machine.VirtualMachine {
+		// Live Intel clocks have no unprivileged source. The agent already runs
+		// as root, so it may ask powermetrics, rate-limited and failure-capped.
+		if frequency := collectDarwinRealtimeCPUFrequency(); frequency != nil {
+			hardware.cpuFrequencyMHz = frequency
+			hardware.cpuFrequencySource = "powermetrics"
+		}
+	}
 	if hardware.cpuFrequencyMHz != nil {
 		result.cpuFrequencyMHz = hardware.cpuFrequencyMHz
+		result.cpuFrequencySource = hardware.cpuFrequencySource
 		if len(result.cpuPackages) == 1 {
 			result.cpuPackages[0].FrequencyMHz = hardware.cpuFrequencyMHz
 		}
 	}
+	// The rated clock is a hardware fact independent of whether a live reading
+	// exists; it must survive on machines that never publish a realtime value.
+	result.cpuNominalFrequencyMHz = hardware.cpuNominalFrequencyMHz
 	applyCPUPackageTemperatures(result.cpuPackages, hardware.cpuPackageTemperatures)
 	applyCPUPackageTemperature(result.cpuPackages, hardware.cpuTemperatureC)
 	if runtime.GOOS == "darwin" {
@@ -2541,6 +2611,7 @@ func collectSlowMetrics(assets hardwareAssetCache, plan collectionPlan) (slowMet
 	sensorBackends = append(sensorBackends, collectPlatformSensorBackends()...)
 
 	result.hardwareCollected = true
+	result.machine = hardware.machine
 	result.cpuTemperatureC = hardware.cpuTemperatureC
 	result.cpuTemperatureSampledAt = hardware.cpuTemperatureSampledAt
 	result.memorySpeedMHz = memorySpeedMHz
@@ -3497,6 +3568,7 @@ type hardwareSmartAttribute struct {
 }
 
 type hardwareSensorMetrics struct {
+	machine                 *machineProfile
 	power                   *powerStats
 	battery                 *batteryStats
 	thermal                 *thermalStats
@@ -3504,6 +3576,8 @@ type hardwareSensorMetrics struct {
 	cpuL2CacheBytes         uint64
 	cpuL3CacheBytes         uint64
 	cpuFrequencyMHz         *float64
+	cpuFrequencySource      string
+	cpuNominalFrequencyMHz  *float64
 	cpuTemperatureC         *float64
 	cpuPackageTemperatures  map[string]*float64
 	cpuTemperatureSource    string

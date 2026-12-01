@@ -105,3 +105,15 @@ test("isChartAvailable honours the declared metric requirements", () => {
   assert.ok(withoutRequires, "the fixed layout must contain at least one chart that needs no metric");
   assert.strictEqual(isChartAvailable(withoutRequires, () => true), true, "static charts stay available even when every metric is missing");
 });
+
+test("a single unavailable series does not hide a whole memory chart", () => {
+  // macOS has no Windows-style committed memory. The tile renders its other
+  // series and the unavailable line stays empty; listing memoryCommitted in
+  // `requires` used to remove the entire chart on every Mac.
+  const overviewMemory = allCharts.find((chart) => chart.id === "overview-memory");
+  const computeMemory = allCharts.find((chart) => chart.id === "compute-memory");
+  assert.ok(overviewMemory && computeMemory);
+  const unavailable = (key: string) => key === "memoryCommitted";
+  assert.equal(isChartAvailable(overviewMemory, unavailable), true);
+  assert.equal(isChartAvailable(computeMemory, unavailable), true);
+});

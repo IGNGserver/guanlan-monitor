@@ -965,7 +965,9 @@ export const DEVICE_CHART_RENDERERS: Record<DeviceChartId, ChartRenderer> = {
         rows: [
           { label: "适配器", value: label },
           { label: "驱动版本", value: latest?.driverVersion || "未报告" },
-          { label: "显存类型", value: gpuMemoryLabel(latest?.memoryKind ?? gpu.memoryKind) }
+          { label: "显存类型", value: gpuMemoryLabel(latest?.memoryKind ?? gpu.memoryKind) },
+          { label: "媒体引擎", value: latest?.engines?.mediaPercent != null ? `${latest.engines.mediaPercent.toFixed(0)}%（编解码合计）` : "未报告" },
+          { label: "GPU 风扇", value: latest?.fanRpm != null && latest.fanRpm > 0 ? `${Math.round(latest.fanRpm)} RPM` : "未报告" }
         ]
       };
     },

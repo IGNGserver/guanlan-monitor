@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -790,4 +791,204 @@ func ParseGPUClients(raw []byte) (map[int32]uint64, bool, error) {
 		}
 	}
 	return result, report.Clients > 0, nil
+}
+
+// ---------------------------------------------------------------- display inventory and driver versions
+
+// ParseDisplayProfile reads `system_profiler SPDisplaysDataType -json`. VRAM is
+// the only place the installed size of a discrete adapter appears: the
+// accelerator's PerformanceStatistics publishes usage and free bytes, not the
+// budget, and no IORegistry property carries it on AMD drivers.
+func ParseDisplayProfile(raw []byte) []DisplayProfile {
+	var report struct {
+		SPDisplaysDataType []map[string]any `json:"SPDisplaysDataType"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return nil
+	}
+	result := make([]DisplayProfile, 0, len(report.SPDisplaysDataType))
+	for _, display := range report.SPDisplaysDataType {
+		profile := DisplayProfile{}
+		profile.Model, _ = display["sppci_model"].(string)
+		if profile.Model == "" {
+			profile.Model, _ = display["_name"].(string)
+		}
+		// Intel iGPUs publish the shared-memory split instead; a shared budget
+		// is not VRAM and must not be reported as one.
+		if text, _ := display["spdisplays_vram"].(string); text != "" {
+			profile.VRAMTotalBytes = parseByteSize(text)
+		}
+		result = append(result, profile)
+	}
+	return result
+}
+
+// parseByteSize decodes the human sizes system_profiler emits ("8 GB",
+// "1,536 MB"). Unknown or zero sizes are unavailable, never zero bytes.
+func parseByteSize(text string) *uint64 {
+	fields := strings.Fields(strings.ReplaceAll(text, ",", ""))
+	if len(fields) == 0 {
+		return nil
+	}
+	value, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	multiplier := float64(1)
+	if len(fields) > 1 {
+		switch strings.ToUpper(fields[1]) {
+		case "KB":
+			multiplier = 1024
+		case "MB":
+			multiplier = 1024 * 1024
+		case "GB":
+			multiplier = 1024 * 1024 * 1024
+		case "TB":
+			multiplier = 1024 * 1024 * 1024 * 1024
+		default:
+			return nil
+		}
+	}
+	bytes := value * multiplier
+	if bytes < 1 || bytes > 1e15 {
+		return nil
+	}
+	result := uint64(bytes)
+	return &result
+}
+
+var kextVersionPattern = regexp.MustCompile(`(com\.apple\.[A-Za-z0-9._]+)\s+\(([0-9][0-9.]*)\)`)
+
+// ParseKextVersions maps kext bundle identifiers to their versions from
+// `kextstat`. macOS ships the graphics driver with the OS, so this kext
+// version is the only comparable "driver version" a Mac has.
+func ParseKextVersions(raw []byte) map[string]string {
+	result := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		match := kextVersionPattern.FindStringSubmatch(line)
+		if len(match) == 3 {
+			result[match[1]] = match[2]
+		}
+	}
+	return result
+}
+
+// ---------------------------------------------------------------- GPU engine counters
+
+type EngineChannel struct {
+	Name  string
+	Value int64
+}
+
+type EngineReport struct {
+	Channels []EngineChannel
+	Seconds  float64
+	Error    string
+}
+
+// ParseEngineReport decodes one `Internal Statistics` window. The counters are
+// cumulative nanoseconds, so only the delta the bridge already computed is
+// meaningful; an empty channel list is a capability gap, not an idle GPU.
+func ParseEngineReport(raw []byte) (EngineReport, error) {
+	var report struct {
+		Channels []struct {
+			Name  string `json:"Name"`
+			Value int64  `json:"Value"`
+		} `json:"Channels"`
+		Seconds float64 `json:"Seconds"`
+		Error   string  `json:"Error"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return EngineReport{}, err
+	}
+	result := EngineReport{Seconds: report.Seconds, Error: report.Error}
+	for _, channel := range report.Channels {
+		if strings.TrimSpace(channel.Name) == "" || channel.Value < 0 {
+			continue
+		}
+		result.Channels = append(result.Channels, EngineChannel{Name: channel.Name, Value: channel.Value})
+	}
+	return result, nil
+}
+
+// EngineBusyRatios turns one window of busy/total counters into utilisation
+// percentages. A pair is only reported when both counters exist and the busy
+// time fits inside the window: a driver that resets a counter mid-window, or a
+// channel whose names changed, yields nothing instead of an invented number.
+func EngineBusyRatios(channels []EngineChannel) EngineUtilization {
+	values := map[string]int64{}
+	for _, channel := range channels {
+		key := strings.ToLower(strings.TrimSpace(channel.Name))
+		if key == "" || channel.Value < 0 {
+			continue
+		}
+		values[key] = channel.Value
+	}
+	ratio := func(engine string) *float64 {
+		busy, okBusy := values[strings.ToLower(engine+" Busy")]
+		total, okTotal := values[strings.ToLower(engine+" total time")]
+		if !okBusy || !okTotal || total <= 0 || busy < 0 || float64(busy) > float64(total)*1.001 {
+			return nil
+		}
+		value := float64(busy) / float64(total) * 100
+		if value < 0 {
+			return nil
+		}
+		if value > 100 {
+			value = 100
+		}
+		return &value
+	}
+	return EngineUtilization{
+		Overall:  ratio("Overall GPU"),
+		Graphics: ratio("3d"),
+		Media:    ratio("Video"),
+		Compute:  ratio("Compute"),
+		DMA:      ratio("DMA"),
+	}
+}
+
+// GPUUsage returns the busy fraction of the GPU performance-state residency
+// Apple silicon publishes. Only explicit power states count as busy; the idle
+// states are the only reliable "not busy" marker. A channel with no recognised
+// state is unavailable rather than 0%.
+func GPUUsage(channels []FrequencyChannel) *float64 {
+	idleStates := map[string]bool{"IDLE": true, "OFF": true, "DOWN": true}
+	var busy, total float64
+	recognised := false
+	for _, channel := range channels {
+		for _, state := range channel.States {
+			if state.Residency < 0 {
+				return nil
+			}
+			name := strings.ToUpper(strings.TrimSpace(state.Name))
+			if name == "" {
+				continue
+			}
+			if idleStates[name] {
+				recognised = true
+				total += float64(state.Residency)
+				continue
+			}
+			// GPU performance states are named P1..Pn (or V1..Vn on newer SoCs).
+			trimmed := strings.TrimLeft(name, "PV")
+			if trimmed == name || trimmed == "" {
+				continue
+			}
+			if _, err := strconv.Atoi(trimmed); err != nil {
+				continue
+			}
+			recognised = true
+			busy += float64(state.Residency)
+			total += float64(state.Residency)
+		}
+	}
+	if !recognised || total <= 0 {
+		return nil
+	}
+	value := busy / total * 100
+	if value < 0 || value > 100 {
+		return nil
+	}
+	return &value
 }

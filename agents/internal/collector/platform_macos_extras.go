@@ -302,7 +302,47 @@ func collectDarwinExtendedHardware(result *hardwareSensorMetrics, readings macos
 			gpu.TemperatureC = gpuHID
 			gpu.TemperatureSource = "Apple HID GPU sensors (mean)"
 		}
+		// Apple silicon publishes GPU residency per power state instead of a
+		// driver utilisation counter; the busy fraction is the same quantity
+		// Activity Monitor derives.
+		if usage := macos.GPUUsage(energy.GPUStates); usage != nil {
+			gpu.UtilizationPercent = *usage
+			gpu.utilizationObserved = true
+		}
 	}
+
+	// Physical engine busy ratios from the driver's own statistics. The video
+	// engine is one counter: encode and decode cannot be separated, so the value
+	// is published as media utilisation, never as the encode/decode metrics.
+	engines, enginesOK, enginesErr := macos.ReadGPUEngines()
+	engineBackend := sensorBackendStatus{ID: "darwin-ioreport-engine", Label: "IOReport GPU 引擎占用"}
+	switch {
+	case enginesErr != nil:
+		engineBackend.Detail = enginesErr.Error()
+	case engines.Error != "" && !enginesOK:
+		engineBackend.Detail = engines.Error
+	case !enginesOK:
+		engineBackend.Detail = "驱动未暴露 Internal Statistics 组（Apple Silicon 与 Intel 核显通常没有）"
+	case len(result.gpus) != 1:
+		engineBackend.Detail = "多 GPU：引擎组没有按适配器拆分，未归属到具体显卡"
+	default:
+		engineBackend.Detail = "驱动物理引擎忙时比；视频引擎为编解码合计"
+	}
+	if enginesOK && len(result.gpus) == 1 {
+		if stats := gpuEngineStatsFrom(macos.EngineBusyRatios(engines.Channels)); stats != nil {
+			gpu := &result.gpus[0]
+			gpu.Engines = stats
+			// The driver's Device Utilization % is a driver-internal counter and
+			// has been observed to stick at 0/17/100 on a virtual AMD GPU while
+			// the engine busy time stayed stable. Prefer the physical ratio.
+			if stats.OverallPercent != nil {
+				gpu.UtilizationPercent = *stats.OverallPercent
+				gpu.utilizationObserved = true
+			}
+			engineBackend.OK = true
+		}
+	}
+	result.sensorBackends = append(result.sensorBackends, engineBackend)
 
 	sources, sourcesErr := macos.ReadPowerSources()
 	if sourcesErr == nil {
@@ -340,6 +380,16 @@ func collectDarwinExtendedHardware(result *hardwareSensorMetrics, readings macos
 	if power.SystemWatts != nil || power.InputWatts != nil || (breakdown.CPU == nil && power.CPUWatts != nil) || (breakdown.GPU == nil && power.GPUWatts != nil) {
 		sourcesUsed = append(sourcesUsed, "AppleSMC")
 	}
+	// Discrete drivers publish total board power. It is vendor telemetry, not
+	// a calibrated system measurement, so the source says so and a multi-GPU
+	// machine is left alone: the field means "the GPU", not "sum of GPUs".
+	if power.GPUWatts == nil && len(readings.GPUs) == 1 && readings.GPUs[0].PowerWatts != nil {
+		value := *readings.GPUs[0].PowerWatts
+		if value >= 0 && value <= 2000 {
+			power.GPUWatts = &value
+			sourcesUsed = append(sourcesUsed, "IOKit GPU 遥测")
+		}
+	}
 	if sourcesErr == nil {
 		power.AdapterRatedWatts = sources.AdapterWatts
 		if sources.Providing != "" {
@@ -368,4 +418,138 @@ func collectDarwinExtendedHardware(result *hardwareSensorMetrics, readings macos
 		}
 	}
 	result.sensorBackends = append(result.sensorBackends, hidBackend, energyBackend)
+}
+
+// gpuEngineStatsFrom projects the bridge's engine ratios into the wire type.
+// All-nil input is "no engines", which is different from all-zero.
+func gpuEngineStatsFrom(util macos.EngineUtilization) *gpuEngineStats {
+	if util.Overall == nil && util.Graphics == nil && util.Media == nil && util.Compute == nil && util.DMA == nil {
+		return nil
+	}
+	return &gpuEngineStats{
+		OverallPercent:  util.Overall,
+		GraphicsPercent: util.Graphics,
+		MediaPercent:    util.Media,
+		ComputePercent:  util.Compute,
+		DMAPercent:      util.DMA,
+	}
+}
+
+// collectDarwinDisplays reads the per-display inventory once per asset TTL.
+func collectDarwinDisplays() []macos.DisplayProfile {
+	recordProbeSpawn("system_profiler")
+	displays, err := macos.ReadDisplayProfile()
+	if err != nil {
+		logCategoryf(logCategoryGPUSlow, "system_profiler display inventory failed: %v", err)
+		return nil
+	}
+	return displays
+}
+
+// collectDarwinKextVersions reads kextstat once per asset TTL. Only the
+// graphics families are kept: the full table is large and irrelevant.
+func collectDarwinKextVersions() map[string]string {
+	recordProbeSpawn("kextstat")
+	versions, err := macos.ReadKextVersions()
+	if err != nil {
+		logCategoryf(logCategoryGPUSlow, "kextstat failed: %v", err)
+		return nil
+	}
+	result := map[string]string{}
+	for bundle, version := range versions {
+		if strings.Contains(bundle, "AMD") || strings.Contains(bundle, "AGX") || strings.Contains(bundle, "IOAccelerator") || strings.Contains(bundle, "AppleIntel") {
+			result[bundle] = version
+		}
+	}
+	return result
+}
+
+// applyDarwinGPUInventory fills the two facts the accelerator itself does not
+// publish: installed VRAM (from the display inventory) and the graphics kext
+// version (from kextstat). A machine whose drivers expose neither keeps its
+// values unavailable instead of gaining a made-up zero.
+func applyDarwinGPUInventory(gpus []gpuDeviceStats, displays []macos.DisplayProfile, kexts map[string]string) {
+	for index := range gpus {
+		gpu := &gpus[index]
+		if gpu.DriverVersion != "" {
+			if version, ok := kexts[gpu.DriverVersion]; ok && version != "" {
+				gpu.DriverVersion = gpu.DriverVersion + " " + version
+			}
+		}
+		if gpu.MemoryTotalBytes > 0 {
+			continue
+		}
+		if total := darwinVRAMTotal(gpu.Name, len(gpus), displays); total != nil {
+			gpu.MemoryTotalBytes = *total
+			gpu.memoryObserved = true
+		}
+	}
+}
+
+// darwinVRAMTotal matches one GPU to one display entry. A single GPU with a
+// single display entry needs no name matching; otherwise both names must
+// agree, because attributing one adapter's VRAM to another is worse than
+// reporting no total.
+func darwinVRAMTotal(name string, gpuCount int, displays []macos.DisplayProfile) *uint64 {
+	if len(displays) == 0 {
+		return nil
+	}
+	if gpuCount == 1 && len(displays) == 1 {
+		return displays[0].VRAMTotalBytes
+	}
+	for _, display := range displays {
+		if display.VRAMTotalBytes == nil || display.Model == "" {
+			continue
+		}
+		lower, candidate := strings.ToLower(name), strings.ToLower(display.Model)
+		if strings.Contains(lower, candidate) || strings.Contains(candidate, lower) {
+			return display.VRAMTotalBytes
+		}
+	}
+	return nil
+}
+
+// appendDarwinGPUFans reports the GPU's own tachometer. It is deliberately
+// separate from the SMC fan list: a GPU fan is not a system fan, and on a
+// machine that reports both (an iMac, a Mac Pro) the same physical fan may
+// appear twice. A fan within 10% of an SMC reading is treated as the same
+// physical fan and dropped.
+func appendDarwinGPUFans(fans []fanSensorStats, gpus []gpuDeviceStats) []fanSensorStats {
+	for _, gpu := range gpus {
+		if gpu.FanRPM == nil || *gpu.FanRPM <= 0 || *gpu.FanRPM > 60000 {
+			continue
+		}
+		rpm := *gpu.FanRPM
+		duplicate := false
+		for _, fan := range fans {
+			if fan.RPM <= 0 {
+				continue
+			}
+			tolerance := fan.RPM / 10
+			if tolerance < 50 {
+				tolerance = 50
+			}
+			if difference := fan.RPM - rpm; difference <= tolerance && difference >= -tolerance {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		label := "GPU 风扇"
+		if gpu.Name != "" {
+			label = "GPU 风扇 · " + gpu.Name
+		}
+		fans = append(fans, fanSensorStats{
+			ID:           "gpu-fan-" + sanitizeKey(gpu.ID),
+			Label:        label,
+			Interface:    "IOKit GPU 驱动遥测",
+			RPM:          rpm,
+			RPMStatus:    "valid",
+			ChannelState: "observed",
+			Note:         "GPU 板卡风扇（读取自显卡驱动的 PerformanceStatistics，不是 SMC 系统风扇）",
+		})
+	}
+	return fans
 }
