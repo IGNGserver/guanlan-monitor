@@ -121,17 +121,213 @@ export function containerStateLabel(container: Pick<LiveContainer, "state" | "st
   return containerStateNames[container.state.toLowerCase()] ?? container.state;
 }
 
-export interface ContainerGroup { project: string | null; items: LiveContainer[]; cpuPercent: number | null; memoryBytes: number | null }
+export type ContainerGroupTone = "problem" | "running" | "partial" | "stopped";
+export type ContainerSortKey = "smart" | "cpu" | "memory" | "name";
+export type ContainerSourceFilter = "all" | "compose" | "standalone";
 
-const sumKnown = (values: Array<number | null>) => values.some((value) => value !== null) ? values.reduce<number>((total, value) => total + (value ?? 0), 0) : null;
+export interface ContainerGroup {
+  key: string;
+  project: string | null;
+  items: LiveContainer[];
+  runningCount: number;
+  problemCount: number;
+  stoppedCount: number;
+  /** Running containers in this group whose stats were sampled on this snapshot. */
+  sampledRunningCount: number;
+  /** Running containers in this group eligible for Docker stats. */
+  expectedStatsCount: number;
+  /** True when totals reflect only a subset of running containers (sampling rotation limit). */
+  partialStats: boolean;
+  tone: ContainerGroupTone;
+  cpuPercent: number | null;
+  memoryBytes: number | null;
+  networkRxRate: number | null;
+  networkTxRate: number | null;
+  blockReadRate: number | null;
+  blockWriteRate: number | null;
+}
+
+export interface ContainerDisplayName {
+  prefix: string | null;
+  primary: string;
+}
+
+export interface ImageDisplayParts {
+  namespace: string | null;
+  name: string;
+  tag: string | null;
+}
+
+const sumKnown = (values: Array<number | null | undefined>) =>
+  values.some((value) => value !== null && value !== undefined)
+    ? values.reduce<number>((total, value) => total + (value ?? 0), 0)
+    : null;
+
+const healthRank: Record<ContainerHealth, number> = { problem: 0, running: 1, stopped: 2 };
+
+export function containerGroupKey(project: string | null): string {
+  return project === null ? "__standalone__" : `project:${project}`;
+}
+
+export function isGroupDefaultCollapsed(group: Pick<ContainerGroup, "project" | "runningCount" | "problemCount">): boolean {
+  return group.project !== null && group.runningCount === 0 && group.problemCount === 0;
+}
+
+export function isContainerGroupOpen(
+  group: Pick<ContainerGroup, "key" | "project" | "runningCount" | "problemCount">,
+  manualToggles: ReadonlyMap<string, boolean>,
+  searching: boolean
+): boolean {
+  if (searching) return true;
+  const manual = manualToggles.get(group.key);
+  if (manual !== undefined) return manual;
+  return !isGroupDefaultCollapsed(group);
+}
+
+/**
+ * Visually dim the repeated `<project>-` or `<project>_` prefix inside a Compose
+ * group while preserving every character of the exact container name.
+ */
+export function splitContainerDisplayName(name: string, project: string | null): ContainerDisplayName {
+  if (!project) return { prefix: null, primary: name };
+  const lowerName = name.toLowerCase();
+  const lowerProject = project.toLowerCase();
+  if (
+    lowerName.length > lowerProject.length + 1 &&
+    lowerName.startsWith(lowerProject) &&
+    (name[project.length] === "-" || name[project.length] === "_")
+  ) {
+    const primary = name.slice(project.length + 1);
+    if (primary.length > 0) {
+      return { prefix: name.slice(0, project.length + 1), primary };
+    }
+  }
+  return { prefix: null, primary: name };
+}
+
+/** Split registry/org prefix and tag so the image repository name stays readable on narrow screens. */
+export function splitImageDisplay(image: string): ImageDisplayParts {
+  const trimmed = image.trim();
+  if (!trimmed) return { namespace: null, name: "", tag: null };
+  const slash = trimmed.lastIndexOf("/");
+  const namespace = slash >= 0 ? trimmed.slice(0, slash + 1) : null;
+  const tail = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  if (!namespace && /^sha256:[a-f0-9]+$/i.test(tail)) {
+    return { namespace: null, name: tail, tag: null };
+  }
+  const digestAt = tail.indexOf("@");
+  if (digestAt > 0) {
+    return { namespace, name: tail.slice(0, digestAt), tag: tail.slice(digestAt) };
+  }
+  const colon = tail.lastIndexOf(":");
+  if (colon > 0 && colon < tail.length - 1) {
+    return { namespace, name: tail.slice(0, colon), tag: tail.slice(colon + 1) };
+  }
+  return { namespace, name: tail, tag: null };
+}
+
+/** Matches container name, Compose project, image, or ID prefix. */
+export function matchesContainer(item: LiveContainer, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return `${item.name} ${item.project ?? ""} ${item.image} ${item.id}`.toLowerCase().includes(needle);
+}
+
+/** Sort containers inside a group or standalone section; unknown metrics sort last. */
+export function sortContainers(items: LiveContainer[], key: ContainerSortKey): LiveContainer[] {
+  const byName = (left: LiveContainer, right: LiveContainer) =>
+    left.name.toLowerCase().localeCompare(right.name.toLowerCase()) || left.id.localeCompare(right.id);
+  const bySmart = (left: LiveContainer, right: LiveContainer) =>
+    healthRank[containerHealth(left)] - healthRank[containerHealth(right)] || byName(left, right);
+  if (key === "name") return [...items].sort(byName);
+  if (key === "smart") return [...items].sort(bySmart);
+  const pick = (item: LiveContainer) => key === "cpu" ? item.cpuPercent : item.memoryBytes;
+  return [...items].sort((left, right) => {
+    const a = pick(left), b = pick(right);
+    if (a == null || b == null) return a == null && b == null ? bySmart(left, right) : a == null ? 1 : -1;
+    return (b - a) || bySmart(left, right);
+  });
+}
+
+function summarizeGroup(project: string | null, members: LiveContainer[], rates?: ReadonlyMap<string, ContainerRates>): ContainerGroup {
+  let runningCount = 0;
+  let problemCount = 0;
+  let stoppedCount = 0;
+  let expectedStatsCount = 0;
+  let sampledRunningCount = 0;
+  for (const item of members) {
+    const health = containerHealth(item);
+    if (health === "running") runningCount++;
+    else if (health === "problem") problemCount++;
+    else stoppedCount++;
+    if (item.state.toLowerCase() === "running") {
+      expectedStatsCount++;
+      if (item.cpuPercent !== null || item.memoryBytes !== null) sampledRunningCount++;
+    }
+  }
+  const tone: ContainerGroupTone =
+    problemCount > 0 ? "problem"
+      : runningCount === members.length && members.length > 0 ? "running"
+        : runningCount > 0 ? "partial"
+          : "stopped";
+  return {
+    key: containerGroupKey(project),
+    project,
+    items: members,
+    runningCount,
+    problemCount,
+    stoppedCount,
+    sampledRunningCount,
+    expectedStatsCount,
+    partialStats: expectedStatsCount > 0 && sampledRunningCount > 0 && sampledRunningCount < expectedStatsCount,
+    tone,
+    cpuPercent: sumKnown(members.map((item) => item.cpuPercent)),
+    memoryBytes: sumKnown(members.map((item) => item.memoryBytes)),
+    networkRxRate: rates ? sumKnown(members.map((item) => rates.get(item.id)?.networkRx)) : null,
+    networkTxRate: rates ? sumKnown(members.map((item) => rates.get(item.id)?.networkTx)) : null,
+    blockReadRate: rates ? sumKnown(members.map((item) => rates.get(item.id)?.blockRead)) : null,
+    blockWriteRate: rates ? sumKnown(members.map((item) => rates.get(item.id)?.blockWrite)) : null
+  };
+}
 
 /** Compose projects in name order, containers without one last; totals only count what was read. */
-export function groupContainers(items: LiveContainer[]): ContainerGroup[] {
+export function groupContainers(items: LiveContainer[], rates?: ReadonlyMap<string, ContainerRates>): ContainerGroup[] {
   const groups = new Map<string | null, LiveContainer[]>();
-  for (const item of items) groups.set(item.project, [...(groups.get(item.project) ?? []), item]);
+  for (const item of items) {
+    const bucket = groups.get(item.project);
+    if (bucket) bucket.push(item);
+    else groups.set(item.project, [item]);
+  }
   return [...groups.entries()]
     .sort(([left], [right]) => left === null ? 1 : right === null ? -1 : left.localeCompare(right))
-    .map(([project, members]) => ({ project, items: members, cpuPercent: sumKnown(members.map((item) => item.cpuPercent)), memoryBytes: sumKnown(members.map((item) => item.memoryBytes)) }));
+    .map(([project, members]) => summarizeGroup(project, members, rates));
+}
+
+/** Sort Compose groups (keeping standalone group last if present); unknown metrics sort last. */
+export function sortContainerGroups(groups: ContainerGroup[], key: ContainerSortKey): ContainerGroup[] {
+  const byName = (left: ContainerGroup, right: ContainerGroup) =>
+    (left.project ?? "").toLowerCase().localeCompare((right.project ?? "").toLowerCase());
+  const bySmart = (left: ContainerGroup, right: ContainerGroup) => {
+    const leftProblem = left.problemCount > 0 ? 0 : 1;
+    const rightProblem = right.problemCount > 0 ? 0 : 1;
+    if (leftProblem !== rightProblem) return leftProblem - rightProblem;
+    if (left.problemCount !== right.problemCount) return right.problemCount - left.problemCount;
+    const leftActive = left.runningCount > 0 ? 0 : 1;
+    const rightActive = right.runningCount > 0 ? 0 : 1;
+    if (leftActive !== rightActive) return leftActive - rightActive;
+    return byName(left, right);
+  };
+  return [...groups].sort((left, right) => {
+    if (left.project === null && right.project === null) return 0;
+    if (left.project === null) return 1;
+    if (right.project === null) return -1;
+    if (key === "name") return byName(left, right);
+    if (key === "smart") return bySmart(left, right);
+    const pick = (group: ContainerGroup) => key === "cpu" ? group.cpuPercent : group.memoryBytes;
+    const a = pick(left), b = pick(right);
+    if (a == null || b == null) return a == null && b == null ? bySmart(left, right) : a == null ? 1 : -1;
+    return (b - a) || bySmart(left, right);
+  });
 }
 
 export type ProcessSortKey = "name" | "pid" | "cpu" | "gpu" | "disk" | "memory" | "threads";

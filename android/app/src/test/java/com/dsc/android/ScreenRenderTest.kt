@@ -120,6 +120,35 @@ class ScreenRenderTest {
     )
   )
 
+  private val docker = LiveUiState(
+    deviceId = "ws",
+    topic = LiveTopic.Docker,
+    intervalSeconds = 2,
+    sessionId = "s2",
+    receivedAt = ago(1),
+    lastConfirmedMillis = System.currentTimeMillis(),
+    docker = LiveDockerDto(
+      observedAt = ago(1),
+      engineId = "engine-fixture",
+      totalCount = 6,
+      truncated = false,
+      statsCandidates = 4,
+      statsRead = 4,
+      items = listOf(
+        LiveContainerDto("aaa111222333", "guanlan-hub-1", "ghcr.io/igngserver/guanlan-hub:3.0.181", "running", "Up 2 hours (unhealthy)", "guanlan", 11.2, 5.1e8, 2.0e9, 4.8e9, 1.9e9, 8.4e8, 2.1e9),
+        LiveContainerDto("bbb111222333", "guanlan-mysql-1", "mysql:8.4", "running", "Up 14 days", "guanlan", 3.1, 6.8e8, null, 1.2e9, 5.4e8, 3.0e8, 9.2e8),
+        LiveContainerDto("ccc111222333", "media-jellyfin-1", "jellyfin/jellyfin:10.10", "running", "Up 5 days", "media", 24.5, 1.8e9, 4.0e9),
+        LiveContainerDto("ddd111222333", "backup-job-1", "restic/restic:0.17", "exited", "Exited (0) 2 days ago", "backup"),
+        LiveContainerDto("eee111222333", "watchtower", "containrrr/watchtower:latest", "running", "Up 21 days", null, 0.2, 2.8e7, null),
+        LiveContainerDto("fff111222333", "temp-bench", "alpine:3.20", "exited", "Exited (0) 3 days ago", null)
+      )
+    ),
+    dockerRates = mapOf(
+      "aaa111222333" to ContainerRates(networkRx = 10_240.0, networkTx = 7_168.0, blockRead = 0.0, blockWrite = 4_096.0),
+      "bbb111222333" to ContainerRates(networkRx = 2_048.0, networkTx = 1_024.0, blockRead = 0.0, blockWrite = 1_024.0)
+    )
+  )
+
   private val baseState = AppState(
     serverConfig = ServerConfig("http://nas:38472", "key"),
     loading = false,
@@ -285,6 +314,26 @@ class ScreenRenderTest {
       actions = actions,
       embedded = false,
       initialTab = DetailTab.Processes
+    )
+  }
+
+  @Test
+  fun deviceContainers() = render("06b-device-containers") {
+    DeviceDetailScreen(
+      state = baseState.copy(currentScreen = AppScreen.DeviceDetail, live = docker),
+      actions = actions,
+      embedded = false,
+      initialTab = DetailTab.Containers
+    )
+  }
+
+  @Test
+  fun deviceContainersDark() = render("06c-device-containers-dark", OneUiAppearanceSetting.Dark) {
+    DeviceDetailScreen(
+      state = baseState.copy(currentScreen = AppScreen.DeviceDetail, live = docker),
+      actions = actions,
+      embedded = false,
+      initialTab = DetailTab.Containers
     )
   }
 

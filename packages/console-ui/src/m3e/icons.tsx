@@ -61,7 +61,11 @@ export type IconName =
   | "error"
   | "logout"
   | "download"
-  | "upload";
+  | "upload"
+  | "layers"
+  | "cube"
+  | "unfoldMore"
+  | "unfoldLess";
 
 const ICONS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -224,7 +228,22 @@ const ICONS: Record<IconName, React.ReactNode> = {
   ),
   logout: <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h11" />,
   download: <path d="M12 3.5v11M7.5 10 12 14.5 16.5 10M4.5 19.5h15" />,
-  upload: <path d="M12 20.5v-11M7.5 14 12 9.5 16.5 14M4.5 4.5h15" />
+  upload: <path d="M12 20.5v-11M7.5 14 12 9.5 16.5 14M4.5 4.5h15" />,
+  layers: (
+    <>
+      <path d="M12 3.5 3.5 8l8.5 4.5L20.5 8 12 3.5Z" />
+      <path d="M3.5 12.2 12 16.7l8.5-4.5" />
+      <path d="M3.5 16.4 12 20.9l8.5-4.5" />
+    </>
+  ),
+  cube: (
+    <>
+      <path d="M12 3.2 4.2 7.5v9L12 20.8l7.8-4.3v-9L12 3.2Z" />
+      <path d="M4.2 7.5 12 11.8l7.8-4.3M12 11.8v9" />
+    </>
+  ),
+  unfoldMore: <path d="m7.5 9 4.5-4.5L16.5 9M7.5 15l4.5 4.5 4.5-4.5" />,
+  unfoldLess: <path d="m7.5 5 4.5 4.5L16.5 5M7.5 19l4.5-4.5 4.5 4.5" />
 };
 
 export interface IconProps extends Omit<React.SVGProps<SVGSVGElement>, "name"> {

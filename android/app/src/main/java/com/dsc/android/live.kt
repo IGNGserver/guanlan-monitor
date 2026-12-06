@@ -144,6 +144,244 @@ fun containerStateLabel(container: LiveContainerDto): String {
   }
 }
 
+enum class ContainerGroupTone { Problem, Running, Partial, Stopped }
+
+enum class ContainerSortKey(val label: String) {
+  Smart("智能"),
+  Cpu("CPU"),
+  Memory("内存"),
+  Name("名称")
+}
+
+enum class ContainerSourceFilter(val label: String) {
+  All("全部"),
+  Compose("Compose"),
+  Standalone("独立")
+}
+
+data class ContainerDisplayName(val prefix: String?, val primary: String)
+
+data class ImageDisplayParts(val namespace: String?, val name: String, val tag: String?)
+
+data class ContainerGroup(
+  val key: String,
+  val project: String?,
+  val items: List<LiveContainerDto>,
+  val runningCount: Int,
+  val problemCount: Int,
+  val stoppedCount: Int,
+  val sampledRunningCount: Int,
+  val expectedStatsCount: Int,
+  val partialStats: Boolean,
+  val tone: ContainerGroupTone,
+  val cpuPercent: Double?,
+  val memoryBytes: Double?,
+  val networkRxRate: Double?,
+  val networkTxRate: Double?,
+  val blockReadRate: Double?,
+  val blockWriteRate: Double?
+)
+
+private val containerHealthRank: Map<ContainerHealth, Int> = mapOf(
+  ContainerHealth.Problem to 0,
+  ContainerHealth.Running to 1,
+  ContainerHealth.Stopped to 2
+)
+
+private val sha256ImageId = Regex("""^sha256:[a-f0-9]+$""", RegexOption.IGNORE_CASE)
+
+private fun sumKnownDoubles(values: List<Double?>): Double? =
+  if (values.any { it != null }) values.fold(0.0) { acc, v -> acc + (v ?: 0.0) } else null
+
+fun containerGroupKey(project: String?): String =
+  if (project == null) "__standalone__" else "project:$project"
+
+/** 全员已停止（0 运行、0 异常）的 Compose 组默认折叠，活跃或异常组始终默认展开。 */
+fun isGroupDefaultCollapsed(group: ContainerGroup): Boolean =
+  group.project != null && group.runningCount == 0 && group.problemCount == 0
+
+fun isContainerGroupOpen(
+  group: ContainerGroup,
+  manualToggles: Map<String, Boolean>,
+  searching: Boolean
+): Boolean {
+  if (searching) return true
+  manualToggles[group.key]?.let { return it }
+  return !isGroupDefaultCollapsed(group)
+}
+
+/** 视觉上弱化 Compose 组内重复的 `<project>-` / `<project>_` 前缀，不丢失容器完整名称。 */
+fun splitContainerDisplayName(name: String, project: String?): ContainerDisplayName {
+  if (project.isNullOrEmpty()) return ContainerDisplayName(prefix = null, primary = name)
+  if (
+    name.length > project.length + 1 &&
+    name.startsWith(project, ignoreCase = true) &&
+    (name[project.length] == '-' || name[project.length] == '_')
+  ) {
+    val primary = name.substring(project.length + 1)
+    if (primary.isNotEmpty()) {
+      return ContainerDisplayName(prefix = name.substring(0, project.length + 1), primary = primary)
+    }
+  }
+  return ContainerDisplayName(prefix = null, primary = name)
+}
+
+/** 拆分镜像的仓库前缀、镜像名与标签，便于窄屏优先保留镜像名与版本号。 */
+fun splitImageDisplay(image: String): ImageDisplayParts {
+  val trimmed = image.trim()
+  if (trimmed.isEmpty()) return ImageDisplayParts(namespace = null, name = "", tag = null)
+  val slash = trimmed.lastIndexOf('/')
+  val namespace = if (slash >= 0) trimmed.substring(0, slash + 1) else null
+  val tail = if (slash >= 0) trimmed.substring(slash + 1) else trimmed
+  if (namespace == null && sha256ImageId.matches(tail)) {
+    return ImageDisplayParts(namespace = null, name = tail, tag = null)
+  }
+  val digestAt = tail.indexOf('@')
+  if (digestAt > 0) {
+    return ImageDisplayParts(namespace = namespace, name = tail.substring(0, digestAt), tag = tail.substring(digestAt))
+  }
+  val colon = tail.lastIndexOf(':')
+  if (colon > 0 && colon < tail.length - 1) {
+    return ImageDisplayParts(namespace = namespace, name = tail.substring(0, colon), tag = tail.substring(colon + 1))
+  }
+  return ImageDisplayParts(namespace = namespace, name = tail, tag = null)
+}
+
+fun matchesContainer(item: LiveContainerDto, query: String): Boolean {
+  val needle = query.trim().lowercase()
+  if (needle.isEmpty()) return true
+  return "${item.name} ${item.project ?: ""} ${item.image} ${item.id}".lowercase().contains(needle)
+}
+
+fun sortContainers(items: List<LiveContainerDto>, key: ContainerSortKey): List<LiveContainerDto> {
+  fun compareName(left: LiveContainerDto, right: LiveContainerDto): Int {
+    val byName = left.name.lowercase().compareTo(right.name.lowercase())
+    return if (byName != 0) byName else left.id.compareTo(right.id)
+  }
+  fun compareSmart(left: LiveContainerDto, right: LiveContainerDto): Int {
+    val byHealth = (containerHealthRank[containerHealth(left)] ?: 2) - (containerHealthRank[containerHealth(right)] ?: 2)
+    return if (byHealth != 0) byHealth else compareName(left, right)
+  }
+  return when (key) {
+    ContainerSortKey.Name -> items.sortedWith(::compareName)
+    ContainerSortKey.Smart -> items.sortedWith(::compareSmart)
+    ContainerSortKey.Cpu, ContainerSortKey.Memory -> items.sortedWith { left, right ->
+      val a = if (key == ContainerSortKey.Cpu) left.cpuPercent else left.memoryBytes
+      val b = if (key == ContainerSortKey.Cpu) right.cpuPercent else right.memoryBytes
+      when {
+        a == null && b == null -> compareSmart(left, right)
+        a == null -> 1
+        b == null -> -1
+        else -> {
+          val cmp = b.compareTo(a)
+          if (cmp != 0) cmp else compareSmart(left, right)
+        }
+      }
+    }
+  }
+}
+
+fun groupContainers(
+  items: List<LiveContainerDto>,
+  rates: Map<String, ContainerRates> = emptyMap()
+): List<ContainerGroup> {
+  val grouped = LinkedHashMap<String?, MutableList<LiveContainerDto>>()
+  for (item in items) {
+    val project = item.project?.takeIf { it.isNotBlank() }
+    grouped.getOrPut(project) { mutableListOf() }.add(item)
+  }
+  return grouped.entries
+    .sortedWith { (left, _), (right, _) ->
+      when {
+        left == null && right == null -> 0
+        left == null -> 1
+        right == null -> -1
+        else -> left.lowercase().compareTo(right.lowercase())
+      }
+    }
+    .map { (project, members) ->
+      var runningCount = 0
+      var problemCount = 0
+      var stoppedCount = 0
+      var expectedStatsCount = 0
+      var sampledRunningCount = 0
+      for (member in members) {
+        when (containerHealth(member)) {
+          ContainerHealth.Running -> runningCount++
+          ContainerHealth.Problem -> problemCount++
+          ContainerHealth.Stopped -> stoppedCount++
+        }
+        if (member.state.equals("running", ignoreCase = true)) {
+          expectedStatsCount++
+          if (member.cpuPercent != null || member.memoryBytes != null) sampledRunningCount++
+        }
+      }
+      val tone = when {
+        problemCount > 0 -> ContainerGroupTone.Problem
+        runningCount == members.size && members.isNotEmpty() -> ContainerGroupTone.Running
+        runningCount > 0 -> ContainerGroupTone.Partial
+        else -> ContainerGroupTone.Stopped
+      }
+      ContainerGroup(
+        key = containerGroupKey(project),
+        project = project,
+        items = members,
+        runningCount = runningCount,
+        problemCount = problemCount,
+        stoppedCount = stoppedCount,
+        sampledRunningCount = sampledRunningCount,
+        expectedStatsCount = expectedStatsCount,
+        partialStats = expectedStatsCount > 0 && sampledRunningCount > 0 && sampledRunningCount < expectedStatsCount,
+        tone = tone,
+        cpuPercent = sumKnownDoubles(members.map { it.cpuPercent }),
+        memoryBytes = sumKnownDoubles(members.map { it.memoryBytes }),
+        networkRxRate = if (rates.isEmpty()) null else sumKnownDoubles(members.map { rates[it.id]?.networkRx }),
+        networkTxRate = if (rates.isEmpty()) null else sumKnownDoubles(members.map { rates[it.id]?.networkTx }),
+        blockReadRate = if (rates.isEmpty()) null else sumKnownDoubles(members.map { rates[it.id]?.blockRead }),
+        blockWriteRate = if (rates.isEmpty()) null else sumKnownDoubles(members.map { rates[it.id]?.blockWrite })
+      )
+    }
+}
+
+fun sortContainerGroups(groups: List<ContainerGroup>, key: ContainerSortKey): List<ContainerGroup> {
+  fun compareName(left: ContainerGroup, right: ContainerGroup): Int =
+    (left.project ?: "").lowercase().compareTo((right.project ?: "").lowercase())
+
+  fun compareSmart(left: ContainerGroup, right: ContainerGroup): Int {
+    val leftProblem = if (left.problemCount > 0) 0 else 1
+    val rightProblem = if (right.problemCount > 0) 0 else 1
+    if (leftProblem != rightProblem) return leftProblem - rightProblem
+    if (left.problemCount != right.problemCount) return right.problemCount - left.problemCount
+    val leftActive = if (left.runningCount > 0) 0 else 1
+    val rightActive = if (right.runningCount > 0) 0 else 1
+    if (leftActive != rightActive) return leftActive - rightActive
+    return compareName(left, right)
+  }
+
+  return groups.sortedWith { left, right ->
+    when {
+      left.project == null && right.project == null -> 0
+      left.project == null -> 1
+      right.project == null -> -1
+      key == ContainerSortKey.Name -> compareName(left, right)
+      key == ContainerSortKey.Smart -> compareSmart(left, right)
+      else -> {
+        val a = if (key == ContainerSortKey.Cpu) left.cpuPercent else left.memoryBytes
+        val b = if (key == ContainerSortKey.Cpu) right.cpuPercent else right.memoryBytes
+        when {
+          a == null && b == null -> compareSmart(left, right)
+          a == null -> 1
+          b == null -> -1
+          else -> {
+            val cmp = b.compareTo(a)
+            if (cmp != 0) cmp else compareSmart(left, right)
+          }
+        }
+      }
+    }
+  }
+}
+
 /* ---------- 进程 ---------- */
 
 enum class ProcessSortKey(val label: String, val descendingByDefault: Boolean) {

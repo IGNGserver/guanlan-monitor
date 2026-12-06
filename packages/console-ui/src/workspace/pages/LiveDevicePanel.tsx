@@ -8,7 +8,8 @@ import { Button, Icon } from "../ui";
 import { ChartReadout, TimeSeriesChart, type ChartInspection, type ChartSeries } from "../charts";
 import { indexChartSamples, latestChartValues } from "../chartInspection.ts";
 import { ChartTile, DashboardCell, DashboardGrid } from "../dashboard";
-import { DockerTable, LiveNote, ProcessTable } from "./LiveTables";
+import { LiveNote, ProcessTable } from "./LiveTables";
+import { DockerTable } from "./LiveDockerView";
 import { acceptsLiveSnapshot, containerRates, describeLiveError, isDisconnectedLiveError, isTransientLiveError, liveStatus, type ContainerRates, type LiveFailure, type LiveStatusTone } from "../livePresentation";
 import "./live.css";
 
@@ -154,7 +155,7 @@ function LiveTopicView({ deviceId, port, topic, interval, onIntervalChange, paus
     {failure && fresh && <p className="workspace-live__stale-note">{failure.detail}</p>}
     {fresh && topic === "metrics" && (compact ? <LiveNumbers data={snapshot.data as LiveMetricsData} /> : <LiveMetrics data={snapshot.data as LiveMetricsData} samples={samples} />)}
     {fresh && topic === "processes" && <ProcessTable data={snapshot.data as LiveProcesses} />}
-    {fresh && topic === "docker" && <DockerTable data={snapshot.data as LiveDocker} rates={rates} />}
+    {fresh && topic === "docker" && <DockerTable data={snapshot.data as LiveDocker} rates={rates} compact={compact} />}
   </div>;
 }
 

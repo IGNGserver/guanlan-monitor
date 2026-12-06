@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,6 +83,55 @@ enum class OneUiTextRole {
 @Composable
 fun OneUiText(
   text: String,
+  role: OneUiTextRole = OneUiTextRole.Body,
+  modifier: Modifier = Modifier,
+  color: Color? = null,
+  weight: FontWeight? = null,
+  maxLines: Int = when (role) {
+    OneUiTextRole.Body, OneUiTextRole.BodySecondary, OneUiTextRole.RowSubtitle, OneUiTextRole.Caption -> 4
+    else -> 2
+  },
+  textAlign: TextAlign? = null,
+  overflow: TextOverflow = TextOverflow.Ellipsis
+) {
+  val type = OneUiTheme.type
+  val colors = OneUiTheme.colors
+  val style: TextStyle = when (role) {
+    OneUiTextRole.Display -> type.displayLarge
+    OneUiTextRole.DisplaySecondary -> type.displayMedium
+    OneUiTextRole.Figure -> type.figureLarge
+    OneUiTextRole.FigureSecondary -> type.figureMedium
+    OneUiTextRole.TopBarLarge -> type.topBarLarge
+    OneUiTextRole.TopBarCollapsed -> type.topBarSmall
+    OneUiTextRole.Headline -> type.headline
+    OneUiTextRole.Title -> type.title
+    OneUiTextRole.Subtitle -> type.subtitle
+    OneUiTextRole.Body -> type.body
+    OneUiTextRole.BodySecondary -> type.bodySmall
+    OneUiTextRole.Caption -> type.caption
+    OneUiTextRole.Chip -> type.chipLabel
+    OneUiTextRole.Metric -> type.metricValue
+    OneUiTextRole.MetricUnit -> type.metricUnit
+    OneUiTextRole.RowTitle -> type.rowTitle
+    OneUiTextRole.RowSubtitle -> type.rowSubtitle
+    OneUiTextRole.SectionHeader -> type.sectionHeader
+    OneUiTextRole.ChartLabel -> type.chartLabel
+    OneUiTextRole.Mono -> type.monoFigure
+  }
+  Text(
+    text = text,
+    modifier = modifier,
+    color = color ?: colors.textPrimary,
+    style = weight?.let { style.copy(fontWeight = it) } ?: style,
+    maxLines = maxLines,
+    textAlign = textAlign,
+    overflow = overflow
+  )
+}
+
+@Composable
+fun OneUiText(
+  text: AnnotatedString,
   role: OneUiTextRole = OneUiTextRole.Body,
   modifier: Modifier = Modifier,
   color: Color? = null,

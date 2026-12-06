@@ -846,7 +846,7 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
         : null}
 
       {liveView ? <section className="workspace-live" aria-label={liveView === "processes" ? "进程" : "容器"}>
-        <LiveTopicPanel deviceId={selectedDevice.deviceId} topic={liveView === "processes" ? "processes" : "docker"} authenticated={liveAuthenticated} />
+        <LiveTopicPanel deviceId={selectedDevice.deviceId} topic={liveView === "processes" ? "processes" : "docker"} authenticated={liveAuthenticated} compact={touch} />
       </section> : <div className="workspace-device-dashboard">
         {(touch ? (touchPanel === "trends" ? tab.sections : findDeviceTab("overview").sections.filter((section) => touchPanel === "hardware" ? section.id === "section-info" : section.id === "section-overview-capacity")) : tab.sections).map((section) => liveOverviewActive && section.id === "section-overview" ? (
           <DashboardSection key={section.id} id={section.id} eyebrow="实时" title="核心性能 · 实时" description="每次刷新都直接询问设备，只保留最近两分钟。">
