@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,8 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,11 +35,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.dsc.android.ChartWindow
+import com.dsc.android.ContainerGroup
+import com.dsc.android.ContainerGroupTone
 import com.dsc.android.ContainerHealth
+import com.dsc.android.ContainerRates
+import com.dsc.android.ContainerSortKey
+import com.dsc.android.ContainerSourceFilter
 import com.dsc.android.LiveContainerDto
+import com.dsc.android.LiveDockerDto
 import com.dsc.android.LiveProcessDto
 import com.dsc.android.LiveResetState
 import com.dsc.android.LiveTone
@@ -45,13 +59,20 @@ import com.dsc.android.PROCESS_REORDER_MILLIS
 import com.dsc.android.ProcessSortKey
 import com.dsc.android.containerHealth
 import com.dsc.android.containerStateLabel
+import com.dsc.android.groupContainers
 import com.dsc.android.holdOrder
+import com.dsc.android.isContainerGroupOpen
 import com.dsc.android.liveExpired
 import com.dsc.android.liveMemoryPercent
 import com.dsc.android.liveSeries
 import com.dsc.android.liveStatus
+import com.dsc.android.matchesContainer
 import com.dsc.android.matchesProcess
+import com.dsc.android.sortContainerGroups
+import com.dsc.android.sortContainers
 import com.dsc.android.sortProcesses
+import com.dsc.android.splitContainerDisplayName
+import com.dsc.android.splitImageDisplay
 import com.dsc.android.ui.oneui.*
 import com.dsc.android.ui.shell.GuanlanActions
 
@@ -493,6 +514,13 @@ private fun BarTrack(fraction: Float, color: androidx.compose.ui.graphics.Color,
 
 /* ---------------- 容器 ---------------- */
 
+private class DockerOrder {
+  var groupKeys: List<String> = emptyList()
+  var itemIdsByGroup: Map<String, List<String>> = emptyMap()
+  var at: Long = 0L
+  var signature: String = ""
+}
+
 internal fun LazyListScope.liveDockerItems(live: LiveUiState?, nowMillis: Long, actions: GuanlanActions, authenticated: Boolean) {
   val fresh = liveHeader(live, nowMillis, actions, authenticated, intervals = listOf(2, 5, 10))
   val state = live?.takeIf { it.topic == LiveTopic.Docker }
@@ -501,41 +529,504 @@ internal fun LazyListScope.liveDockerItems(live: LiveUiState?, nowMillis: Long, 
     if (live != null && live.failure == null) item(key = "docker-wait") { OneUiSkeleton(height = 240.dp) }
     return
   }
-  item(key = "docker-summary") {
-    val colors = OneUiTheme.colors
-    val counts = data.items.groupingBy { containerHealth(it) }.eachCount()
-    OneUiText(
-      text = buildString {
-        append("共 ${data.totalCount} 个容器 · 运行中 ${counts[ContainerHealth.Running] ?: 0}")
-        counts[ContainerHealth.Problem]?.let { append(" · 需要关注 $it") }
-        counts[ContainerHealth.Stopped]?.let { append(" · 未运行 $it") }
-        if (data.truncated) append("（只返回了前 ${data.items.size} 个）")
-        if (data.statsCandidates != null && data.statsRead != null && data.statsRead < data.statsCandidates) {
-          append(" · 资源数据读到 ${data.statsRead}/${data.statsCandidates} 个")
-        }
-      },
-      role = OneUiTextRole.ChartLabel,
-      color = colors.textTertiary
-    )
-  }
   if (data.items.isEmpty()) {
     item(key = "docker-empty") { OneUiEmptyState(title = "没有容器", description = "Docker 可以访问，但当前没有任何容器。") }
     return
   }
-  ContainerHealth.entries.forEach { health ->
-    val group = data.items.filter { containerHealth(it) == health }.sortedBy { it.name.lowercase() }
-    if (group.isEmpty()) return@forEach
-    item(key = "docker:${health.name}") {
-      Column(
-        modifier = Modifier.oneUiStaleDim(!fresh),
-        verticalArrangement = Arrangement.spacedBy(OneUiTheme.metrics.spaceXs)
-      ) {
-        OneUiGroupHeader(label = "${health.label} · ${group.size}")
-        OneUiGroup {
-          group.forEachIndexed { index, container ->
-            if (index > 0) OneUiListDivider(indent = false)
-            ContainerRow(container = container, rates = state.dockerRates[container.id], health = health)
+  item(key = "docker-console") {
+    Box(modifier = Modifier.oneUiStaleDim(!fresh)) {
+      DockerConsoleSection(data = data, rates = state.dockerRates)
+    }
+  }
+}
+
+@Composable
+private fun DockerConsoleSection(data: LiveDockerDto, rates: Map<String, ContainerRates>) {
+  val colors = OneUiTheme.colors
+  val metrics = OneUiTheme.metrics
+  var query by rememberSaveable { mutableStateOf("") }
+  var healthFilterName by rememberSaveable { mutableStateOf<String?>(null) }
+  var sourceFilterName by rememberSaveable { mutableStateOf(ContainerSourceFilter.All.name) }
+  var sortKeyName by rememberSaveable { mutableStateOf(ContainerSortKey.Smart.name) }
+  var manualOpenKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
+  var manualCollapsedKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
+  var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+  val order = remember { DockerOrder() }
+
+  val needle = query.trim().lowercase()
+  val searching = needle.isNotEmpty()
+  var searchOverrides by remember(needle) { mutableStateOf(emptyMap<String, Boolean>()) }
+
+  val healthFilter = healthFilterName?.let { name -> ContainerHealth.entries.firstOrNull { it.name == name } }
+  val sortKey = ContainerSortKey.entries.firstOrNull { it.name == sortKeyName } ?: ContainerSortKey.Smart
+  val counts = data.items.groupingBy { containerHealth(it) }.eachCount()
+  val composeProjectCount = data.items.mapNotNull { it.project?.takeIf(String::isNotBlank) }.distinct().size
+  val standaloneTotalCount = data.items.count { it.project.isNullOrBlank() }
+  val hasBothSources = composeProjectCount > 0 && standaloneTotalCount > 0
+  val requestedSource = ContainerSourceFilter.entries.firstOrNull { it.name == sourceFilterName } ?: ContainerSourceFilter.All
+  val effectiveSource = if (hasBothSources) requestedSource else ContainerSourceFilter.All
+
+  val visibleItems = data.items.filter { item ->
+    val healthOk = healthFilter == null || containerHealth(item) == healthFilter
+    val sourceOk = when (effectiveSource) {
+      ContainerSourceFilter.All -> true
+      ContainerSourceFilter.Compose -> !item.project.isNullOrBlank()
+      ContainerSourceFilter.Standalone -> item.project.isNullOrBlank()
+    }
+    healthOk && sourceOk && matchesContainer(item, needle)
+  }
+
+  val rawGroups = sortContainerGroups(
+    groupContainers(visibleItems, rates).map { group ->
+      group.copy(items = sortContainers(group.items, sortKey))
+    },
+    sortKey
+  )
+
+  val dynamicSort = sortKey == ContainerSortKey.Cpu || sortKey == ContainerSortKey.Memory
+  val signature = "${sortKey.name}:${healthFilter?.name ?: "all"}:${effectiveSource.name}:$needle"
+  val holding = dynamicSort && expandedId != null && order.signature == signature
+  val now = System.currentTimeMillis()
+  val orderedGroups = if (!dynamicSort) {
+    rawGroups
+  } else {
+    if (!holding && (order.signature != signature || now - order.at >= PROCESS_REORDER_MILLIS)) {
+      order.groupKeys = rawGroups.map { it.key }
+      order.itemIdsByGroup = rawGroups.associate { group -> group.key to group.items.map { it.id } }
+      order.at = now
+      order.signature = signature
+    } else {
+      order.groupKeys = holdOrder(order.groupKeys, rawGroups.map { it.key })
+      order.itemIdsByGroup = rawGroups.associate { group ->
+        group.key to holdOrder(order.itemIdsByGroup[group.key].orEmpty(), group.items.map { it.id })
+      }
+    }
+    val byGroupKey = rawGroups.associateBy { it.key }
+    order.groupKeys.mapNotNull { key -> byGroupKey[key] }.map { group ->
+      val ids = order.itemIdsByGroup[group.key].orEmpty()
+      val byId = group.items.associateBy { it.id }
+      group.copy(items = ids.mapNotNull { byId[it] })
+    }
+  }
+
+  val composeGroups = orderedGroups.filter { it.project != null }
+  val standaloneGroup = orderedGroups.firstOrNull { it.project == null }
+  val composeContainerTotal = composeGroups.sumOf { it.items.size }
+  val manualToggles = buildMap {
+    manualOpenKeys.forEach { put(it, true) }
+    manualCollapsedKeys.forEach { put(it, false) }
+  }
+  fun isGroupOpen(group: ContainerGroup): Boolean =
+    if (searching) searchOverrides[group.key] ?: true
+    else isContainerGroupOpen(group, manualToggles, searching = false)
+
+  val anyComposeOpen = composeGroups.any(::isGroupOpen)
+
+  fun setGroupOpen(key: String, open: Boolean) {
+    if (searching) {
+      searchOverrides = searchOverrides + (key to open)
+    } else if (open) {
+      manualOpenKeys = (manualOpenKeys - key) + key
+      manualCollapsedKeys = manualCollapsedKeys - key
+    } else {
+      manualCollapsedKeys = (manualCollapsedKeys - key) + key
+      manualOpenKeys = manualOpenKeys - key
+    }
+  }
+
+  fun toggleAllCompose() {
+    val targetOpen = !anyComposeOpen
+    val keys = composeGroups.map { it.key }
+    if (searching) {
+      searchOverrides = searchOverrides + keys.associateWith { targetOpen }
+    } else if (targetOpen) {
+      manualOpenKeys = (manualOpenKeys - keys.toSet()) + keys
+      manualCollapsedKeys = manualCollapsedKeys - keys.toSet()
+    } else {
+      manualCollapsedKeys = (manualCollapsedKeys - keys.toSet()) + keys
+      manualOpenKeys = manualOpenKeys - keys.toSet()
+    }
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val wideLayout = maxWidth >= 600.dp
+      val sortRow: @Composable (Modifier) -> Unit = { rowModifier ->
+        val sortScroll = rememberScrollState()
+        Row(
+          modifier = rowModifier
+            .oneUiHorizontalFadingEdge(sortScroll)
+            .horizontalScroll(sortScroll),
+          horizontalArrangement = Arrangement.spacedBy(metrics.spaceXs),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          OneUiText(text = "排序", role = OneUiTextRole.ChartLabel, color = colors.textTertiary)
+          ContainerSortKey.entries.forEach { key ->
+            val active = key == sortKey
+            OneUiFilterChip(
+              label = key.label,
+              selected = active,
+              onClick = { sortKeyName = key.name }
+            )
           }
+          if (composeGroups.isNotEmpty()) {
+            OneUiFilterChip(
+              label = if (anyComposeOpen) "全部收起" else "全部展开",
+              selected = false,
+              onClick = ::toggleAllCompose,
+              leadingIcon = {
+                OneUiIcon(
+                  imageVector = if (anyComposeOpen) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                  contentDescription = null,
+                  size = 16.dp,
+                  tint = colors.textSecondary
+                )
+              }
+            )
+          }
+        }
+      }
+
+      if (wideLayout) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(metrics.spaceM),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          OneUiCompactSearchBar(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "搜索容器、Compose 项目、镜像或 ID",
+            onClearOrClose = { query = "" },
+            modifier = Modifier.width(280.dp)
+          )
+          sortRow(Modifier.weight(1f))
+        }
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
+          OneUiCompactSearchBar(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "搜索容器、Compose 项目、镜像或 ID",
+            onClearOrClose = { query = "" }
+          )
+          sortRow(Modifier.fillMaxWidth())
+        }
+      }
+    }
+
+    val filterScroll = rememberScrollState()
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .oneUiHorizontalFadingEdge(filterScroll)
+        .horizontalScroll(filterScroll),
+      horizontalArrangement = Arrangement.spacedBy(metrics.spaceXs),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      OneUiFilterChip(
+        label = "全部",
+        value = data.items.size.toString(),
+        selected = healthFilter == null,
+        onClick = { healthFilterName = null }
+      )
+      ContainerHealth.entries.forEach { health ->
+        val count = counts[health] ?: 0
+        val selected = healthFilter == health
+        val dotColor = when (health) {
+          ContainerHealth.Problem -> if (selected) colors.textOnAccent else colors.warning
+          ContainerHealth.Running -> if (selected) colors.textOnAccent else colors.online
+          ContainerHealth.Stopped -> if (selected) colors.textOnAccent else colors.offline
+        }
+        OneUiFilterChip(
+          label = health.label,
+          value = count.toString(),
+          selected = selected,
+          onClick = { healthFilterName = if (selected) null else health.name },
+          leadingIcon = if (count > 0) {
+            { OneUiStatusDot(color = dotColor) }
+          } else null
+        )
+      }
+      if (hasBothSources) {
+        OneUiFilterChip(
+          label = "Compose",
+          value = "${composeProjectCount}组",
+          selected = effectiveSource == ContainerSourceFilter.Compose,
+          onClick = {
+            sourceFilterName = if (effectiveSource == ContainerSourceFilter.Compose) ContainerSourceFilter.All.name else ContainerSourceFilter.Compose.name
+          },
+          leadingIcon = {
+            OneUiIcon(
+              imageVector = Icons.Rounded.Layers,
+              contentDescription = null,
+              size = 15.dp,
+              tint = if (effectiveSource == ContainerSourceFilter.Compose) colors.textOnAccent else colors.textSecondary
+            )
+          }
+        )
+        OneUiFilterChip(
+          label = "独立",
+          value = "$standaloneTotalCount",
+          selected = effectiveSource == ContainerSourceFilter.Standalone,
+          onClick = {
+            sourceFilterName = if (effectiveSource == ContainerSourceFilter.Standalone) ContainerSourceFilter.All.name else ContainerSourceFilter.Standalone.name
+          },
+          leadingIcon = {
+            OneUiIcon(
+              imageVector = Icons.Rounded.Inventory2,
+              contentDescription = null,
+              size = 15.dp,
+              tint = if (effectiveSource == ContainerSourceFilter.Standalone) colors.textOnAccent else colors.textSecondary
+            )
+          }
+        )
+      }
+    }
+
+    OneUiText(
+      text = buildString {
+        append("共 ${data.totalCount} 个容器")
+        if (composeProjectCount > 0) append(" · $composeProjectCount 组 Compose")
+        if (standaloneTotalCount > 0) append(" · $standaloneTotalCount 个独立")
+        if (data.truncated) append("（仅返回前 ${data.items.size} 个）")
+        if (data.statsCandidates != null && data.statsRead != null && data.statsRead < data.statsCandidates) {
+          append(" · 资源采样 ${data.statsRead}/${data.statsCandidates}")
+        }
+        if (holding) append(" · 顺序已固定")
+      },
+      role = OneUiTextRole.ChartLabel,
+      color = colors.textTertiary
+    )
+
+    if (visibleItems.isEmpty()) {
+      OneUiEmptyState(
+        title = if (searching) "没有匹配的容器" else "当前筛选下没有容器",
+        description = if (searching) "没有名称、Compose 项目、镜像或 ID 包含「${query.trim()}」的容器。" else "可清除筛选条件查看全部容器。",
+        actionLabel = "清除筛选",
+        onAction = {
+          query = ""
+          healthFilterName = null
+          sourceFilterName = ContainerSourceFilter.All.name
+        }
+      )
+      return@Column
+    }
+
+    if (composeGroups.isNotEmpty()) {
+      Column(verticalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
+        OneUiGroupHeader(
+          label = "Compose 项目 · ${composeGroups.size} 组",
+          description = "$composeContainerTotal 个容器 · 全停止项目默认收起"
+        )
+        composeGroups.forEach { group ->
+          val open = isGroupOpen(group)
+          ComposeStackCard(
+            group = group,
+            open = open,
+            rates = rates,
+            expandedId = expandedId,
+            onToggleGroup = { setGroupOpen(group.key, !open) },
+            onToggleExpand = { id -> expandedId = if (expandedId == id) null else id }
+          )
+        }
+      }
+    }
+
+    if (standaloneGroup != null && standaloneGroup.items.isNotEmpty()) {
+      if (composeGroups.isNotEmpty()) {
+        Spacer(Modifier.height(metrics.spaceXs))
+      }
+      Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
+        val summary = buildList {
+          if (standaloneGroup.problemCount > 0) add("${standaloneGroup.problemCount} 个异常")
+          standaloneGroup.cpuPercent?.let { add("CPU ${formatPercent(it)}") }
+          standaloneGroup.memoryBytes?.let { add("内存 ${formatBytes(it)}") }
+          if (standaloneGroup.partialStats) add("部分采样 ${standaloneGroup.sampledRunningCount}/${standaloneGroup.expectedStatsCount}")
+        }.joinToString(" · ").takeIf { it.isNotBlank() }
+
+        OneUiGroupHeader(
+          label = "独立容器 · ${standaloneGroup.items.size}",
+          description = summary ?: "未归属 Compose 项目的独立运行容器"
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          if (maxWidth >= 600.dp && standaloneGroup.items.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
+              standaloneGroup.items.chunked(2).forEach { pair ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(metrics.cardGap),
+                  verticalAlignment = Alignment.Top
+                ) {
+                  pair.forEach { container ->
+                    OneUiGroup(modifier = Modifier.weight(1f)) {
+                      ContainerRow(
+                        container = container,
+                        rates = rates[container.id],
+                        project = null,
+                        expanded = expandedId == container.id,
+                        onToggle = { expandedId = if (expandedId == container.id) null else container.id }
+                      )
+                    }
+                  }
+                  if (pair.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                  }
+                }
+              }
+            }
+          } else {
+            OneUiGroup {
+              standaloneGroup.items.forEachIndexed { index, container ->
+                if (index > 0) OneUiListDivider(indent = false)
+                ContainerRow(
+                  container = container,
+                  rates = rates[container.id],
+                  project = null,
+                  expanded = expandedId == container.id,
+                  onToggle = { expandedId = if (expandedId == container.id) null else container.id }
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    OneUiText(
+      text = "按 Compose 项目（com.docker.compose.project）分组，点按容器可展开完整 ID、镜像与累计 I/O；Docker CPU 按单核计数，可超过 100%，「—」表示未读到而非零。",
+      role = OneUiTextRole.ChartLabel,
+      color = colors.textTertiary
+    )
+  }
+}
+
+@Composable
+private fun ComposeStackCard(
+  group: ContainerGroup,
+  open: Boolean,
+  rates: Map<String, ContainerRates>,
+  expandedId: String?,
+  onToggleGroup: () -> Unit,
+  onToggleExpand: (String) -> Unit
+) {
+  val colors = OneUiTheme.colors
+  val metrics = OneUiTheme.metrics
+  val dotColor = when (group.tone) {
+    ContainerGroupTone.Problem -> colors.warning
+    ContainerGroupTone.Running -> colors.online
+    ContainerGroupTone.Partial -> colors.accent
+    ContainerGroupTone.Stopped -> colors.offline
+  }
+  val pillTone = when (group.tone) {
+    ContainerGroupTone.Problem -> OneUiPillTone.Warning
+    ContainerGroupTone.Running -> OneUiPillTone.Online
+    ContainerGroupTone.Partial -> OneUiPillTone.Accent
+    ContainerGroupTone.Stopped -> OneUiPillTone.Neutral
+  }
+  val statusText = when {
+    group.problemCount > 0 -> "${group.runningCount}/${group.items.size} · ${group.problemCount}异常"
+    group.runningCount == group.items.size -> "${group.runningCount}/${group.items.size} 运行"
+    group.runningCount > 0 -> "${group.runningCount}/${group.items.size} 运行"
+    else -> "0/${group.items.size} 已停止"
+  }
+  val matrixItems = remember(group.items) {
+    group.items.map { item ->
+      val health = containerHealth(item)
+      val tone = when (health) {
+        ContainerHealth.Problem -> OneUiPillTone.Warning
+        ContainerHealth.Running -> OneUiPillTone.Online
+        ContainerHealth.Stopped -> OneUiPillTone.Offline
+      }
+      val load = when {
+        health == ContainerHealth.Stopped -> 0.25f
+        item.cpuPercent != null -> (item.cpuPercent / 100.0).toFloat().coerceIn(0.28f, 1f)
+        item.memoryBytes != null && item.memoryLimitBytes != null && item.memoryLimitBytes > 0 ->
+          (item.memoryBytes / item.memoryLimitBytes).toFloat().coerceIn(0.28f, 1f)
+        else -> 0.45f
+      }
+      OneUiFleetDotSpec(key = item.id, tone = tone, loadFraction = load)
+    }
+  }
+  val metricsSummary = buildList {
+    add("CPU ${group.cpuPercent?.let(::formatPercent) ?: "—"}")
+    add("内存 ${group.memoryBytes?.let(::formatBytes) ?: "—"}")
+    if (group.networkRxRate != null || group.networkTxRate != null) {
+      add("↓${group.networkRxRate?.let(::formatSpeed) ?: "—"} ↑${group.networkTxRate?.let(::formatSpeed) ?: "—"}")
+    }
+    if (group.partialStats) {
+      add("部分采样 ${group.sampledRunningCount}/${group.expectedStatsCount}")
+    }
+  }.joinToString(" · ")
+
+  OneUiGroup {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .oneUiPressable(
+          onClick = onToggleGroup,
+          shape = OneUiTheme.shapes.group,
+          minHeight = metrics.rowMinHeight,
+          stateLabel = if (open) "已展开，点按收起" else "已收起，点按展开"
+        )
+        .padding(horizontal = metrics.spaceM, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.spaceXs)
+      ) {
+        OneUiStatusDot(color = dotColor)
+        OneUiIcon(
+          imageVector = Icons.Rounded.Layers,
+          contentDescription = null,
+          size = 18.dp,
+          tint = if (group.tone == ContainerGroupTone.Stopped) colors.textTertiary else colors.accent
+        )
+        OneUiText(
+          text = group.project ?: "独立容器",
+          role = OneUiTextRole.RowTitle,
+          color = if (group.tone == ContainerGroupTone.Stopped) colors.textSecondary else colors.textPrimary,
+          weight = FontWeight.SemiBold,
+          maxLines = 1,
+          modifier = Modifier.weight(1f)
+        )
+        OneUiPill(label = statusText, tone = pillTone)
+        OneUiInlineChevron(expanded = open)
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.spaceS)
+      ) {
+        OneUiMiniFleetMatrix(
+          items = matrixItems,
+          maxVisible = 10,
+          summaryDescription = "${group.items.size} 个容器，${group.runningCount} 个运行中"
+        )
+        OneUiText(
+          text = metricsSummary,
+          role = OneUiTextRole.ChartLabel,
+          color = colors.textSecondary,
+          maxLines = 1,
+          modifier = Modifier.weight(1f)
+        )
+      }
+    }
+
+    AnimatedVisibility(visible = open) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        OneUiListDivider(indent = false)
+        group.items.forEachIndexed { index, container ->
+          if (index > 0) OneUiListDivider(indent = false)
+          ContainerRow(
+            container = container,
+            rates = rates[container.id],
+            project = group.project,
+            expanded = expandedId == container.id,
+            onToggle = { onToggleExpand(container.id) }
+          )
         }
       }
     }
@@ -543,35 +1034,95 @@ internal fun LazyListScope.liveDockerItems(live: LiveUiState?, nowMillis: Long, 
 }
 
 @Composable
-private fun ContainerRow(container: LiveContainerDto, rates: com.dsc.android.ContainerRates?, health: ContainerHealth) {
+private fun ContainerRow(
+  container: LiveContainerDto,
+  rates: ContainerRates?,
+  project: String?,
+  expanded: Boolean,
+  onToggle: () -> Unit
+) {
   val colors = OneUiTheme.colors
   val metrics = OneUiTheme.metrics
+  val health = containerHealth(container)
   val memoryRatio = container.memoryBytes?.let { used -> container.memoryLimitBytes?.takeIf { it > 0 }?.let { used / it } }
+  val displayName = remember(container.name, project) { splitContainerDisplayName(container.name, project) }
+  val imageParts = remember(container.image) { splitImageDisplay(container.image) }
+  val nameAnnotated = buildAnnotatedString {
+    if (displayName.prefix != null) {
+      withStyle(SpanStyle(color = colors.textTertiary, fontWeight = FontWeight.Normal)) {
+        append(displayName.prefix)
+      }
+    }
+    withStyle(SpanStyle(color = if (health == ContainerHealth.Stopped) colors.textSecondary else colors.textPrimary, fontWeight = FontWeight.SemiBold)) {
+      append(displayName.primary)
+    }
+  }
+  val imageAnnotated = buildAnnotatedString {
+    if (imageParts.name.isNotEmpty()) {
+      if (imageParts.namespace != null) {
+        withStyle(SpanStyle(color = colors.textTertiary)) { append(imageParts.namespace) }
+      }
+      withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Medium)) { append(imageParts.name) }
+      if (imageParts.tag != null) {
+        withStyle(SpanStyle(color = colors.accent)) {
+          append(if (imageParts.tag.startsWith("@")) imageParts.tag else ":${imageParts.tag}")
+        }
+      }
+    }
+    if (container.status.isNotBlank()) {
+      if (imageParts.name.isNotEmpty()) {
+        withStyle(SpanStyle(color = colors.textTertiary)) { append(" · ") }
+      }
+      withStyle(SpanStyle(color = colors.textTertiary)) { append(container.status) }
+    }
+  }
+  val stateDotColor = when (health) {
+    ContainerHealth.Problem -> colors.warning
+    ContainerHealth.Running -> colors.online
+    ContainerHealth.Stopped -> colors.offline
+  }
+  val stateTextColor = when (health) {
+    ContainerHealth.Problem -> colors.warningContent
+    ContainerHealth.Running -> colors.onlineContent
+    ContainerHealth.Stopped -> colors.textTertiary
+  }
+
   Column(
     modifier = Modifier
       .fillMaxWidth()
+      .oneUiPressable(onClick = onToggle, shape = OneUiTheme.shapes.tile, minHeight = metrics.touchTarget)
       .padding(horizontal = metrics.spaceM, vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp)
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      OneUiText(text = container.name, role = OneUiTextRole.RowTitle, maxLines = 1, modifier = Modifier.weight(1f))
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(metrics.spaceXs)
+    ) {
+      OneUiStatusDot(color = stateDotColor)
+      OneUiText(
+        text = nameAnnotated,
+        role = OneUiTextRole.RowTitle,
+        maxLines = 1,
+        modifier = Modifier.weight(1f)
+      )
       OneUiText(
         text = containerStateLabel(container),
         role = OneUiTextRole.ChartLabel,
-        color = when (health) {
-          ContainerHealth.Problem -> colors.criticalContent
-          ContainerHealth.Running -> colors.onlineContent
-          ContainerHealth.Stopped -> colors.textTertiary
-        },
-        weight = FontWeight.SemiBold
+        color = stateTextColor,
+        weight = FontWeight.SemiBold,
+        maxLines = 1
+      )
+      OneUiInlineChevron(expanded = expanded, size = 18.dp)
+    }
+
+    if (imageAnnotated.isNotEmpty()) {
+      OneUiText(
+        text = imageAnnotated,
+        role = OneUiTextRole.ChartLabel,
+        maxLines = 2
       )
     }
-    OneUiText(
-      text = listOfNotNull(container.image.takeIf { it.isNotBlank() }, container.project?.let { "项目 $it" }, container.status.takeIf { it.isNotBlank() }).joinToString(" · "),
-      role = OneUiTextRole.ChartLabel,
-      color = colors.textTertiary,
-      maxLines = 2
-    )
+
     if (health != ContainerHealth.Stopped) {
       OneUiText(
         text = buildString {
@@ -579,20 +1130,46 @@ private fun ContainerRow(container: LiveContainerDto, rates: com.dsc.android.Con
           append(" · 内存 ${container.memoryBytes?.let(::formatBytes) ?: "—"}")
           container.memoryLimitBytes?.takeIf { it > 0 }?.let { append(" / ${formatBytes(it)}") }
           rates?.let { r ->
-            if (r.networkRx != null || r.networkTx != null) append(" · 网络 ↓${r.networkRx?.let(::formatSpeed) ?: "—"} ↑${r.networkTx?.let(::formatSpeed) ?: "—"}")
-            if (r.blockRead != null || r.blockWrite != null) append(" · 磁盘 读${r.blockRead?.let(::formatSpeed) ?: "—"} 写${r.blockWrite?.let(::formatSpeed) ?: "—"}")
+            if (r.networkRx != null || r.networkTx != null) {
+              append(" · 网络 ↓${r.networkRx?.let(::formatSpeed) ?: "—"} ↑${r.networkTx?.let(::formatSpeed) ?: "—"}")
+            }
           }
         },
         role = OneUiTextRole.ChartLabel,
-        color = colors.textSecondary
+        color = colors.textSecondary,
+        maxLines = 2
       )
-      memoryRatio?.let { ratio ->
+      val barFraction = memoryRatio ?: container.cpuPercent?.let { (it / 100.0).coerceIn(0.0, 1.0) }
+      if (barFraction != null) {
         OneUiLinearProgress(
-          fraction = ratio.toFloat().coerceIn(0f, 1f),
-          color = if (ratio >= 0.9) colors.warning else colors.seriesColor(1),
+          fraction = barFraction.toFloat().coerceIn(0f, 1f),
+          color = when {
+            memoryRatio != null && memoryRatio >= 0.9 -> colors.warning
+            memoryRatio != null -> colors.seriesColor(1)
+            else -> colors.seriesColor(0)
+          },
           height = 3.dp
         )
       }
+    }
+
+    AnimatedVisibility(visible = expanded) {
+      OneUiMetaTable(
+        modifier = Modifier.padding(top = 6.dp),
+        items = listOf(
+          "完整名称" to container.name,
+          "容器 ID" to container.id.take(12),
+          "归属" to (container.project?.takeIf(String::isNotBlank)?.let { "Compose · $it" } ?: "独立容器"),
+          "完整镜像" to container.image.ifBlank { "—" },
+          "状态详情" to container.status.ifBlank { containerStateLabel(container) },
+          "内存 / 限额" to "${container.memoryBytes?.let(::formatBytes) ?: "—"} / ${container.memoryLimitBytes?.takeIf { it > 0 }?.let(::formatBytes) ?: "无限额"}",
+          "网络实时" to "↓ ${rates?.networkRx?.let(::formatSpeed) ?: "—"} / ↑ ${rates?.networkTx?.let(::formatSpeed) ?: "—"}",
+          "网络累计" to "↓ ${container.networkRxBytes?.let(::formatBytes) ?: "—"} / ↑ ${container.networkTxBytes?.let(::formatBytes) ?: "—"}",
+          "磁盘实时" to "读 ${rates?.blockRead?.let(::formatSpeed) ?: "—"} / 写 ${rates?.blockWrite?.let(::formatSpeed) ?: "—"}",
+          "磁盘累计" to "读 ${container.blockReadBytes?.let(::formatBytes) ?: "—"} / 写 ${container.blockWriteBytes?.let(::formatBytes) ?: "—"}"
+        ),
+        selectable = true
+      )
     }
   }
 }

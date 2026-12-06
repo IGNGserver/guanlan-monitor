@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptsLiveSnapshot, containerHealth, containerRates, containerStateLabel, describeLiveError, groupContainers, holdOrder, sortProcesses, isDisconnectedLiveError, isTransientLiveError, liveErrorCode, liveErrorMessage, liveStatus } from "./livePresentation.ts";
+import {
+  acceptsLiveSnapshot,
+  containerHealth,
+  containerRates,
+  containerStateLabel,
+  describeLiveError,
+  groupContainers,
+  holdOrder,
+  isContainerGroupOpen,
+  isDisconnectedLiveError,
+  isGroupDefaultCollapsed,
+  isTransientLiveError,
+  liveErrorCode,
+  liveErrorMessage,
+  liveStatus,
+  matchesContainer,
+  sortContainerGroups,
+  sortContainers,
+  sortProcesses,
+  splitContainerDisplayName,
+  splitImageDisplay,
+  type ContainerRates
+} from "./livePresentation.ts";
 import type { LiveContainer, LiveDocker, LiveProcess, LiveSnapshot } from "@dsc/shared";
 
 test("live view refuses an answer for another device, topic or without a session", () => {
@@ -77,12 +99,122 @@ test("containers are read as fine, needing attention, or not running", () => {
 });
 
 test("containers group by Compose project with totals of what was read", () => {
-  const container = (id: string, project: string | null, cpuPercent: number | null, memoryBytes: number | null): LiveContainer => ({ id, name: id, image: "i", state: "running", status: "Up", project, cpuPercent, memoryBytes, memoryLimitBytes: null, networkRxBytes: null, networkTxBytes: null, blockReadBytes: null, blockWriteBytes: null });
-  const groups = groupContainers([container("a", null, 1, 10), container("b", "web", 2, null), container("c", "app", null, null), container("d", "web", 3, 5)]);
+  const container = (id: string, project: string | null, cpuPercent: number | null, memoryBytes: number | null, patch: Partial<LiveContainer> = {}): LiveContainer => ({
+    id,
+    name: id,
+    image: "i",
+    state: "running",
+    status: "Up",
+    project,
+    cpuPercent,
+    memoryBytes,
+    memoryLimitBytes: null,
+    networkRxBytes: null,
+    networkTxBytes: null,
+    blockReadBytes: null,
+    blockWriteBytes: null,
+    ...patch
+  });
+  const rates = new Map<string, ContainerRates>([
+    ["b", { networkRx: 120, networkTx: 40, blockRead: null, blockWrite: 10 }],
+    ["d", { networkRx: 80, networkTx: null, blockRead: null, blockWrite: 25 }]
+  ]);
+  const groups = groupContainers(
+    [
+      container("a", null, 1, 10),
+      container("b", "web", 2, null),
+      container("c", "app", null, null, { state: "exited", status: "Exited (0)" }),
+      container("d", "web", 3, 5),
+      container("e", "web", null, null, { state: "running", status: "Up (unhealthy)" })
+    ],
+    rates
+  );
   assert.deepEqual(groups.map((group) => group.project), ["app", "web", null], "named projects first, unassigned last");
   assert.equal(groups[0].cpuPercent, null, "nothing read is not zero");
+  assert.equal(groups[0].tone, "stopped");
+  assert.equal(isGroupDefaultCollapsed(groups[0]), true, "all-stopped Compose stacks collapse by default");
   assert.equal(groups[1].cpuPercent, 5);
   assert.equal(groups[1].memoryBytes, 5);
+  assert.equal(groups[1].runningCount, 2);
+  assert.equal(groups[1].problemCount, 1);
+  assert.equal(groups[1].tone, "problem");
+  assert.equal(groups[1].partialStats, true, "unsampled running member flags partial totals");
+  assert.equal(groups[1].networkRxRate, 200);
+  assert.equal(groups[1].networkTxRate, 40);
+  assert.equal(groups[1].blockReadRate, null);
+  assert.equal(groups[1].blockWriteRate, 35);
+  assert.equal(isGroupDefaultCollapsed(groups[1]), false, "problem stacks never collapse by default");
+  assert.equal(isGroupDefaultCollapsed(groups[2]), false, "standalone section is not default-collapsed");
+});
+
+test("container group open state honours search expansion without discarding manual toggles", () => {
+  const stoppedStack = { key: "project:backup", project: "backup", runningCount: 0, problemCount: 0 };
+  const activeStack = { key: "project:media", project: "media", runningCount: 2, problemCount: 0 };
+  const toggles = new Map<string, boolean>([["project:media", false]]);
+  assert.equal(isContainerGroupOpen(stoppedStack, toggles, false), false);
+  assert.equal(isContainerGroupOpen(activeStack, toggles, false), false, "manual collapse overrides default open");
+  assert.equal(isContainerGroupOpen(stoppedStack, toggles, true), true, "search temporarily opens stopped stack");
+  assert.equal(isContainerGroupOpen(activeStack, toggles, true), true, "search temporarily opens collapsed stack");
+  toggles.set("project:backup", true);
+  assert.equal(isContainerGroupOpen(stoppedStack, toggles, false), true, "manual open overrides default collapse");
+});
+
+test("Compose group and container sorting prioritizes problems, keeps unknown metrics last and standalone last", () => {
+  const container = (id: string, name: string, project: string | null, patch: Partial<LiveContainer> = {}): LiveContainer => ({
+    id,
+    name,
+    image: "img:1",
+    state: "running",
+    status: "Up",
+    project,
+    cpuPercent: null,
+    memoryBytes: null,
+    memoryLimitBytes: null,
+    networkRxBytes: null,
+    networkTxBytes: null,
+    blockReadBytes: null,
+    blockWriteBytes: null,
+    ...patch
+  });
+  const items = [
+    container("1", "z-ok", "alpha", { cpuPercent: 5, memoryBytes: 100 }),
+    container("2", "a-stopped", "alpha", { state: "exited", status: "Exited (0)" }),
+    container("3", "m-bad", "alpha", { state: "restarting", status: "Restarting", cpuPercent: 1 })
+  ];
+  assert.deepEqual(sortContainers(items, "smart").map((item) => item.id), ["3", "1", "2"]);
+  assert.deepEqual(sortContainers(items, "cpu").map((item) => item.id), ["1", "3", "2"]);
+  assert.deepEqual(sortContainers(items, "name").map((item) => item.id), ["2", "3", "1"]);
+
+  const groups = groupContainers([
+    container("1", "solo", null, { cpuPercent: 99 }),
+    container("2", "z-ok", "zebra", { state: "running", cpuPercent: 2, memoryBytes: 500 }),
+    container("3", "cold", "archive", { state: "exited", status: "Exited (0)" }),
+    container("4", "bad", "media", { state: "running", status: "Up (unhealthy)", cpuPercent: 10, memoryBytes: 200 })
+  ]);
+  assert.deepEqual(sortContainerGroups(groups, "smart").map((group) => group.project), ["media", "zebra", "archive", null]);
+  assert.deepEqual(sortContainerGroups(groups, "cpu").map((group) => group.project), ["media", "zebra", "archive", null]);
+  assert.deepEqual(sortContainerGroups(groups, "memory").map((group) => group.project), ["zebra", "media", "archive", null]);
+  assert.deepEqual(sortContainerGroups(groups, "name").map((group) => group.project), ["archive", "media", "zebra", null]);
+});
+
+test("container display name dimming and image splitting preserve exact text without loss", () => {
+  assert.deepEqual(splitContainerDisplayName("guanlan-hub-1", "guanlan"), { prefix: "guanlan-", primary: "hub-1" });
+  assert.deepEqual(splitContainerDisplayName("media_jellyfin_1", "media"), { prefix: "media_", primary: "jellyfin_1" });
+  assert.deepEqual(splitContainerDisplayName("custom-name", "guanlan"), { prefix: null, primary: "custom-name" });
+  assert.deepEqual(splitContainerDisplayName("guanlan-", "guanlan"), { prefix: null, primary: "guanlan-" });
+  assert.deepEqual(splitContainerDisplayName("watchtower", null), { prefix: null, primary: "watchtower" });
+
+  assert.deepEqual(splitImageDisplay("ghcr.io/igngserver/guanlan-hub:v3.0.181"), { namespace: "ghcr.io/igngserver/", name: "guanlan-hub", tag: "v3.0.181" });
+  assert.deepEqual(splitImageDisplay("localhost:5000/my-app"), { namespace: "localhost:5000/", name: "my-app", tag: null });
+  assert.deepEqual(splitImageDisplay("mysql:8.4"), { namespace: null, name: "mysql", tag: "8.4" });
+  assert.deepEqual(splitImageDisplay("sha256:abcdef123456"), { namespace: null, name: "sha256:abcdef123456", tag: null });
+  assert.deepEqual(splitImageDisplay("repo/app@sha256:1234"), { namespace: "repo/", name: "app", tag: "@sha256:1234" });
+
+  const sample: LiveContainer = { id: "abcdef1234567890", name: "guanlan-redis-1", image: "redis:7-alpine", state: "running", status: "Up", project: "guanlan", cpuPercent: null, memoryBytes: null, memoryLimitBytes: null, networkRxBytes: null, networkTxBytes: null, blockReadBytes: null, blockWriteBytes: null };
+  assert.equal(matchesContainer(sample, "guanlan"), true);
+  assert.equal(matchesContainer(sample, "alpine"), true);
+  assert.equal(matchesContainer(sample, "abcdef12"), true);
+  assert.equal(matchesContainer(sample, "postgres"), false);
 });
 
 test("process sorting keeps unknown values last and ties stable", () => {

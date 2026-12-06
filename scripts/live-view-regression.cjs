@@ -17,7 +17,7 @@ async function run() {
     page.on("pageerror", (error) => errors.push(error.message));
     await context.addInitScript(() => localStorage.setItem("dsc-web-layout", "desktop"));
     let connected = true;
-    let dockerDenied = true;
+    let dockerMode = "denied";
     let calls = 0;
     let resets = 0;
     let conflictAt = null;
@@ -37,9 +37,17 @@ async function run() {
           let data;
           if (topic === "metrics") data = { observedAt: new Date().toISOString(), cpuPercent: 12.5, memoryUsedBytes: 2048, memoryTotalBytes: 4096, diskReadBytesPerSec: 100, diskWriteBytesPerSec: null, networkRxBytesPerSec: 300, networkTxBytesPerSec: 400 };
           if (topic === "processes") data = { observedAt: new Date().toISOString(), cpuScale: "host", memoryKind: "rss", totalCount: 1, truncated: false, items: [{ id: "fixture:42:100", pid: 42, parentPid: 1, name: "fixture-process", startedAt: new Date().toISOString(), cpuPercent: null, memoryBytes: null, threads: null, status: null }] };
-          if (topic === "docker" && dockerDenied) { status = 502; body = { error: "docker_permission_denied" }; }
+          if (topic === "docker" && dockerMode === "denied") { status = 502; body = { error: "docker_permission_denied" }; }
           else {
-            if (topic === "docker") data = { observedAt: new Date().toISOString(), engineId: "fixture-engine", totalCount: 0, truncated: false, items: [] };
+            if (topic === "docker") {
+              const items = dockerMode === "grouped" ? [
+                { id: "aaa111222333444", name: "guanlan-hub-1", image: "ghcr.io/igngserver/guanlan-hub:3.0.181", state: "running", status: "Up 2 hours (unhealthy)", project: "guanlan", cpuPercent: 11.2, memoryBytes: 512 * 1024 * 1024, memoryLimitBytes: 2 * 1024 * 1024 * 1024, networkRxBytes: 4096, networkTxBytes: 2048, blockReadBytes: 1024, blockWriteBytes: 2048 },
+                { id: "bbb111222333444", name: "guanlan-mysql-1", image: "mysql:8.4", state: "running", status: "Up 14 days", project: "guanlan", cpuPercent: 3.1, memoryBytes: 680 * 1024 * 1024, memoryLimitBytes: null, networkRxBytes: 1024, networkTxBytes: 512, blockReadBytes: 0, blockWriteBytes: 512 },
+                { id: "ccc111222333444", name: "backup-job-1", image: "restic/restic:0.17", state: "exited", status: "Exited (0) 2 days ago", project: "backup", cpuPercent: null, memoryBytes: null, memoryLimitBytes: null, networkRxBytes: null, networkTxBytes: null, blockReadBytes: null, blockWriteBytes: null },
+                { id: "ddd111222333444", name: "watchtower", image: "containrrr/watchtower:latest", state: "running", status: "Up 21 days", project: null, cpuPercent: 0.2, memoryBytes: 28 * 1024 * 1024, memoryLimitBytes: null, networkRxBytes: 512, networkTxBytes: 256, blockReadBytes: 0, blockWriteBytes: 0 }
+              ] : [];
+              data = { observedAt: new Date().toISOString(), engineId: "fixture-engine", totalCount: items.length, truncated: false, items, statsCandidates: items.filter((item) => item.state === "running").length, statsRead: items.filter((item) => item.state === "running").length };
+            }
             body = { deviceId: fixtureDevices[0].deviceId, sessionId: "fixture-session", requestId: `fixture-${calls}`, receivedAt: new Date().toISOString(), topic, data };
           }
         }
@@ -86,8 +94,21 @@ async function run() {
     await page.getByRole("tab", { name: "容器", exact: true }).click();
     await panel.getByText(/没有读取 Docker 的权限/).waitFor();
     assert.equal(await panel.getByText(/本次查询确实没有容器/).count(), 0, "permission denial is not an empty engine");
-    dockerDenied = false;
+    dockerMode = "empty";
     await panel.getByText(/本次查询确实没有容器/).waitFor();
+    dockerMode = "grouped";
+    await panel.getByRole("heading", { name: "Compose 项目" }).waitFor();
+    await panel.getByRole("heading", { name: "独立容器" }).waitFor();
+    assert.ok(await panel.locator(".live-solo-grid").isVisible(), "standalone containers default to compact card grid on desktop");
+    const backupHeader = panel.locator(".live-stack__header", { hasText: "backup" });
+    assert.equal(await backupHeader.getAttribute("aria-expanded"), "false", "all-stopped Compose stack collapses by default");
+    const guanlanHeader = panel.locator(".live-stack__header", { hasText: "guanlan" });
+    assert.equal(await guanlanHeader.getAttribute("aria-expanded"), "true", "problem Compose stack opens by default");
+    await page.screenshot({ path: path.join(output, "live-containers.png"), fullPage: true });
+    await panel.getByLabel("搜索容器").fill("backup");
+    assert.equal(await backupHeader.getAttribute("aria-expanded"), "true", "searching auto-expands matching stopped stack");
+    await panel.getByLabel("搜索容器").fill("");
+    assert.equal(await backupHeader.getAttribute("aria-expanded"), "false", "clearing search restores default collapsed state");
     connected = false;
     await panel.getByText(/设备没有可用的实时连接/).waitFor();
     assert.equal(await panel.locator("table").count(), 0, "disconnection must remove stale live rows");
@@ -95,7 +116,7 @@ async function run() {
     await page.waitForTimeout(1300);
     assert.equal(topics.length, deviceQueries, "disconnected device must not receive a query");
     connected = true;
-    await panel.getByText(/本次查询确实没有容器/).waitFor();
+    await panel.getByRole("heading", { name: "Compose 项目" }).waitFor();
     assert.ok(topics.length > deviceQueries, "the view resumes querying once the channel is ready again");
     connected = false;
     await panel.getByText(/设备没有可用的实时连接/).waitFor();
