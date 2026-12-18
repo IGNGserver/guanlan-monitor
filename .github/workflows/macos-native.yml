@@ -16,8 +16,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify change scope
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Classify release metadata scope
+        id: classify
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: node scripts/release-meta-scope.mjs
+
+      - name: Fast-check release metadata
+        if: steps.classify.outputs.mode == 'meta'
+        run: |
+          node scripts/verify-version.mjs
+          node scripts/check-release-notes-layout.mjs --require-current
+
   native:
     name: macOS ${{ matrix.arch }} native tests and unsigned package
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -105,6 +133,21 @@ jobs:
           path: ${{ runner.temp }}/guanlan-macos-artifacts
           if-no-files-found: error
           retention-days: 3
+
+  gate:
+    name: Verify planned checks
+    runs-on: ubuntu-latest
+    needs: [scope, native]
+    if: ${{ always() }}
+    steps:
+      - name: Checkout gate verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Verify planned check results
+        env:
+          GATE_PROFILE: macos-native
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/verify-workflow-gate.mjs
 
 # Signing is deliberately not automatic. macos-signing.yml requires a protected
 # environment, Developer ID Application + Installer and a notarytool profile; never

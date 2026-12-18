@@ -17,8 +17,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify change scope
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Classify release metadata scope
+        id: classify
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: node scripts/release-meta-scope.mjs
+
+      - name: Fast-check release metadata
+        if: steps.classify.outputs.mode == 'meta'
+        run: |
+          node scripts/verify-version.mjs
+          node scripts/check-release-notes-layout.mjs --require-current
+
   verify:
     runs-on: ubuntu-latest
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
 
     steps:
       - name: Checkout
@@ -48,6 +76,9 @@ jobs:
           pnpm verify:hub-image
           pnpm check:release-notes-layout
           bash scripts/test-compose-env-migration.sh
+
+      - name: Verify release workflow scope guards
+        run: pnpm test:release-scope
 
       - name: Verify shared UI boundaries and helpers
         run: |
@@ -89,6 +120,8 @@ jobs:
   go:
     name: Verify Go agents
     runs-on: ubuntu-latest
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
 
     steps:
       - name: Checkout
@@ -110,6 +143,8 @@ jobs:
   android:
     name: Verify Android One UI client
     runs-on: ubuntu-latest
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
 
     steps:
       - name: Checkout
@@ -142,6 +177,8 @@ jobs:
   windows-gui:
     name: Verify Windows GUI bundle
     runs-on: windows-latest
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
 
     steps:
       - name: Checkout
@@ -192,6 +229,8 @@ jobs:
 
   desktop:
     name: Verify unified Electron desktop (${{ matrix.os }})
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     strategy:
       fail-fast: false
       matrix:
@@ -301,7 +340,8 @@ jobs:
     name: Web visual regression smoke
     # Playwright 1.55 ships browsers for 24.04, not the 26.04 ubuntu-latest image.
     runs-on: ubuntu-24.04
-    needs: verify
+    needs: [scope, verify]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
 
     steps:
       - name: Checkout
@@ -411,7 +451,8 @@ jobs:
   electron-visual:
     name: Electron visual regression smoke
     runs-on: ubuntu-24.04
-    needs: verify
+    needs: [scope, verify]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     env:
       ELECTRON_DISABLE_SANDBOX: "1"
 
@@ -470,3 +511,18 @@ jobs:
           name: electron-visual-regression-${{ github.sha }}
           path: ${{ runner.temp }}/dsc-electron-visual
           if-no-files-found: warn
+
+  gate:
+    name: Verify planned checks
+    runs-on: ubuntu-latest
+    needs: [scope, verify, go, android, windows-gui, desktop, web-visual, electron-visual]
+    if: ${{ always() }}
+    steps:
+      - name: Checkout gate verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Verify planned check results
+        env:
+          GATE_PROFILE: ci
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/verify-workflow-gate.mjs

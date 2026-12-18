@@ -44,7 +44,12 @@ as part of a normal development push.
 4. Let the tag-triggered `release-test.yml` workflow install dependencies,
    verify versions, run all tests/checks, build the Windows/Linux/Android
    artifacts, and publish the prerelease. Review the workflow run and artifacts
-   in GitHub.
+   in GitHub. A release-preparation PR that changes only `VERSION`, top-level
+   `version` fields in the six package manifests, and
+   `.github/release-notes/vX.Y.Z.md` runs the metadata fast check instead of the
+   full PR suites. Any script, dependency, workflow, unknown file, or non-version
+   package field change still runs the full suites, and the tag-triggered
+   `release-test.yml` `verify` job always runs in full.
 5. Let `docker-publish.yml` build and push the fixed-version images. Updating
    `latest` requires its explicit manual workflow input.
 6. Production deployment may only be performed by a dedicated GitHub Actions
