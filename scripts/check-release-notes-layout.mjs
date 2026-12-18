@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 
 /**
  * 发布说明的落点守卫。
@@ -24,6 +24,17 @@ const notes = (await readdir(new URL(`${notesDir}/`, repoRoot)))
 const invalid = notes.filter((name) => !/^v\d+\.\d+\.\d+\.md$/.test(name));
 if (invalid.length > 0) {
   throw new Error(`${notesDir}/ 只能放 <tag>.md（例如 v3.0.174.md）：${invalid.join("、")}`);
+}
+
+if (process.argv.includes("--require-current")) {
+  const version = (await readFile(new URL("../VERSION", import.meta.url), "utf8")).trim();
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`VERSION must be semantic versioning before checking release notes: ${version}`);
+  }
+  const expected = `v${version}.md`;
+  if (!notes.includes(expected)) {
+    throw new Error(`当前版本 ${version} 缺少发布说明：${notesDir}/${expected}`);
+  }
 }
 
 console.log(`release notes layout ok: ${notes.length} 份说明在 ${notesDir}/，根目录无残留`);

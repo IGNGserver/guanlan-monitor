@@ -31,6 +31,7 @@
     "test:loading-performance": "node --test packages/console-ui/src/helpers/loadingPerformance.test.ts packages/console-ui/src/helpers/networkPolicy.test.ts packages/console-ui/src/helpers/visiblePolling.test.ts scripts/loading-baseline.test.mjs scripts/loading-acceptance.test.cjs",
     "test:hub-performance": "node --experimental-strip-types --test scripts/hub-performance/*.test.mjs",
     "test:desktop-loading": "node --experimental-transform-types --experimental-test-module-mocks --import ./scripts/desktop-source-hooks.mjs --test scripts/desktop-loading.test.mjs scripts/performance-regression.test.mjs",
+    "test:release-scope": "node --test scripts/release-meta-scope.test.mjs scripts/verify-workflow-gate.test.mjs scripts/verify-windows-desktop-package.test.mjs scripts/release-workflow-contract.test.mjs",
     "performance:baseline": "node scripts/loading-baseline.mjs",
     "test:window-material": "node --test apps/desktop/src/window-material.test.ts",
     "test:electron-visual": "node scripts/electron-visual-regression.cjs",

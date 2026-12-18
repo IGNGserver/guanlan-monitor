@@ -206,11 +206,71 @@ jobs:
           node scripts/verify-windows-hardware-integrity.mjs (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
           $packagedPawnIoSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
           if ($packagedPawnIoSignature.Status -ne "Valid") { throw "Packaged PawnIO installer is not Authenticode-valid: $($packagedPawnIoSignature.Status)" }
+          node scripts/verify-windows-desktop-package.mjs $unpacked
+          # Portable and Update carry the same verified unpacked application.
+          # Compress once, reuse the bytes, and keep both public asset names.
           $portable = Join-Path $outputDir "DeviceStateConsole-Windows-Portable-v$version.zip"
           Compress-Archive -Path (Join-Path $unpacked "*") -DestinationPath $portable -CompressionLevel Optimal -Force
           $update = Join-Path $outputDir "DeviceStateConsole-Windows-Update-v$version.zip"
-          Compress-Archive -Path (Join-Path $unpacked "*") -DestinationPath $update -CompressionLevel Optimal -Force
+          Copy-Item -LiteralPath $portable -Destination $update -Force
+          $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
+          $updateHash = (Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash
+          if ($portableHash -ne $updateHash) { throw "Portable and Update archives must be byte-identical after reuse." }
           Get-ChildItem $outputDir -File | Select-Object Name,Length
+
+      - name: Smoke test bundled Windows Agent backend
+        shell: powershell
+        run: |
+          $backend = Join-Path (Get-Location) "release/desktop-agent/device-state-console-agent-backend.exe"
+          $configRoot = Join-Path $env:RUNNER_TEMP "device-state-console-release-config"
+          New-Item -ItemType Directory -Force -Path $configRoot | Out-Null
+          $tokenFile = Join-Path $configRoot "smoke-token"
+          Set-Content -LiteralPath $tokenFile -Value "release-smoke-token" -NoNewline -Encoding ascii
+          $process = Start-Process -FilePath $backend -ArgumentList @("--listen", "127.0.0.1:17931", "--bundle-root", (Split-Path $backend), "--config-root", $configRoot, "--local-token-file", $tokenFile) -WindowStyle Hidden -PassThru
+          try {
+            $state = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $state = Invoke-RestMethod -Uri "http://127.0.0.1:17931/api/state" -Headers @{ "X-DSC-Local-Token" = "release-smoke-token" } -TimeoutSec 2
+                break
+              } catch { }
+            }
+            if (-not $state) { throw "Bundled Agent backend did not become reachable." }
+            if (-not $state.configFileExists) { throw "Bundled Agent backend did not create config." }
+            Invoke-RestMethod -Uri "http://127.0.0.1:17931/api/control/shutdown" -Method Post -Headers @{ "X-DSC-Local-Token" = "release-smoke-token" } -TimeoutSec 3 | Out-Null
+          } finally {
+            if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-release-assets
+          path: |
+            release/windows-desktop/DeviceStateConsole-Windows-Setup-v*.exe
+            release/windows-desktop/DeviceStateConsole-Windows-Update-v*.zip
+            release/windows-desktop/DeviceStateConsole-Windows-Portable-v*.zip
+          if-no-files-found: error
+
+  windows-gui:
+    name: Verify installed Windows GUI and launch
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Download the Windows install package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-release-assets
+          path: release/windows-desktop
 
       - name: Silently install, reinstall and verify Windows GUI setup
         shell: powershell
@@ -259,40 +319,11 @@ jobs:
           $env:DSC_RELEASE_VERSION = $version
           node scripts/electron-release-acceptance.cjs $main[0].FullName $evidenceDir
 
-      - name: Smoke test bundled Windows Agent backend
-        shell: powershell
-        run: |
-          $backend = Join-Path (Get-Location) "release/desktop-agent/device-state-console-agent-backend.exe"
-          $configRoot = Join-Path $env:RUNNER_TEMP "device-state-console-release-config"
-          New-Item -ItemType Directory -Force -Path $configRoot | Out-Null
-          $tokenFile = Join-Path $configRoot "smoke-token"
-          Set-Content -LiteralPath $tokenFile -Value "release-smoke-token" -NoNewline -Encoding ascii
-          $process = Start-Process -FilePath $backend -ArgumentList @("--listen", "127.0.0.1:17931", "--bundle-root", (Split-Path $backend), "--config-root", $configRoot, "--local-token-file", $tokenFile) -WindowStyle Hidden -PassThru
-          try {
-            $state = $null
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              Start-Sleep -Milliseconds 500
-              try {
-                $state = Invoke-RestMethod -Uri "http://127.0.0.1:17931/api/state" -Headers @{ "X-DSC-Local-Token" = "release-smoke-token" } -TimeoutSec 2
-                break
-              } catch { }
-            }
-            if (-not $state) { throw "Bundled Agent backend did not become reachable." }
-            if (-not $state.configFileExists) { throw "Bundled Agent backend did not create config." }
-            Invoke-RestMethod -Uri "http://127.0.0.1:17931/api/control/shutdown" -Method Post -Headers @{ "X-DSC-Local-Token" = "release-smoke-token" } -TimeoutSec 3 | Out-Null
-          } finally {
-            if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
-          }
-
-      - name: Upload Windows assets
+      - name: Upload Windows GUI launch evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-release-assets
-          path: |
-            release/windows-desktop/DeviceStateConsole-Windows-Setup-v*.exe
-            release/windows-desktop/DeviceStateConsole-Windows-Update-v*.zip
-            release/windows-desktop/DeviceStateConsole-Windows-Portable-v*.zip
-            release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*.json
+          name: windows-gui-release-assets
+          path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*.json
           if-no-files-found: error
 
   headless-windows:
@@ -695,11 +726,12 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - windows
+      - windows-gui
       - headless-windows
       - linux-gui
       - headless-linux
       - android
-    if: ${{ always() && needs.windows.result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' }}
+    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -779,6 +811,10 @@ jobs:
           files: release-assets/**/*
 
       - name: Trigger website deploy
+        # A website dispatch failure or stall must not fail the release
+        # workflow or prevent update-feed from publishing the released version.
+        continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=release-published

@@ -14,6 +14,10 @@ on:
       - 'deploy/performance/**'
       - 'scripts/hub-performance/**'
       - '.github/workflows/hub-performance.yml'
+      - 'scripts/verify-version.mjs'
+      - 'scripts/check-release-notes-layout.mjs'
+      - 'scripts/release-meta-scope.mjs'
+      - 'scripts/verify-workflow-gate.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -26,7 +30,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Classify change scope
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+
+      - name: Classify release metadata scope
+        id: classify
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/release-meta-scope.mjs
+
+      - name: Fast-check release metadata
+        if: steps.classify.outputs.mode == 'meta'
+        run: |
+          node scripts/verify-version.mjs
+          node scripts/check-release-notes-layout.mjs --require-current
+
   baseline:
+    name: Hub resource baseline
+    needs: scope
+    if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -140,3 +171,18 @@ jobs:
           path: ${{ runner.temp }}/hub-performance-reports/*.json*
           if-no-files-found: warn
           retention-days: 3
+
+  gate:
+    name: Verify planned checks
+    runs-on: ubuntu-latest
+    needs: [scope, baseline]
+    if: ${{ always() }}
+    steps:
+      - name: Checkout gate verifier
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Verify planned check results
+        env:
+          GATE_PROFILE: hub-performance
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/verify-workflow-gate.mjs
