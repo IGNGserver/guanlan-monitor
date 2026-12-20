@@ -821,7 +821,7 @@ jobs:
           plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
           xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
 
-      - name: Archive and inspect full and app-only IPAs
+      - name: Archive and inspect iOS IPA
         run: bash ios/scripts/archive.sh
 
       - name: Upload iOS assets
@@ -871,10 +871,10 @@ jobs:
           test "$(find release-assets -type f -name 'guanlan-windows-setup-v*-arm64.exe' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'guanlan-linux-v*.deb' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'guanlan-android-v*.apk' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'guanlan-ios-v*.ipa' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name '*-app-only*' | wc -l)" -eq 0
+          test "$(find release-assets -type f -name 'guanlan-ios-v*.ipa' | wc -l)" -eq 1
           test "$(find release-assets -type f -name "guanlan-ios-v${version}.ipa" | wc -l)" -eq 1
-          test "$(find release-assets -type f -name "guanlan-ios-v${version}-app-only.ipa" | wc -l)" -eq 1
-          test "$(find release-assets -type f | wc -l)" -eq 6
+          test "$(find release-assets -type f | wc -l)" -eq 5
 
       - name: Resolve GitHub release metadata
         id: release_metadata

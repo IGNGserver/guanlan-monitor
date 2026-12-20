@@ -73,7 +73,7 @@ jobs:
           pnpm --filter @dsc/server... build
       - name: Test against disposable Hubs on iPhone and iPad
         run: bash ios/scripts/test.sh
-      - name: Archive and inspect full and app-only IPAs
+      - name: Archive and inspect iOS IPA
         run: bash ios/scripts/archive.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
