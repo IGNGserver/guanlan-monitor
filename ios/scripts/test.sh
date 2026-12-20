@@ -12,7 +12,6 @@ run_tests() (
   local label="$1" udid="$2"
   local output="$work/$label"
   mkdir "$output"
-  xcrun simctl bootstatus "$udid" -b > "$output/boot.log"
   node ios/scripts/test-hub.mjs "$unit" "$output/unit" unit &
   local unit_pid=$!
   node ios/scripts/test-hub.mjs "$ui" "$output/ui" ui &
@@ -23,12 +22,15 @@ run_tests() (
     wait "$ui_pid" || true
   }
   trap stop_hubs EXIT
-  for _ in {1..100}; do
+  # Start both servers before the simulator consumes the runner’s CPU and memory.
+  for _ in {1..120}; do
     if [[ -s "$unit" && -s "$ui" ]]; then break; fi
     kill -0 "$unit_pid" "$ui_pid"
-    sleep 0.2
+    sleep 1
   done
   test -s "$unit" && test -s "$ui" || { echo "Test Hub failed to start"; exit 1; }
+  echo "Booting $label simulator"
+  xcrun simctl bootstatus "$udid" -b > "$output/boot.log"
   echo "Running $label tests on an isolated simulator"
   # Keep raw xcresults on the ephemeral runner. Never upload the fixture bundles.
   local result=0
