@@ -1,0 +1,36 @@
+{
+  "configurations": [
+    {
+      "id": "F71AA9C9-7258-46CA-9C93-86A0120C5C38",
+      "name": "Guanlan",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "targetForVariableExpansion": {
+      "containerPath": "container:DeviceStateConsole.xcodeproj",
+      "identifier": "110100012C60000000000010",
+      "name": "DeviceStateConsole"
+    },
+    "uiTestingScreenshotsLifetime": "keepNever"
+  },
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:DeviceStateConsole.xcodeproj",
+        "identifier": "72F1E5CAF097E5475AF9559D",
+        "name": "GuanlanTests"
+      }
+    },
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:DeviceStateConsole.xcodeproj",
+        "identifier": "B12A36E65CCF1A02C99E99AE",
+        "name": "GuanlanUITests"
+      }
+    }
+  ],
+  "version": 1
+}

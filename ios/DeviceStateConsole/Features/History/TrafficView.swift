@@ -1,0 +1,164 @@
+import SwiftUI
+
+struct TrafficView: View {
+    let key: DeviceKey
+    @Environment(Monitor.self) private var monitor
+    @Environment(WindowRouter.self) private var router
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var page = ReadPage<TrafficCalendarResponse>()
+    @State private var retry = 0
+
+    private var query: TrafficQuery {
+        get { router.investigation.traffic[key] ?? .init() }
+        nonmutating set { router.investigation.traffic[key] = newValue }
+    }
+
+    private var task: QueryTask {
+        let active = phase == .active && !router.showingSettings && router.currentDestination == .traffic(key)
+        return QueryTask(key: .traffic(key, query), active: active, retry: retry)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let twoColumns = proxy.size.width > 800 && !type.isAccessibilitySize
+            let grid = proxy.size.width >= 390 && type <= .xLarge && query.mode == .day
+            HStack(spacing: 0) {
+                List {
+                    controls
+                    ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
+                    if page.query == task.key, let report = page.value {
+                        if !twoColumns { totals(report) }
+                        calendar(report, grid: grid)
+                        if !twoColumns { records(report) }
+                    }
+                }
+                .refreshable { retry += 1 }
+                if twoColumns, page.query == task.key, let report = page.value {
+                    Divider()
+                    List {
+                        totals(report)
+                        records(report)
+                    }
+                    .frame(width: proxy.size.width * 0.46)
+                }
+            }
+        }
+        .navigationTitle(tr("Traffic calendar"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: task) {
+            let input = query
+            guard task.active else { return }
+            await page.load(.traffic(key, input), monitor: monitor, repeatEvery: nil) { [key] hub, scope in
+                try await hub.traffic(scope: scope, deviceId: key.rawValue, mode: input.mode,
+                                      anchor: input.anchor, selectedStart: input.selectedStart)
+            }
+        }
+    }
+
+    private var controls: some View {
+        Section {
+            Picker(tr("Period"), selection: Binding(
+                get: { query.mode },
+                set: { query = TrafficQuery(mode: $0, anchor: query.selectedStart ?? query.anchor) }
+            )) {
+                Text(tr("Day")).tag(TrafficCalendarMode.day)
+                Text(tr("Week")).tag(TrafficCalendarMode.week)
+                Text(tr("Month")).tag(TrafficCalendarMode.month)
+            }
+            .accessibilityIdentifier("traffic.mode")
+            HStack {
+                Button { query = query.page(-1) } label: {
+                    Label(tr("Previous period"), systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+                Spacer()
+                Text(query.anchor, format: query.mode == .month ? format.year() : format.year().month(.wide))
+                    .multilineTextAlignment(.center)
+                Spacer()
+                Button { query = query.page(1) } label: {
+                    Label(tr("Next period"), systemImage: "chevron.forward")
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }.disabled(query.page(1).anchor > .now)
+            }
+            .buttonStyle(.borderless)
+            Button(tr("Today")) { query = TrafficQuery(mode: query.mode) }
+        } footer: { Text(tr("Hub time · UTC+8 · Monday start")) }
+    }
+
+    private var format: Date.FormatStyle {
+        Date.FormatStyle(calendar: TrafficQuery.calendar, timeZone: TrafficQuery.calendar.timeZone)
+    }
+
+    private func label(_ start: Date, _ end: Date) -> String {
+        let day = format.year().month().day()
+        if query.mode == .day { return start.formatted(day) }
+        if query.mode == .month { return start.formatted(format.year().month(.wide)) }
+        return start.formatted(day) + " – " + end.addingTimeInterval(-1).formatted(day)
+    }
+
+    private func totals(_ report: TrafficCalendarResponse) -> some View {
+        Section(label(report.rangeStart, report.rangeEnd)) {
+            ReadingRow(tr("Received"), ReadingUnit.bytes.format(report.totalRxBytes))
+                .accessibilityIdentifier("traffic.received")
+            ReadingRow(tr("Sent"), ReadingUnit.bytes.format(report.totalTxBytes))
+            ReadingRow(tr("Total"), ReadingUnit.bytes.format(report.totalTxBytes + report.totalRxBytes))
+        }
+    }
+
+    private func calendar(_ report: TrafficCalendarResponse, grid: Bool) -> some View {
+        Section(tr("Select period")) {
+            if grid {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0), count: 7)) {
+                    ForEach(Array(report.cells.prefix(7))) { cell in
+                        Text(cell.rangeStart, format: format.weekday(.narrow)).font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(report.cells) { cell in
+                        Button { query.selectedStart = cell.rangeStart } label: {
+                            VStack(spacing: 1) {
+                                Text(cell.rangeStart, format: format.day())
+                                    .fontWeight(cell.isCurrentPeriod ? .bold : .regular)
+                                if cell.isSelected { Image(systemName: "checkmark").font(.caption) }
+                            }.frame(minWidth: 44, minHeight: 44)
+                        }
+                        .foregroundStyle(cell.isInPrimaryScope ? Color.primary : Color.secondary)
+                        .accessibilityLabel(label(cell.rangeStart, cell.rangeEnd))
+                        .accessibilityValue(ReadingUnit.bytes.format(cell.totalRxBytes + cell.totalTxBytes))
+                        .accessibilityAddTraits(cell.isSelected ? .isSelected : [])
+                        .disabled(cell.rangeStart > .now)
+                    }
+                }
+                .buttonStyle(.borderless)
+            } else {
+                ForEach(report.cells) { cell in
+                    Button { query.selectedStart = cell.rangeStart } label: {
+                        HStack {
+                            if cell.isSelected { Image(systemName: "checkmark") }
+                            ReadingRow(label(cell.rangeStart, cell.rangeEnd),
+                                       ReadingUnit.bytes.format(cell.totalRxBytes + cell.totalTxBytes))
+                        }
+                    }
+                    .disabled(cell.rangeStart > .now)
+                    .accessibilityAddTraits(cell.isSelected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func records(_ report: TrafficCalendarResponse) -> some View {
+        Section {
+            if report.records.isEmpty { Text(tr("No observations in this range")) }
+            ForEach(report.records.reversed(), id: \.timestamp) { sample in
+                DisclosureGroup {
+                    ReadingRow(tr("Received"), ReadingUnit.bytes.format(sample.rxBytes))
+                    ReadingRow(tr("Sent"), ReadingUnit.bytes.format(sample.txBytes))
+                } label: {
+                    ReadingRow(sample.timestamp.formatted(format.month().day().hour().minute().second()),
+                               ReadingUnit.bytes.format(sample.totalBytes))
+                }
+            }
+        } header: { Text(tr("Cumulative readings")) }
+          footer: { Text(tr("Totals come from the Hub. Each row already includes earlier traffic in this period.")) }
+    }
+}

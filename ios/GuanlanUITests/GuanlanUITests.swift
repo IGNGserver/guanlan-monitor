@@ -1,0 +1,59 @@
+import XCTest
+
+final class GuanlanUITests: XCTestCase {
+    private struct Fixture: Decodable {
+        let baseURL: String
+        let deviceID: String
+        let accessKey: String
+    }
+
+    @MainActor
+    func testReadOnlyJourney() throws {
+        guard let file = Bundle(for: Self.self).url(forResource: "Loopback", withExtension: "json") else {
+            throw XCTSkip("Start the isolated Hub with ios/scripts/test.sh")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        let app = XCUIApplication()
+        app.launchArguments += ["-guanlan-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["GUANLAN_TEST_HUB"] = fixture.baseURL
+        app.launch()
+        continueAfterFailure = false
+
+        @MainActor func find(_ id: String) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing \(id)")
+            return element
+        }
+
+        let address = find("login.address")
+        address.tap()
+        address.typeText(fixture.baseURL)
+        let key = find("login.key")
+        key.tap()
+        key.typeText(fixture.accessKey + "\n")
+
+        find("fleet.attention").tap()
+        find("issue.\(fixture.deviceID).cpu").tap()
+        _ = find("history.range")
+        _ = find("history.metric")
+
+        app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
+        find("device.\(fixture.deviceID)").tap()
+        find("device.traffic").tap()
+        _ = find("traffic.mode")
+        _ = find("traffic.received")
+
+        app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
+        find("settings.open").tap()
+        find("settings.logout").tap()
+        let confirm = app.buttons["settings.confirmLogout"]
+        if confirm.waitForExistence(timeout: 2) {
+            confirm.tap()
+        } else {
+            // UIKit can expose a confirmation action by its title alone.
+            app.buttons.matching(NSPredicate(format: "label == 'Sign Out' AND identifier != 'settings.logout'"))
+                .firstMatch.tap()
+        }
+        _ = find("login.address")
+    }
+}

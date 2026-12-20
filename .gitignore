@@ -50,3 +50,21 @@ agents/windows-hardware/librehardwaremonitor/LibreHardwareMonitorLib.xml
 apps/web/public/sw.js
 apps/web/public/manifest.webmanifest
 apps/web/public/icons/
+
+# iOS signing overrides, prepared resources, and disposable test inputs
+ios/Config/Local.xcconfig
+ios/Config/Version.xcconfig
+ios/Config/AppOnly.plist
+ios/Config/Simulator.plist
+ios/DeviceStateConsole/Assets.xcassets/
+ios/GuanlanTests/Loopback.json
+ios/GuanlanUITests/Loopback.json
+ios/**/xcuserdata/
+ios/**/__pycache__/
+ios/build/
+ios/DerivedData/
+*.xcarchive/
+*.xcresult/
+*.ipa
+*.mobileprovision
+dist-ios/

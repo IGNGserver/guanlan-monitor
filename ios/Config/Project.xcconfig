@@ -1,0 +1,21 @@
+// Generate Version.xcconfig and the asset catalog with python3 ios/scripts/prepare.py.
+#include "Version.xcconfig"
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTS_MACCATALYST = NO
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+CLANG_ENABLE_MODULES = YES
+CLANG_ENABLE_OBJC_ARC = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+GENERATE_INFOPLIST_FILE = YES
+CODE_SIGN_STYLE = Automatic
+PRODUCT_NAME = $(TARGET_NAME)
+DSC_RELEASE_CHANNEL = test
+GUANLAN_BUNDLE = com.dsc.ios
+GUANLAN_GROUP = group.$(GUANLAN_BUNDLE)
+
+// Override identifiers and DEVELOPMENT_TEAM for your own Xcode Personal Team.
+#include? "Local.xcconfig"
