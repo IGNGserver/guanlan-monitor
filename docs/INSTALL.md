@@ -8,21 +8,24 @@
 
 ### Windows
 
-**推荐 `DeviceStateConsole-Windows-Setup-v<版本>.exe`。** 常规 Windows 安装程序，装到 `%ProgramFiles%\DeviceStateConsoleAgent`，创建开始菜单与桌面快捷方式，并注册开机自启的机器级 Agent 服务；支持静默安装、更新和卸载。
+**推荐 `DeviceStateConsole-Windows-Setup-v<版本>-x64.exe`（Windows 10/11 x64）或 `DeviceStateConsole-Windows-Setup-v<版本>-arm64.exe`（Windows ARM64）。** 常规 Windows 安装程序，装到 `%ProgramFiles%\DeviceStateConsoleAgent`，创建开始菜单与桌面快捷方式，并注册开机自启的机器级 Agent 服务；支持静默安装、更新和卸载。
 
-- `DeviceStateConsole-Windows-Update-v<版本>.zip` 只用于已安装客户端的更新分发，不要拿它做首次安装。
-- `DeviceStateConsole-Windows-Portable-v<版本>.zip` 是免安装的便携版。
+- `DeviceStateConsole-Windows-Update-v<版本>-x64.zip` / `-arm64.zip` 只用于已安装客户端的更新分发，不要拿它做首次安装。
+- `DeviceStateConsole-Windows-Portable-v<版本>-x64.zip` / `-arm64.zip` 是免安装的便携版。
+- Windows x64 与 ARM64 是独立交付单元：`-x64` 只发给 x64，`-arm64` 只发给 ARM64，不会跨架构回退；新版本也不再使用历史版本（如 v3.0.184）的无后缀命名。
+- **Windows ARM64 能力差异**：在 Windows 11 ARM64 上构建与验收，提供标准操作系统与硬件指标（CPU、内存、磁盘、网络、GPU 负载、进程等），不分发也不调用 x64 版本使用的 PawnIO 内核驱动与 LibreHardwareMonitor 传感器栈，依赖该栈的附加传感器读数（CPU 封装温度、风扇转速、电压等）不可用或为空。详见 [Windows ARM64 支持说明](WINDOWS_ARM64.md)。
 
 安装后打开「观澜」，在「配置」页填中枢地址、访问密钥和设备名称。应用常驻系统托盘：左键打开主界面，右键看状态或退出。采集与上报由机器级服务负责，关窗口或注销登录都不中断。
 
 **无桌面环境 / 无人值守**（静默安装 + 自动配置 + 校验首次上报）：
 
 ```powershell
-& "DeviceStateConsole-Windows-Setup-vX.Y.Z.exe" /S `
+& "DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe" /S `
     /HUB="https://hub.example.com" /KEY="<ACCESS_KEY>" `
     /DEVICE=node-01 /HOSTNAME="节点01" /VERIFY=120
 ```
 
+- ARM64 设备把示例中的文件名换成 `DeviceStateConsole-Windows-Setup-vX.Y.Z-arm64.exe`，参数与退出码相同；不要用 x64 安装包在 ARM64 上代替。
 - `/S` 静默安装；`guanlan-agent` 机器级服务会自动注册为开机自启。服务创建失败时回退成 `AtStartup` + SYSTEM 计划任务，不使用需要登录的启动项。
 - 含斜杠的值（任何 URL）必须加引号。
 - `/VERIFY=<秒>` 在安装结束前等待首次上报确认，超时返回退出码 3，方便 Intune/SCCM/Ansible 判定。不传 `/HUB` 就保持「装完再配置」。
@@ -142,24 +145,24 @@ DSC_VERSION=3.0.174 docker compose -f docker-compose.external.yml up -d
 
 ## 设备采集
 
-- **Windows**：装上面的 setup，在应用内配置；无人值守用上面的静默参数。
+- **Windows**：装与架构匹配的 setup（x64 用 `-x64.exe`，ARM64 用 `-arm64.exe`），在应用内配置；无人值守用上面的静默参数。Windows ARM64 不分发也不调用 x64 版本使用的 PawnIO / LibreHardwareMonitor 内核传感器栈，标准 OS 与硬件指标照常采集，附加传感器读数可能为空；详见 [Windows ARM64 支持说明](WINDOWS_ARM64.md)。
 - **Linux 桌面**：装上面的 `.deb`，在「连接」页配置；无桌面环境用环境变量或 `guanlan-agent config set`。
 - **服务化**：安装包会注册机器级 `guanlan-agent` 服务（Windows 服务 / SYSTEM 计划任务，Linux systemd system 单元），开机即采集，无需登录。
-- **升级**：Windows 用 setup/update 包，Linux 用新的 `.deb`，都会保留机器级配置。
+- **升级**：Windows 用匹配本机架构的 setup/update 包（不跨架构替换，也不使用旧的无后缀命名），Linux 用新的 `.deb`，都会保留机器级配置。
 - **网页控制台**：用 `.env` 里的 `ACCESS_KEY` 登录，选设备即可看实时数据和历史图表。
 
 设备、硬件或驱动没提供的传感器显示为空，不影响设备上线。
 
 ## 发布规则
 
-每个测试版或正式版 Release 的资产名都必须带平台和交付方式，包含四类：
+每个测试版或正式版 Release 的资产名都必须带平台、架构（Windows / macOS）和交付方式，至少包含：
 
-1. `DeviceStateConsole-Windows-Setup-v<版本>.exe`（支持 `/S` 与无界面参数化安装）
-2. `DeviceStateConsole-Windows-Portable-v<版本>.zip` 或更新包
-3. `DeviceStateConsole-Linux-Install-v<版本>.deb`（内含系统级 systemd 服务）
+1. `DeviceStateConsole-Windows-Setup-v<版本>-x64.exe` 与 `DeviceStateConsole-Windows-Setup-v<版本>-arm64.exe`（支持 `/S` 与无界面参数化安装）
+2. `DeviceStateConsole-Windows-Portable-v<版本>-x64.zip` / `-arm64.zip` 或 `DeviceStateConsole-Windows-Update-v<版本>-x64.zip` / `-arm64.zip`
+3. `DeviceStateConsole-Linux-Install-v<版本>.deb`（单一 x64 包，内含系统级 systemd 服务）
 4. `DeviceStateConsole-Android-v<版本>.apk`
 
-不再单独发 CLI 资产——无桌面场景的能力内建在上述安装包和随包的 `guanlan-agent` 里。
+Windows x64 与 ARM64 是独立交付单元，必须同时提供；客户端与 `guanlan-agent update` 只使用与当前运行架构精确匹配的资产，不会跨架构回退，也不会把历史版本（如 v3.0.184）的无后缀命名用于新版本。不再单独发 CLI 资产——无桌面场景的能力内建在上述安装包和随包的 `guanlan-agent` 里。
 
 仓库不提交安装包、APK、密钥、日志或本机配置；发布资产只上传到 GitHub Release。
 
@@ -168,6 +171,7 @@ DSC_VERSION=3.0.174 docker compose -f docker-compose.external.yml up -d
 构建、签名和发布流程：
 
 - [Windows 客户端发布说明](../windows-agent/README.md)
+- [Windows ARM64 支持说明](WINDOWS_ARM64.md)
 - [Android 发布说明](../deploy/android-release.md)
 - [Windows 打包运行手册](../deploy/windows-agent-release-runbook.md)
 - [版本与发布规范](../RELEASE.md)

@@ -128,11 +128,29 @@ jobs:
         run: |
           go test ./...
           go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=arm64 go build ./...
 
   windows:
-    name: Build Windows assets
-    runs-on: windows-latest
+    name: Build Windows assets (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            goarch: amd64
+            rid: win-x64
+            unpacked: win-unpacked
+            build_artifact: windows-release-assets
+          - arch: arm64
+            runner: windows-11-arm
+            goarch: arm64
+            rid: win-arm64
+            unpacked: win-arm64-unpacked
+            build_artifact: windows-arm64-release-assets
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -167,19 +185,22 @@ jobs:
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           New-Item -ItemType Directory -Force -Path release/desktop-agent | Out-Null
+          $env:GOOS = "windows"
+          $env:GOARCH = "${{ matrix.goarch }}"
           go -C agents build -trimpath -ldflags "-s -w -X main.BuildVersion=$version -X main.BuildChannel=$env:DSC_RELEASE_CHANNEL" -o ..\release\desktop-agent\device-state-console-agent.exe .
           go -C agents build -trimpath -ldflags "-s -w -X main.BuildVersion=$version -X main.BuildChannel=$env:DSC_RELEASE_CHANNEL" -o ..\release\desktop-agent\device-state-console-agent-backend.exe ./cmd/windows-agent-backend
           # Ship the backend under its product name. The historical name is kept
           # for one release cycle so an in-place upgrade keeps working.
           Copy-Item -LiteralPath "release/desktop-agent/device-state-console-agent-backend.exe" -Destination "release/desktop-agent/guanlan-agent.exe" -Force
 
-      - name: Add Windows hardware sensor probe and monitor assets
+      - name: Add Windows hardware sensor probe and monitor assets (x64)
+        if: matrix.arch == 'x64'
         shell: powershell
         run: |
           $probeDir = Join-Path $env:RUNNER_TEMP "device-state-console-hardware-probe"
           dotnet publish tools/HardwareSensorProbe/HardwareSensorProbe.csproj `
             -c Release `
-            -r win-x64 `
+            -r ${{ matrix.rid }} `
             --self-contained false `
             -o $probeDir
           New-Item -ItemType Directory -Force -Path "release/desktop-agent/hardware-sensor-probe" | Out-Null
@@ -190,6 +211,24 @@ jobs:
           $signature = Get-AuthenticodeSignature -LiteralPath $pawnIo
           if ($signature.Status -ne "Valid") { throw "Bundled PawnIO installer is not Authenticode-valid: $($signature.Status)" }
 
+      - name: Add Windows ARM64 hardware sensor probe without x64 hardware assets
+        if: matrix.arch == 'arm64'
+        shell: powershell
+        run: |
+          $probeDir = Join-Path $env:RUNNER_TEMP "device-state-console-hardware-probe"
+          dotnet publish tools/HardwareSensorProbe/HardwareSensorProbe.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            --self-contained false `
+            -o $probeDir
+          New-Item -ItemType Directory -Force -Path "release/desktop-agent/hardware-sensor-probe" | Out-Null
+          Copy-Item -Path (Join-Path $probeDir "*") -Destination "release/desktop-agent/hardware-sensor-probe" -Recurse -Force
+          # ARM64 payloads exclude the x64-only windows-hardware kernel-sensor
+          # stack: LibreHardwareMonitor ARM64 kernel sensors are non-functional
+          # upstream, so x64-only PawnIO/LHM assets must not enter ARM64 staging.
+          if (Test-Path -LiteralPath "release/desktop-agent/windows-hardware") { throw "ARM64 staging must not contain x64-only windows-hardware assets." }
+          node scripts/verify-windows-hardware-integrity.mjs --arch arm64 release/desktop-agent
+
       - name: Build Windows Electron setup and portable assets
         shell: powershell
         run: |
@@ -197,21 +236,27 @@ jobs:
           $outputDir = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop"
           pnpm --filter @dsc/shared build
           pnpm --filter @dsc/desktop build
-          pnpm --filter @dsc/desktop exec electron-builder --win nsis dir --publish never "--config.directories.output=$outputDir"
-          $unpacked = Join-Path $outputDir "win-unpacked"
-          if (-not (Test-Path $unpacked)) { throw "Electron unpacked directory missing: $unpacked" }
+          pnpm --filter @dsc/desktop exec electron-builder --win nsis dir --publish never "--config.directories.output=$outputDir" --${{ matrix.arch }}
+          $unpacked = Join-Path $outputDir "${{ matrix.unpacked }}"
+          if (-not (Test-Path -LiteralPath $unpacked -PathType Container)) { throw "Electron unpacked directory missing: $unpacked" }
+          $setup = Join-Path $outputDir "DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Windows Setup installer missing: $setup" }
           node scripts/verify-electron-artifact-version.mjs $unpacked $version
           if (-not (Test-Path (Join-Path $unpacked "resources/agent/hardware-sensor-probe/HardwareSensorProbe.dll"))) { throw "Packaged hardware sensor probe missing." }
-          if (-not (Test-Path (Join-Path $unpacked "resources/agent/windows-hardware/librehardwaremonitor/LibreHardwareMonitorLib.dll"))) { throw "Packaged hardware monitor library missing." }
-          node scripts/verify-windows-hardware-integrity.mjs (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
-          $packagedPawnIoSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
-          if ($packagedPawnIoSignature.Status -ne "Valid") { throw "Packaged PawnIO installer is not Authenticode-valid: $($packagedPawnIoSignature.Status)" }
-          node scripts/verify-windows-desktop-package.mjs $unpacked
+          if ("${{ matrix.arch }}" -eq "x64") {
+            if (-not (Test-Path (Join-Path $unpacked "resources/agent/windows-hardware/librehardwaremonitor/LibreHardwareMonitorLib.dll"))) { throw "Packaged hardware monitor library missing." }
+            node scripts/verify-windows-hardware-integrity.mjs (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
+            $packagedPawnIoSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
+            if ($packagedPawnIoSignature.Status -ne "Valid") { throw "Packaged PawnIO installer is not Authenticode-valid: $($packagedPawnIoSignature.Status)" }
+          } else {
+            node scripts/verify-windows-hardware-integrity.mjs --arch arm64 $unpacked
+          }
+          node scripts/verify-windows-desktop-package.mjs $unpacked ${{ matrix.arch }}
           # Portable and Update carry the same verified unpacked application.
           # Compress once, reuse the bytes, and keep both public asset names.
-          $portable = Join-Path $outputDir "DeviceStateConsole-Windows-Portable-v$version.zip"
+          $portable = Join-Path $outputDir "DeviceStateConsole-Windows-Portable-v${version}-${{ matrix.arch }}.zip"
           Compress-Archive -Path (Join-Path $unpacked "*") -DestinationPath $portable -CompressionLevel Optimal -Force
-          $update = Join-Path $outputDir "DeviceStateConsole-Windows-Update-v$version.zip"
+          $update = Join-Path $outputDir "DeviceStateConsole-Windows-Update-v${version}-${{ matrix.arch }}.zip"
           Copy-Item -LiteralPath $portable -Destination $update -Force
           $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
           $updateHash = (Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash
@@ -246,17 +291,33 @@ jobs:
       - name: Upload Windows assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-release-assets
+          name: ${{ matrix.build_artifact }}
           path: |
-            release/windows-desktop/DeviceStateConsole-Windows-Setup-v*.exe
-            release/windows-desktop/DeviceStateConsole-Windows-Update-v*.zip
-            release/windows-desktop/DeviceStateConsole-Windows-Portable-v*.zip
+            release/windows-desktop/DeviceStateConsole-Windows-Setup-v*-${{ matrix.arch }}.exe
+            release/windows-desktop/DeviceStateConsole-Windows-Update-v*-${{ matrix.arch }}.zip
+            release/windows-desktop/DeviceStateConsole-Windows-Portable-v*-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   windows-gui:
-    name: Verify installed Windows GUI and launch
-    runs-on: windows-latest
+    name: Verify installed Windows GUI and launch (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            build_artifact: windows-release-assets
+            evidence_artifact: windows-gui-release-assets
+            evidence_suffix: ""
+            evidence_path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*.json
+          - arch: arm64
+            runner: windows-11-arm
+            build_artifact: windows-arm64-release-assets
+            evidence_artifact: windows-gui-arm64-release-assets
+            evidence_suffix: "-arm64"
+            evidence_path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*-arm64.json
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -269,14 +330,14 @@ jobs:
       - name: Download the Windows install package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: windows-release-assets
+          name: ${{ matrix.build_artifact }}
           path: release/windows-desktop
 
       - name: Silently install, reinstall and verify Windows GUI setup
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/DeviceStateConsole-Windows-Setup-v$version.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           $installer = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Windows GUI silent installation failed with exit code $($installer.ExitCode)." }
@@ -305,6 +366,7 @@ jobs:
         shell: powershell
         env:
           DSC_RELEASE_VERSION: ${{ github.ref_name }}
+          DSC_RELEASE_ARCH: ${{ matrix.arch }}
           NODE_ENV: test
           DSC_VISUAL_FIXTURE: "1"
           DSC_RELEASE_ACCEPTANCE_DEVICE_ID: visual-host
@@ -318,18 +380,30 @@ jobs:
           $env:NODE_PATH = Join-Path $env:RUNNER_TEMP "dsc-release-playwright/node_modules"
           $env:DSC_RELEASE_VERSION = $version
           node scripts/electron-release-acceptance.cjs $main[0].FullName $evidenceDir
+          $expectedEvidence = Join-Path $evidenceDir "Windows-Release-Launch-Evidence-v${version}${{ matrix.evidence_suffix }}.json"
+          if (-not (Test-Path -LiteralPath $expectedEvidence -PathType Leaf)) { throw "Release launch evidence was not written with the expected name: $expectedEvidence" }
 
       - name: Upload Windows GUI launch evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-gui-release-assets
-          path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*.json
+          name: ${{ matrix.evidence_artifact }}
+          path: ${{ matrix.evidence_path }}
           if-no-files-found: error
 
   headless-windows:
-    name: Verify headless Windows install, service and reporting
-    runs-on: windows-latest
+    name: Verify headless Windows install, service and reporting (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            build_artifact: windows-release-assets
+          - arch: arm64
+            runner: windows-11-arm
+            build_artifact: windows-arm64-release-assets
     env:
       DSC_HEADLESS_KEY: ci-headless-access-key
     steps:
@@ -344,14 +418,14 @@ jobs:
       - name: Download the Windows install package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: windows-release-assets
+          name: ${{ matrix.build_artifact }}
           path: release-assets
 
       - name: Install silently with configuration switches
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/DeviceStateConsole-Windows-Setup-v$version.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           # The marker path is derived per step: environment variables set in one
           # step do not reach the next one.
@@ -762,14 +836,26 @@ jobs:
             esac
           done < <(find release-assets -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.deb' -o -name '*.apk' \) -print)
           find release-assets -type f -print
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'Windows-Release-Launch-Evidence-v*.json' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*.zip' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*.zip' | wc -l)" -eq 1
+          # Windows x64 and ARM64 are both required; arch globs must not cross-match.
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-x64.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*.zip' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*-x64.zip' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*-arm64.zip' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*.zip' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*-x64.zip' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*-arm64.zip' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe.sha256' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-x64.exe.sha256' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe.sha256' | wc -l)" -eq 1
+          # x64 evidence keeps the historical name; ARM64 evidence carries -arm64.
+          test "$(find release-assets -type f -name 'Windows-Release-Launch-Evidence-v*.json' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name "Windows-Release-Launch-Evidence-v${version}.json" | wc -l)" -eq 1
+          test "$(find release-assets -type f -name "Windows-Release-Launch-Evidence-v${version}-arm64.json" | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Linux-Install-v*.deb' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Linux-Install-v*.deb.sha256' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Android-v*.apk' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe.sha256' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Android-v*.apk.sha256' | wc -l)" -eq 1
 
       - name: Resolve GitHub release metadata

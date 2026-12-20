@@ -16,25 +16,25 @@ import (
 )
 
 var (
-	modPDH                      = windows.NewLazySystemDLL("pdh.dll")
-	procPdhOpenQueryW           = modPDH.NewProc("PdhOpenQueryW")
-	procPdhAddEnglishCounterW   = modPDH.NewProc("PdhAddEnglishCounterW")
-	procPdhCollectQueryData     = modPDH.NewProc("PdhCollectQueryData")
-	procPdhGetFormattedArrayW   = modPDH.NewProc("PdhGetFormattedCounterArrayW")
-	procPdhCloseQuery           = modPDH.NewProc("PdhCloseQuery")
+	modPDH                    = windows.NewLazySystemDLL("pdh.dll")
+	procPdhOpenQueryW         = modPDH.NewProc("PdhOpenQueryW")
+	procPdhAddEnglishCounterW = modPDH.NewProc("PdhAddEnglishCounterW")
+	procPdhCollectQueryData   = modPDH.NewProc("PdhCollectQueryData")
+	procPdhGetFormattedArrayW = modPDH.NewProc("PdhGetFormattedCounterArrayW")
+	procPdhCloseQuery         = modPDH.NewProc("PdhCloseQuery")
 
-	modKernel32                           = windows.NewLazySystemDLL("kernel32.dll")
-	procGetLogicalProcessorInformation    = modKernel32.NewProc("GetLogicalProcessorInformation")
+	modKernel32                        = windows.NewLazySystemDLL("kernel32.dll")
+	procGetLogicalProcessorInformation = modKernel32.NewProc("GetLogicalProcessorInformation")
 
-	modWlanapi            = windows.NewLazySystemDLL("wlanapi.dll")
-	procWlanOpenHandle    = modWlanapi.NewProc("WlanOpenHandle")
-	procWlanCloseHandle   = modWlanapi.NewProc("WlanCloseHandle")
-	procWlanEnumIfaces    = modWlanapi.NewProc("WlanEnumInterfaces")
-	procWlanQueryIface    = modWlanapi.NewProc("WlanQueryInterface")
-	procWlanFreeMemory    = modWlanapi.NewProc("WlanFreeMemory")
+	modWlanapi          = windows.NewLazySystemDLL("wlanapi.dll")
+	procWlanOpenHandle  = modWlanapi.NewProc("WlanOpenHandle")
+	procWlanCloseHandle = modWlanapi.NewProc("WlanCloseHandle")
+	procWlanEnumIfaces  = modWlanapi.NewProc("WlanEnumInterfaces")
+	procWlanQueryIface  = modWlanapi.NewProc("WlanQueryInterface")
+	procWlanFreeMemory  = modWlanapi.NewProc("WlanFreeMemory")
 
-	modIphlpapi                   = windows.NewLazySystemDLL("iphlpapi.dll")
-	procConvertInterfaceGuidToLuid = modIphlpapi.NewProc("ConvertInterfaceGuidToLuid")
+	modIphlpapi                     = windows.NewLazySystemDLL("iphlpapi.dll")
+	procConvertInterfaceGuidToLuid  = modIphlpapi.NewProc("ConvertInterfaceGuidToLuid")
 	procConvertInterfaceLuidToAlias = modIphlpapi.NewProc("ConvertInterfaceLuidToAlias")
 )
 
@@ -548,21 +548,24 @@ func nativeWindowsWifiSignals() (map[string]*float64, bool) {
 	}
 	defer procWlanCloseHandle.Call(handle, 0)
 
-	var listPtr uintptr
+	// Keep the WLAN API's out-parameters as unsafe.Pointer rather than uintptr:
+	// the syscall writes an address into them, and converting that uintptr back
+	// to unsafe.Pointer is flagged by go vet's unsafeptr check.
+	var listPtr unsafe.Pointer
 	r2, _, _ := procWlanEnumIfaces.Call(handle, 0, uintptr(unsafe.Pointer(&listPtr)))
-	if r2 != 0 || listPtr == 0 {
+	if r2 != 0 || listPtr == nil {
 		return result, true
 	}
-	defer procWlanFreeMemory.Call(listPtr)
+	defer procWlanFreeMemory.Call(uintptr(listPtr))
 
-	header := (*wlanInterfaceInfoListHeader)(unsafe.Pointer(listPtr))
+	header := (*wlanInterfaceInfoListHeader)(listPtr)
 	count := int(header.NumberOfItems)
 	if count <= 0 || count > 64 {
 		return result, true
 	}
 
-	firstItemPtr := listPtr + unsafe.Sizeof(wlanInterfaceInfoListHeader{})
-	items := unsafe.Slice((*wlanInterfaceInfo)(unsafe.Pointer(firstItemPtr)), count)
+	firstItemPtr := unsafe.Add(listPtr, unsafe.Sizeof(wlanInterfaceInfoListHeader{}))
+	items := unsafe.Slice((*wlanInterfaceInfo)(firstItemPtr), count)
 	minAttrSize := uint32(unsafe.Sizeof(wlanConnectionAttributesPrefix{}))
 
 	for i := range items {
@@ -571,7 +574,7 @@ func nativeWindowsWifiSignals() (map[string]*float64, bool) {
 		}
 		guid := items[i].InterfaceGuid
 		var dataSize uint32
-		var dataPtr uintptr
+		var dataPtr unsafe.Pointer
 		var opcodeType uint32
 		// 7 = wlan_intf_opcode_current_connection
 		qr, _, _ := procWlanQueryIface.Call(
@@ -583,11 +586,11 @@ func nativeWindowsWifiSignals() (map[string]*float64, bool) {
 			uintptr(unsafe.Pointer(&dataPtr)),
 			uintptr(unsafe.Pointer(&opcodeType)),
 		)
-		if qr != 0 || dataPtr == 0 {
+		if qr != 0 || dataPtr == nil {
 			continue
 		}
 		if dataSize >= minAttrSize {
-			attr := (*wlanConnectionAttributesPrefix)(unsafe.Pointer(dataPtr))
+			attr := (*wlanConnectionAttributesPrefix)(dataPtr)
 			quality := attr.WlanAssociationAttributes.WlanSignalQuality
 			if quality <= 100 {
 				alias := interfaceAliasFromGUID(guid)
@@ -600,7 +603,7 @@ func nativeWindowsWifiSignals() (map[string]*float64, bool) {
 				}
 			}
 		}
-		_, _, _ = procWlanFreeMemory.Call(dataPtr)
+		_, _, _ = procWlanFreeMemory.Call(uintptr(dataPtr))
 	}
 	return result, true
 }

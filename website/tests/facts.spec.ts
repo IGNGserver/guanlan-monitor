@@ -28,9 +28,11 @@ test.describe('产品事实', () => {
       expect(a!.name).toMatch(spec.pattern);
       expect(a!.name).toContain(FALLBACK_RELEASE.tag);
     }
+    // 烘焙值来自历史版本（v3.0.174），仍为无后缀 x64 命名；新版 Windows x64 资产才带 -x64。
+    expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.0.174.exe');
   });
 
-  test('pickRelease 跳过 draft 与旧命名的发布', () => {
+  test('pickRelease 跳过 draft 与旧命名，并兼容无后缀与 -x64 的 x64 命名', () => {
     const asset = (name: string) => ({ name, browser_download_url: `https://example.invalid/${name}`, size: 1 });
     const picked = pickRelease([
       { tag_name: 'v9', html_url: '', published_at: '', draft: true, prerelease: false, assets: [] },
@@ -63,6 +65,63 @@ test.describe('产品事实', () => {
     );
   });
 
+  test('新版本同时带 -x64 与 -arm64 资产时，x64 条目只选 -x64 且不跨架构匹配', () => {
+    const asset = (name: string) => ({ name, browser_download_url: `https://example.invalid/${name}`, size: 1 });
+    const patternOf = (key: string) => ASSETS.find((spec) => spec.key === key)!.pattern;
+    expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe')).toBe(true);
+    expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0.exe')).toBe(true);
+    expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe')).toBe(false);
+    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip')).toBe(true);
+    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0.zip')).toBe(true);
+    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0-arm64.zip')).toBe(false);
+    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip')).toBe(true);
+    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0.zip')).toBe(true);
+    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0-arm64.zip')).toBe(false);
+
+    // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64。
+    const picked = pickRelease([
+      {
+        tag_name: 'v3.1.0',
+        html_url: 'u',
+        published_at: '2026-12-01T00:00:00Z',
+        draft: false,
+        prerelease: true,
+        assets: [
+          asset('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe'),
+          asset('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe'),
+          asset('DeviceStateConsole-Windows-Portable-v3.1.0-arm64.zip'),
+          asset('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip'),
+          asset('DeviceStateConsole-Windows-Update-v3.1.0-arm64.zip'),
+          asset('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip'),
+          asset('DeviceStateConsole-Linux-Install-v3.1.0.deb'),
+          asset('DeviceStateConsole-Android-v3.1.0.apk'),
+        ],
+      },
+    ]);
+    expect(picked?.tag).toBe('v3.1.0');
+    expect(picked?.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe');
+    expect(picked?.assets.winPortable?.name).toBe('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip');
+    expect(picked?.assets.winUpdate?.name).toBe('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip');
+
+    // 只有 ARM64 安装包的发布不能当作 x64 发布被选中。
+    expect(
+      pickRelease([
+        {
+          tag_name: 'v3.2.0',
+          html_url: 'u',
+          published_at: '2026-12-02T00:00:00Z',
+          draft: false,
+          prerelease: true,
+          assets: [
+            asset('DeviceStateConsole-Windows-Setup-v3.2.0-arm64.exe'),
+            asset('DeviceStateConsole-Linux-Install-v3.2.0.deb'),
+            asset('DeviceStateConsole-Android-v3.2.0.apk'),
+          ],
+        },
+      ]),
+    ).toBeNull();
+  });
+
   test('产品仓库文档仍包含站点引用的事实', () => {
     const parts: string[] = [];
     for (const doc of FACT_DOCS) {
@@ -83,6 +142,8 @@ test.describe('产品事实', () => {
       'guanlan-agent wait-for-upload',
       'guanlan-agent update --channel stable|preview',
       'DeviceStateConsole-Windows-Setup-v',
+      '-x64.exe',
+      '-arm64.exe',
       'DeviceStateConsole-Linux-Install-v',
       'DeviceStateConsole-Android-v',
       'SESSION_SECRET',

@@ -3,11 +3,26 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DeviceUpdates, compareVersions, selectUpdate, type FeedRelease } from "./device-updates.ts";
+import { DeviceUpdates, assetName, compareVersions, selectUpdate, type FeedRelease } from "./device-updates.ts";
 
-function release(version: string, prerelease = false): FeedRelease {
-  const name = `DeviceStateConsole-Windows-Setup-v${version}.exe`;
-  return { tag_name: `v${version}`, draft: false, prerelease, html_url: `https://github.com/IGNGserver/guanlan-monitor/releases/tag/v${version}`, assets: [{ name, state: "uploaded", size: 100, digest: `sha256:${"a".repeat(64)}`, browser_download_url: `https://github.com/IGNGserver/guanlan-monitor/releases/download/v${version}/${name}` }] };
+const WINDOWS_ARCHES = ["x64", "arm64"] as const;
+function windowsAsset(version: string, name: string) {
+  return {
+    name,
+    state: "uploaded",
+    size: 100,
+    digest: `sha256:${"a".repeat(64)}`,
+    browser_download_url: `https://github.com/IGNGserver/guanlan-monitor/releases/download/v${version}/${name}`,
+  };
+}
+function release(version: string, prerelease = false, arches: readonly string[] = WINDOWS_ARCHES): FeedRelease {
+  return {
+    tag_name: `v${version}`,
+    draft: false,
+    prerelease,
+    html_url: `https://github.com/IGNGserver/guanlan-monitor/releases/tag/v${version}`,
+    assets: arches.map((arch) => windowsAsset(version, `DeviceStateConsole-Windows-Setup-v${version}-${arch}.exe`)),
+  };
 }
 test("channel selection is numeric SemVer, skips incomplete assets and never downgrades", () => {
   assert.equal(compareVersions("1.0.0-beta.10", "1.0.0-beta.2"), 1);
@@ -17,11 +32,47 @@ test("channel selection is numeric SemVer, skips incomplete assets and never dow
   const incomplete = release("3.0.0"); incomplete.assets = [];
   const list = [incomplete, release("2.0.0", true), release("1.1.0"), release("1.2.0-beta.1")];
   assert.equal(selectUpdate(list, "1.0.0", "stable", "windows-gui", "x64").latestVersion, "1.1.0");
+  assert.equal(selectUpdate(list, "1.0.0", "stable", "windows-gui", "arm64").latestVersion, "1.1.0");
   assert.equal(selectUpdate(list, "1.0.0", "preview", "windows-gui", "x64").latestVersion, "2.0.0");
   assert.equal(selectUpdate(list, "2.0.0", "stable", "windows-gui", "x64").available, false);
-  assert.equal(selectUpdate(list, "1.0.0", "stable", "windows-gui", "arm64").available, false);
+  assert.equal(selectUpdate(list, "1.0.0", "stable", "windows-gui", "ia32").available, false);
   const bad = release("1.1.0"); bad.assets[0].browser_download_url = "https://evil.example/update.exe";
   assert.equal(selectUpdate([bad], "1.0.0", "preview", "windows-gui", "x64").available, false);
+});
+test("Windows updates match the running architecture exactly and never fall back", () => {
+  const both = release("2.0.0");
+  const x64 = selectUpdate([both], "1.0.0", "preview", "windows-gui", "x64");
+  assert.equal(x64.available, true);
+  assert.equal(x64.assetName, "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
+  const arm64 = selectUpdate([both], "1.0.0", "preview", "windows-gui", "arm64");
+  assert.equal(arm64.available, true);
+  assert.equal(arm64.assetName, "DeviceStateConsole-Windows-Setup-v2.0.0-arm64.exe");
+  assert.equal(selectUpdate([both], "1.0.0", "preview", "windows-gui", "amd64").assetName, "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
+
+  const x64Only = release("2.0.0", false, ["x64"]);
+  const missingArm64 = selectUpdate([x64Only], "1.0.0", "preview", "windows-gui", "arm64");
+  assert.equal(missingArm64.available, false);
+  assert.equal(missingArm64.assetName, null);
+  const arm64Only = release("2.0.0", false, ["arm64"]);
+  const missingX64 = selectUpdate([arm64Only], "1.0.0", "preview", "windows-gui", "x64");
+  assert.equal(missingX64.available, false);
+  assert.equal(missingX64.assetName, null);
+
+  const legacy = release("2.0.0", false, []);
+  legacy.assets = [windowsAsset("2.0.0", "DeviceStateConsole-Windows-Setup-v2.0.0.exe")];
+  assert.equal(selectUpdate([legacy], "1.0.0", "preview", "windows-gui", "x64").available, false);
+  assert.equal(selectUpdate([both], "1.0.0", "preview", "windows-gui", "aarch64").available, false);
+});
+test("assetName keeps Linux and macOS contracts while requiring Windows architecture", () => {
+  assert.equal(assetName("windows-gui", "2.0.0", "x64"), "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "amd64"), "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "arm64"), "DeviceStateConsole-Windows-Setup-v2.0.0-arm64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "aarch64"), null);
+  assert.equal(assetName("windows-gui", "2.0.0", ""), null);
+  assert.equal(assetName("linux-gui", "2.0.0", "x64"), "DeviceStateConsole-Linux-Install-v2.0.0.deb");
+  assert.equal(assetName("linux-gui", "2.0.0", "arm64"), null);
+  assert.equal(assetName("macos-gui", "2.0.0", "arm64"), "DeviceStateConsole-macOS-arm64-Install-v2.0.0.pkg");
+  assert.equal(assetName("macos-gui", "2.0.0", "amd64"), null);
 });
 test("oversized responses, malformed timestamps and malformed persisted releases fail closed", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "guanlan-update-test-"));

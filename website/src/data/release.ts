@@ -11,6 +11,9 @@ const releaseAssetUrl = (tag: string, name: string) => `${REPO_URL}/releases/dow
  * 观澜当前以测试版（GitHub prerelease）持续发布；GitHub 上标记为 Latest 的仍是旧命名规则的
  * v0.2.271。因此这里取「最新一个非 draft、且资产命名符合产品 README 发布规则的发布」，
  * 并原样暴露 prerelease 标记，由页面如实标注通道。
+ *
+ * 匹配由 `ASSETS` 的正则决定：x64 规则同时接受历史无后缀命名（如 v3.0.184）与新版 `-x64`，
+ * 但不会匹配 `-arm64`；因此老版本不会被跳过，新版本也只会按 x64 资产选用。
  */
 export function pickRelease(list: GhRelease[]): ReleaseInfo | null {
   for (const rel of list) {

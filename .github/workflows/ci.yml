@@ -78,7 +78,9 @@ jobs:
           bash scripts/test-compose-env-migration.sh
 
       - name: Verify release workflow scope guards
-        run: pnpm test:release-scope
+        run: |
+          pnpm test:release-scope
+          node --test scripts/verify-windows-hardware-integrity.test.mjs
 
       - name: Verify shared UI boundaries and helpers
         run: |
@@ -98,6 +100,9 @@ jobs:
           pnpm test:hub-performance
           pnpm test:desktop-loading
           pnpm lint
+
+      - name: Test desktop update asset selection
+        run: pnpm test:device-updates
 
       - name: Test server payload compatibility and storage
         env:
@@ -138,7 +143,10 @@ jobs:
 
       - name: Build Go agents
         working-directory: agents
-        run: go build ./...
+        run: |
+          go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=arm64 go build ./...
 
   android:
     name: Verify Android One UI client
@@ -239,6 +247,16 @@ jobs:
             target: linux
           - os: windows-latest
             target: windows
+            arch: x64
+            goarch: amd64
+            rid: win-x64
+            unpacked: win-unpacked
+          - os: windows-11-arm
+            target: windows
+            arch: arm64
+            goarch: arm64
+            rid: win-arm64
+            unpacked: win-arm64-unpacked
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -288,24 +306,42 @@ jobs:
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           New-Item -ItemType Directory -Force -Path release/desktop-agent | Out-Null
+          $env:GOOS = "windows"
+          $env:GOARCH = "${{ matrix.goarch }}"
           go -C agents build -trimpath -ldflags "-s -w -X main.BuildVersion=$version -X main.BuildChannel=test" -o ..\release\desktop-agent\device-state-console-agent.exe .
           go -C agents build -trimpath -ldflags "-s -w -X main.BuildVersion=$version -X main.BuildChannel=test" -o ..\release\desktop-agent\device-state-console-agent-backend.exe ./cmd/windows-agent-backend
           Copy-Item -LiteralPath "release/desktop-agent/device-state-console-agent-backend.exe" -Destination "release/desktop-agent/guanlan-agent.exe" -Force
 
-      - name: Add Windows hardware sensor probe and monitor assets
-        if: matrix.target == 'windows'
+      - name: Add Windows hardware sensor probe and monitor assets (x64)
+        if: matrix.target == 'windows' && matrix.arch == 'x64'
         shell: powershell
         run: |
           $probeDir = Join-Path $env:RUNNER_TEMP "device-state-console-hardware-probe"
           dotnet publish tools/HardwareSensorProbe/HardwareSensorProbe.csproj `
             -c Release `
-            -r win-x64 `
+            -r ${{ matrix.rid }} `
             --self-contained false `
             -o $probeDir
           New-Item -ItemType Directory -Force -Path "release/desktop-agent/hardware-sensor-probe" | Out-Null
           Copy-Item -Path (Join-Path $probeDir "*") -Destination "release/desktop-agent/hardware-sensor-probe" -Recurse -Force
           Copy-Item -Path "agents/windows-hardware" -Destination "release/desktop-agent/windows-hardware" -Recurse -Force
           node scripts/verify-windows-hardware-integrity.mjs
+
+      - name: Add Windows ARM64 hardware sensor probe without x64 hardware assets
+        if: matrix.target == 'windows' && matrix.arch == 'arm64'
+        shell: powershell
+        run: |
+          $probeDir = Join-Path $env:RUNNER_TEMP "device-state-console-hardware-probe"
+          dotnet publish tools/HardwareSensorProbe/HardwareSensorProbe.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            --self-contained false `
+            -o $probeDir
+          New-Item -ItemType Directory -Force -Path "release/desktop-agent/hardware-sensor-probe" | Out-Null
+          Copy-Item -Path (Join-Path $probeDir "*") -Destination "release/desktop-agent/hardware-sensor-probe" -Recurse -Force
+          # x64-only kernel sensor assets must never enter the ARM64 payload.
+          if (Test-Path -LiteralPath "release/desktop-agent/windows-hardware") { throw "ARM64 staging must not contain x64-only windows-hardware assets." }
+          node scripts/verify-windows-hardware-integrity.mjs --arch arm64 release/desktop-agent
 
       - name: Typecheck and bundle renderer/main process
         run: |
@@ -331,10 +367,19 @@ jobs:
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           $outputDir = Join-Path $env:RUNNER_TEMP "device-state-console-windows"
-          pnpm --filter @dsc/desktop exec electron-builder --win dir --publish never "--config.directories.output=$outputDir"
-          if (-not (Test-Path (Join-Path $outputDir "win-unpacked/resources/agent/device-state-console-agent.exe"))) { throw "Packaged Windows Agent binary missing." }
-          if (-not (Test-Path (Join-Path $outputDir "win-unpacked/resources/agent/device-state-console-agent-backend.exe"))) { throw "Packaged Windows backend binary missing." }
-          node scripts/verify-electron-artifact-version.mjs (Join-Path $outputDir "win-unpacked") $version
+          pnpm --filter @dsc/desktop exec electron-builder --win dir --publish never "--config.directories.output=$outputDir" --${{ matrix.arch }}
+          $unpacked = Join-Path $outputDir "${{ matrix.unpacked }}"
+          if (-not (Test-Path -LiteralPath $unpacked -PathType Container)) { throw "Electron unpacked directory missing: $unpacked" }
+          if (-not (Test-Path (Join-Path $unpacked "resources/agent/device-state-console-agent.exe"))) { throw "Packaged Windows Agent binary missing." }
+          if (-not (Test-Path (Join-Path $unpacked "resources/agent/device-state-console-agent-backend.exe"))) { throw "Packaged Windows backend binary missing." }
+          if (-not (Test-Path (Join-Path $unpacked "resources/agent/hardware-sensor-probe/HardwareSensorProbe.dll"))) { throw "Packaged hardware sensor probe missing." }
+          node scripts/verify-electron-artifact-version.mjs $unpacked $version
+          if ("${{ matrix.arch }}" -eq "x64") {
+            node scripts/verify-windows-hardware-integrity.mjs (Join-Path $unpacked "resources/agent/windows-hardware/pawnio/PawnIO_setup.exe")
+          } else {
+            node scripts/verify-windows-hardware-integrity.mjs --arch arm64 $unpacked
+          }
+          node scripts/verify-windows-desktop-package.mjs $unpacked ${{ matrix.arch }}
 
   web-visual:
     name: Web visual regression smoke

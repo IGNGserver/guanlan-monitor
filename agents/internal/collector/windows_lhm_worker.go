@@ -196,7 +196,32 @@ try {
 }
 `
 
+// windowsLHMWorkerPlatformError validates that the persistent LHM worker can
+// run on the given platform. Besides non-Windows hosts, Windows ARM64 is
+// rejected before any PowerShell process is spawned because end-to-end LHM
+// ARM64 kernel sensor support is not functional: LHM's official Release assets
+// are x64-only and its ARM64 CPU/opcode support is unmerged (issue #1162, PR
+// #1945), and the PawnIO ARM64 driver is not shipped/installed/used on ARM64.
+func windowsLHMWorkerPlatformError(goos, goarch string) error {
+	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
+		return errors.New("Windows LHM worker is only available on Windows")
+	}
+	if !windowsKernelSensorProbingSupported(goos, goarch) {
+		return errWindowsKernelSensorProbingUnsupported
+	}
+	return nil
+}
+
 func (w *windowsLHMWorker) startLocked(ctx context.Context, dllPath string) error {
+	return w.startLockedForPlatform(runtime.GOOS, runtime.GOARCH, ctx, dllPath)
+}
+
+// startLockedForPlatform is startLocked parameterized by platform so tests on
+// any host can verify the Windows ARM64 guard. The caller must hold w.mu.
+func (w *windowsLHMWorker) startLockedForPlatform(goos, goarch string, ctx context.Context, dllPath string) error {
+	if err := windowsLHMWorkerPlatformError(goos, goarch); err != nil {
+		return err
+	}
 	w.stopLocked()
 
 	cmd := exec.Command(
@@ -290,20 +315,28 @@ func readWorkerLineWithTimeout(ctx context.Context, reader *bufio.Reader, procDo
 }
 
 func (w *windowsLHMWorker) Poll(ctx context.Context, dllPath string) ([]hardwareSensorSnapshot, error) {
-	if runtime.GOOS != "windows" {
-		return nil, errors.New("Windows LHM worker is only available on Windows")
+	return w.pollForPlatform(runtime.GOOS, runtime.GOARCH, ctx, dllPath)
+}
+
+// pollForPlatform is Poll parameterized by platform so tests on any host can
+// assert that Windows ARM64 returns the unsupported error without spawning a
+// PowerShell process or mutating the worker state. It is safe to call Close on
+// a worker that never started (zero value) or after an early platform error.
+func (w *windowsLHMWorker) pollForPlatform(goos, goarch string, ctx context.Context, dllPath string) ([]hardwareSensorSnapshot, error) {
+	if err := windowsLHMWorkerPlatformError(goos, goarch); err != nil {
+		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	if w.cmd == nil || w.dllPath != dllPath {
-		if err := w.startLocked(ctx, dllPath); err != nil {
+		if err := w.startLockedForPlatform(goos, goarch, ctx, dllPath); err != nil {
 			return nil, err
 		}
 	} else {
 		select {
 		case <-w.done:
-			if err := w.startLocked(ctx, dllPath); err != nil {
+			if err := w.startLockedForPlatform(goos, goarch, ctx, dllPath); err != nil {
 				return nil, err
 			}
 		default:

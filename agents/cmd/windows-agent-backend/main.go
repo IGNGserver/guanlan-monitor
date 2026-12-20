@@ -1096,6 +1096,17 @@ func (s *server) handleProbeDetect(writer http.ResponseWriter, request *http.Req
 }
 
 func (s *server) detectTemperatureSources() ([]temperatureSourceReading, []sensorBackendStatus, []fanSensorReading, error) {
+	// Windows ARM64 has no functional LHM kernel sensor stack: LHM's official
+	// Release assets are x64-only and its ARM64 CPU/opcode support is unmerged
+	// (issue #1162, PR #1945); the PawnIO ARM64 driver is not shipped, installed
+	// or used on ARM64. Skip both the embedded ProbeHardwareSensors pipeline
+	// (which would spawn PowerShell inventory/disk probes) and the child
+	// hardware-sensor-probe process, and report the empty sensor set with the
+	// degraded LibreHardwareMonitor backend. Standard metrics continue to be
+	// collected by the agent loop.
+	if collector.WindowsKernelSensorProbingDegraded() {
+		return degradedTemperatureProbeResponse()
+	}
 	if s.useEmbeddedCollector {
 		raw, err := json.Marshal(collector.ProbeHardwareSensors())
 		if err != nil {
@@ -1124,6 +1135,21 @@ func (s *server) detectTemperatureSources() ([]temperatureSourceReading, []senso
 	}
 	var response temperatureProbeResponse
 	if err := json.Unmarshal(bytes.TrimSpace(output), &response); err != nil {
+		return []temperatureSourceReading{}, []sensorBackendStatus{}, []fanSensorReading{}, fmt.Errorf("temperature_probe_invalid_response: %w", err)
+	}
+	return response.TemperatureSources, response.TemperatureSensorBackends, response.Fans, nil
+}
+
+// degradedTemperatureProbeResponse converts the collector's Windows ARM64
+// degraded sensor response into the backend's wire-compatible probe structs via
+// JSON because the collector's sensor types are package-private.
+func degradedTemperatureProbeResponse() ([]temperatureSourceReading, []sensorBackendStatus, []fanSensorReading, error) {
+	raw, err := json.Marshal(collector.HardwareSensorProbeDegradedResponse())
+	if err != nil {
+		return []temperatureSourceReading{}, []sensorBackendStatus{}, []fanSensorReading{}, fmt.Errorf("temperature_probe_invalid_response: %w", err)
+	}
+	var response temperatureProbeResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
 		return []temperatureSourceReading{}, []sensorBackendStatus{}, []fanSensorReading{}, fmt.Errorf("temperature_probe_invalid_response: %w", err)
 	}
 	return response.TemperatureSources, response.TemperatureSensorBackends, response.Fans, nil

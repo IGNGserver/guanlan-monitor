@@ -6,6 +6,9 @@ const { _electron: electron } = require("playwright");
 
 const executablePath = path.resolve(process.argv[2] ?? "");
 const outputDir = path.resolve(process.argv[3] ?? "artifacts/electron-release-acceptance");
+// ARM64 launch acceptance writes a distinct evidence file so x64 and ARM64
+// evidence can be collected together without overwriting each other.
+const releaseArch = String(process.env.DSC_RELEASE_ARCH ?? "").trim().toLowerCase();
 fs.mkdirSync(outputDir, { recursive: true });
 
 async function run() {
@@ -88,7 +91,10 @@ async function run() {
       evidence.deviceDetail = "NOT PROVEN: no release-runner device id was configured";
     }
     evidence.pageErrors = pageErrors;
-    fs.writeFileSync(path.join(outputDir, `Windows-Release-Launch-Evidence-v${evidence.version}.json`), `${JSON.stringify(evidence, null, 2)}\n`);
+    const evidenceFileName = releaseArch === "arm64"
+      ? `Windows-Release-Launch-Evidence-v${evidence.version}-arm64.json`
+      : `Windows-Release-Launch-Evidence-v${evidence.version}.json`;
+    fs.writeFileSync(path.join(outputDir, evidenceFileName), `${JSON.stringify(evidence, null, 2)}\n`);
     assert.deepEqual(pageErrors, [], `renderer page errors: ${pageErrors.join("; ")}`);
     console.log(JSON.stringify(evidence, null, 2));
   } catch (error) {

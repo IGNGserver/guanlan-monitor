@@ -9,7 +9,7 @@ const platforms = [
   {
     id: 'windows',
     name: 'Windows',
-    intro: '安装后打开「观澜」，在统一的「连接与本机 Agent」页填写中枢地址、访问密钥和设备名称。应用常驻系统托盘，采集与上报由机器级服务负责，关闭窗口或注销登录都不会中断；后续可在界面或用 guanlan-agent update --channel stable|preview 直连静态更新源校验升级。',
+    intro: 'Windows 10/11 x64 使用 -x64 安装包；Windows ARM64 使用 -arm64 安装包（在 Windows 11 ARM64 上构建与验收，在 Releases 按文件名下载）。ARM64 提供标准操作系统与硬件指标（CPU、内存、磁盘、网络、GPU 负载、进程等），不分发也不调用 x64 版本使用的内核驱动传感器栈（PawnIO / LibreHardwareMonitor），依赖该栈的附加传感器读数（CPU 封装温度、风扇转速、电压等）不可用或为空。安装后打开「观澜」，在统一的「连接与本机 Agent」页填写中枢地址、访问密钥和设备名称。应用常驻系统托盘，采集与上报由机器级服务负责，关闭窗口或注销登录都不会中断；后续可在界面或用 guanlan-agent update --channel stable|preview 直连静态更新源，按本机架构精确匹配安装包并校验升级。',
     silent: WIN_SILENT,
     lang: 'PowerShell',
   },
@@ -119,8 +119,8 @@ const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() 
       <p class="dim">下载对应的 <code>.sha256</code> 文件，把其中的摘要与本地计算结果比对。</p>
       <pre class="code"><code><span class="c"># Linux</span>
 sha256sum DeviceStateConsole-Linux-Install-vX.Y.Z.deb
-<span class="c"># Windows PowerShell</span>
-Get-FileHash -Algorithm SHA256 .\DeviceStateConsole-Windows-Setup-vX.Y.Z.exe</code></pre>
+<span class="c"># Windows PowerShell（x64；ARM64 用 -arm64.exe）</span>
+Get-FileHash -Algorithm SHA256 .\DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe</code></pre>
     </section>
     <section class="card" aria-labelledby="h-connect">
       <p class="label label--amber">连接</p>
