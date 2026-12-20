@@ -39,6 +39,7 @@ jobs:
             $releaseAssets = ($releaseJson | ConvertFrom-Json).assets
             $assetObj = $null
             foreach ($candidateAsset in @(
+              "guanlan-windows-setup-$tag-x64.exe",
               "DeviceStateConsole-Windows-Setup-$tag-x64.exe",
               "DeviceStateConsole-Windows-Portable-$tag-x64.zip",
               "DeviceStateConsole-Windows-Portable-$tag.zip",

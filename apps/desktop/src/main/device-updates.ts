@@ -65,22 +65,25 @@ function normalizeArch(arch: string): "x64" | "arm64" | null {
  * fall back to the other architecture or to the historical un-suffixed Windows name.
  * Linux remains the single x64 `.deb`; macOS already required an explicit arch.
  */
-export function assetName(platform: UpdatePlatform, version: string, arch: string): string | null {
+export function assetNameCandidates(platform: UpdatePlatform, version: string, arch: string): string[] {
   if (platform === "windows-gui") {
     const architecture = normalizeArch(arch);
-    return architecture ? `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe` : null;
+    return architecture ? [`guanlan-windows-setup-v${version}-${architecture}.exe`, `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe`] : [];
   }
-  if (platform === "linux-gui" && arch === "x64") return `DeviceStateConsole-Linux-Install-v${version}.deb`;
-  if (platform === "macos-gui" && ["arm64", "x64"].includes(arch)) return `DeviceStateConsole-macOS-${arch}-Install-v${version}.pkg`;
-  return null;
+  if (platform === "linux-gui" && arch === "x64") return [`guanlan-linux-v${version}.deb`, `DeviceStateConsole-Linux-Install-v${version}.deb`];
+  if (platform === "macos-gui" && ["arm64", "x64"].includes(arch)) return [`guanlan-macos-${arch}-v${version}.pkg`, `DeviceStateConsole-macOS-${arch}-Install-v${version}.pkg`];
+  return [];
+}
+export function assetName(platform: UpdatePlatform, version: string, arch: string): string | null {
+  return assetNameCandidates(platform, version, arch)[0] ?? null;
 }
 export function selectUpdate(releases: FeedRelease[], current: string, channel: UpdateChannel, platform: UpdatePlatform, arch: string): UpdateInfo {
   const base: UpdateInfo = { currentVersion: current, currentChannel: channel === "stable" ? "stable" : "test", platform, arch, available: false, latestVersion: null, latestChannel: null, releaseTag: null, releaseUrl: null, notesUrl: null, publishedAt: null, assetName: null, assetUrl: null, assetSize: null, sha256: null, installMode: "installer" };
   const candidates = releases.filter(r => !r.draft && (channel === "preview" || (!r.prerelease && !r.tag_name.split("+")[0].includes("-"))) && compareVersions(r.tag_name, current) === 1).sort((a, b) => compareVersions(b.tag_name, a.tag_name) ?? 0);
   for (const r of candidates) {
     const version = r.tag_name.replace(/^v/, "");
-    const name = assetName(platform, version, arch);
-    const asset = r.assets.find(a => a.name === name && a.state === "uploaded" && Number.isSafeInteger(a.size) && a.size > 0 && /^sha256:[a-f0-9]{64}$/i.test(a.digest ?? "") && safeAssetUrl(a.browser_download_url, r.tag_name));
+    const names = assetNameCandidates(platform, version, arch);
+    const asset = names.map(name => r.assets.find(a => a.name === name && a.state === "uploaded" && Number.isSafeInteger(a.size) && a.size > 0 && /^sha256:[a-f0-9]{64}$/i.test(a.digest ?? "") && safeAssetUrl(a.browser_download_url, r.tag_name))).find(Boolean);
     if (!asset) continue;
     return { ...base, available: true, latestVersion: version, latestChannel: r.prerelease || version.split("+")[0].includes("-") ? "test" : "stable", releaseTag: r.tag_name, releaseUrl: r.html_url, notesUrl: r.html_url, publishedAt: r.published_at ?? null, assetName: asset.name, assetUrl: asset.browser_download_url, assetSize: asset.size, sha256: asset.digest!.slice(7) };
   }

@@ -47,17 +47,17 @@ test("explicit metric quality distinguishes valid zero from absent and stale rea
 });
 
 test("macOS installer selection matches architecture and refuses missing/unknown arch", () => {
-  assert.equal(assetNameFor("macos-gui", "3.0.151", "arm64"), "DeviceStateConsole-macOS-arm64-Install-v3.0.151.pkg");
-  assert.equal(assetNameFor("macos-gui", "3.0.151", "amd64"), "DeviceStateConsole-macOS-x64-Install-v3.0.151.pkg");
-  assert.equal(assetNameFor("macos-gui", "3.0.151", "x64"), "DeviceStateConsole-macOS-x64-Install-v3.0.151.pkg");
+  assert.equal(assetNameFor("macos-gui", "3.0.151", "arm64"), "guanlan-macos-arm64-v3.0.151.pkg");
+  assert.equal(assetNameFor("macos-gui", "3.0.151", "amd64"), "guanlan-macos-x64-v3.0.151.pkg");
+  assert.equal(assetNameFor("macos-gui", "3.0.151", "x64"), "guanlan-macos-x64-v3.0.151.pkg");
   assert.equal(assetNameFor("macos-gui", "3.0.151"), null);
   assert.equal(assetNameFor("macos-gui", "3.0.151", "i386"), null);
 });
 
 test("Windows installer selection requires an explicit x64/arm64 architecture and never guesses", () => {
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "x64"), "DeviceStateConsole-Windows-Setup-v3.0.185-x64.exe");
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "amd64"), "DeviceStateConsole-Windows-Setup-v3.0.185-x64.exe");
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm64"), "DeviceStateConsole-Windows-Setup-v3.0.185-arm64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "x64"), "guanlan-windows-setup-v3.0.185-x64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "amd64"), "guanlan-windows-setup-v3.0.185-x64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm64"), "guanlan-windows-setup-v3.0.185-arm64.exe");
   // Legacy `/api/updates` callers may omit arch; refuse instead of guessing x64 or using the old un-suffixed name.
   assert.equal(assetNameFor("windows-gui", "3.0.185"), null);
   assert.equal(assetNameFor("windows-gui", "3.0.185", ""), null);
@@ -67,9 +67,9 @@ test("Windows installer selection requires an explicit x64/arm64 architecture an
 });
 
 test("Linux keeps its single x64 package for legacy callers but refuses explicit other architectures", () => {
-  assert.equal(assetNameFor("linux-gui", "3.0.185"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
-  assert.equal(assetNameFor("linux-gui", "3.0.185", "x64"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
-  assert.equal(assetNameFor("linux-gui", "3.0.185", "amd64"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185"), "guanlan-linux-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "x64"), "guanlan-linux-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "amd64"), "guanlan-linux-v3.0.185.deb");
   assert.equal(assetNameFor("linux-gui", "3.0.185", "arm64"), null);
   assert.equal(assetNameFor("linux-gui", "3.0.185", "i386"), null);
 });

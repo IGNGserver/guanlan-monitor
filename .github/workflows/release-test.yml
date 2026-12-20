@@ -239,7 +239,7 @@ jobs:
           pnpm --filter @dsc/desktop exec electron-builder --win nsis dir --publish never "--config.directories.output=$outputDir" --${{ matrix.arch }}
           $unpacked = Join-Path $outputDir "${{ matrix.unpacked }}"
           if (-not (Test-Path -LiteralPath $unpacked -PathType Container)) { throw "Electron unpacked directory missing: $unpacked" }
-          $setup = Join-Path $outputDir "DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $outputDir "guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
           if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Windows Setup installer missing: $setup" }
           node scripts/verify-electron-artifact-version.mjs $unpacked $version
           if (-not (Test-Path (Join-Path $unpacked "resources/agent/hardware-sensor-probe/HardwareSensorProbe.dll"))) { throw "Packaged hardware sensor probe missing." }
@@ -283,7 +283,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.build_artifact }}
-          path: release/windows-desktop/DeviceStateConsole-Windows-Setup-v*-${{ matrix.arch }}.exe
+          path: release/windows-desktop/guanlan-windows-setup-v*-${{ matrix.arch }}.exe
           if-no-files-found: error
 
   windows-gui:
@@ -325,7 +325,7 @@ jobs:
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           $installer = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Windows GUI silent installation failed with exit code $($installer.ExitCode)." }
@@ -413,7 +413,7 @@ jobs:
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/DeviceStateConsole-Windows-Setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           # The marker path is derived per step: environment variables set in one
           # step do not reach the next one.
@@ -575,7 +575,7 @@ jobs:
           pnpm --filter @dsc/shared build
           pnpm --filter @dsc/desktop build
           pnpm --filter @dsc/desktop exec electron-builder --linux deb --publish never "--config.directories.output=$output_dir"
-          package="$(find "$output_dir" -maxdepth 1 -type f -name 'DeviceStateConsole-Linux-Install-v*.deb' -print -quit)"
+          package="$(find "$output_dir" -maxdepth 1 -type f -name 'guanlan-linux-v*.deb' -print -quit)"
           test -n "$package"
           dpkg-deb --info "$package"
           dpkg-deb --contents "$package" | grep -F 'resources/agent/device-state-console-agent'
@@ -586,7 +586,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: linux-gui-release-assets
-          path: release/linux-desktop/DeviceStateConsole-Linux-Install-v*.deb
+          path: release/linux-desktop/guanlan-linux-v*.deb
           if-no-files-found: error
 
   headless-linux:
@@ -612,7 +612,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          package="$(find release-assets -maxdepth 1 -name 'DeviceStateConsole-Linux-Install-v*.deb' -print -quit)"
+          package="$(find release-assets -maxdepth 1 -name 'guanlan-linux-v*.deb' -print -quit)"
           test -n "$package"
           sudo apt-get update -qq
           if ! sudo apt-get install -y "./$package"; then
@@ -771,13 +771,13 @@ jobs:
           test -n "$apksigner"
           "$apksigner" verify --verbose "$apk"
           mkdir -p release/android
-          cp "$apk" "release/android/DeviceStateConsole-Android-v${version}.apk"
+          cp "$apk" "release/android/guanlan-android-v${version}.apk"
 
       - name: Upload Android asset
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: android-release-assets
-          path: release/android/DeviceStateConsole-Android-v*.apk
+          path: release/android/guanlan-android-v*.apk
           if-no-files-found: error
 
   ios:
@@ -828,7 +828,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ios-release-assets
-          path: dist-ios/Guanlan-iOS-*-unsigned.ipa
+          path: dist-ios/guanlan-ios-v*.ipa
           if-no-files-found: error
 
   publish:
@@ -866,14 +866,14 @@ jobs:
           test "$(find release-assets -type f -name '*.json' | wc -l)" -eq 0
           test "$(find release-assets -type f -name '*.zip' | wc -l)" -eq 0
           # Required installable packages only.
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-x64.exe' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Linux-Install-v*.deb' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Android-v*.apk' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'Guanlan-iOS-*-unsigned.ipa' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name "Guanlan-iOS-${version}-unsigned.ipa" | wc -l)" -eq 1
-          test "$(find release-assets -type f -name "Guanlan-iOS-${version}-app-only-unsigned.ipa" | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*.exe' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*-x64.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*-arm64.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-linux-v*.deb' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-android-v*.apk' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-ios-v*.ipa' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name "guanlan-ios-v${version}.ipa" | wc -l)" -eq 1
+          test "$(find release-assets -type f -name "guanlan-ios-v${version}-app-only.ipa" | wc -l)" -eq 1
           test "$(find release-assets -type f | wc -l)" -eq 6
 
       - name: Resolve GitHub release metadata

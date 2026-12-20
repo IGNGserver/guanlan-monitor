@@ -94,7 +94,7 @@
           ]
         }
       ],
-      "artifactName": "DeviceStateConsole-Windows-Setup-v${version}-${arch}.${ext}"
+      "artifactName": "guanlan-windows-setup-v${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -107,7 +107,7 @@
       "uninstallDisplayName": "观澜 version ${version}",
       "guid": "E7EC0D43-10D7-4D88-BB80-6F1E901C3E7A",
       "include": "build/installer.nsh",
-      "artifactName": "DeviceStateConsole-Windows-Setup-v${version}-${arch}.${ext}",
+      "artifactName": "guanlan-windows-setup-v${version}-${arch}.${ext}",
       "buildUniversalInstaller": false
     },
     "portable": {
@@ -121,7 +121,7 @@
       "category": "Utility",
       "maintainer": "Device State Console contributors <github-actions@github.com>",
       "executableName": "guanlan",
-      "artifactName": "DeviceStateConsole-Linux-Install-v${version}.${ext}"
+      "artifactName": "guanlan-linux-v${version}.${ext}"
     },
     "deb": {
       "packageName": "guanlan-desktop",

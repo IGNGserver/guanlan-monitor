@@ -122,9 +122,9 @@ const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() 
       <pre class="code"><code><span class="c"># 查看该版本所有资产的原生 SHA-256 摘要</span>
 gh release view vX.Y.Z -R IGNGserver/guanlan-monitor --json assets --jq '.assets[] | "\(.name)  \(.digest)"'
 <span class="c"># Linux</span>
-sha256sum DeviceStateConsole-Linux-Install-vX.Y.Z.deb
+sha256sum guanlan-linux-vX.Y.Z.deb
 <span class="c"># Windows PowerShell（x64；ARM64 用 -arm64.exe）</span>
-Get-FileHash -Algorithm SHA256 .\DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe</code></pre>
+Get-FileHash -Algorithm SHA256 .\guanlan-windows-setup-vX.Y.Z-x64.exe</code></pre>
     </section>
     <section class="card" aria-labelledby="h-connect">
       <p class="label label--amber">连接</p>

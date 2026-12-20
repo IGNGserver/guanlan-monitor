@@ -15,7 +15,7 @@ const portable = desktopPackage.build?.portable ?? {};
 const pawnIoDetectionIndex = installer.indexOf("Call DSC_DetectPawnIO");
 const pawnIoSetupIndex = installer.indexOf('PawnIO_setup.exe" -install -silent');
 
-const SETUP_ARTIFACT_NAME = "DeviceStateConsole-Windows-Setup-v${version}-${arch}.${ext}";
+const SETUP_ARTIFACT_NAME = "guanlan-windows-setup-v${version}-${arch}.${ext}";
 const PORTABLE_ARTIFACT_NAME = "DeviceStateConsole-Windows-Portable-v${version}-${arch}.${ext}";
 const ARTIFACT_VERSION_FIXTURE = "0.0.0-test";
 
@@ -308,7 +308,7 @@ const checks = [
   [targetArchs.get("portable")?.join(",") === "arm64,x64", "win.target must declare the portable target for both x64 and arm64."],
   [[...targetArchs.values()].every((archs) => archs.join(",") === "arm64,x64"), "Every explicit Windows target must build both x64 and arm64."],
   [nsis.buildUniversalInstaller === false && portable.buildUniversalInstaller === false, "Per-arch installers must not also emit an unsuffixed universal artifact that collides with the -x64/-arm64 names."],
-  [setupArtifactNames.join(",") === "DeviceStateConsole-Windows-Setup-v0.0.0-test-x64.exe,DeviceStateConsole-Windows-Setup-v0.0.0-test-arm64.exe", "Expanded NSIS artifact names must be per-arch with no collisions."],
+  [setupArtifactNames.join(",") === "guanlan-windows-setup-v0.0.0-test-x64.exe,guanlan-windows-setup-v0.0.0-test-arm64.exe", "Expanded NSIS artifact names must be per-arch with no collisions."],
   [portableArtifactNames.join(",") === "DeviceStateConsole-Windows-Portable-v0.0.0-test-x64.exe,DeviceStateConsole-Windows-Portable-v0.0.0-test-arm64.exe", "Expanded portable artifact names must be per-arch with no collisions."],
   [new Set([...setupArtifactNames, ...portableArtifactNames]).size === 4, "All expanded x64/arm64 Setup and Portable artifact names must be unique."],
   [["package:windows", "package:windows:x64", "package:windows:arm64"].every((name) => typeof desktopPackage.scripts?.[name] === "string"), "Per-arch Windows packaging scripts must be present."],

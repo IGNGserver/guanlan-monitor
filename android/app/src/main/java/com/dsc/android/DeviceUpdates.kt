@@ -102,7 +102,8 @@ class DeviceUpdates(private val context: Context, private val feedClient: OkHttp
       val assets = release.getJSONArray("assets")
       for (j in 0 until assets.length()) {
         val asset = assets.getJSONObject(j)
-        if (asset.getString("name") != "DeviceStateConsole-Android-v$version.apk" || asset.optString("state") != "uploaded") continue
+        val name = asset.getString("name")
+        if ((name != "guanlan-android-v$version.apk" && name != "DeviceStateConsole-Android-v$version.apk") || asset.optString("state") != "uploaded") continue
         val digest = asset.optString("digest")
         if (!Regex("sha256:[a-fA-F0-9]{64}").matches(digest)) continue
         val size = asset.optDouble("size", Double.NaN)

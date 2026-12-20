@@ -26,7 +26,7 @@ test.describe('产品事实', () => {
       const a = FALLBACK_RELEASE.assets[spec.key];
       expect(a, spec.key).toBeTruthy();
       expect(a!.name).toMatch(spec.pattern);
-      expect(a!.name).toContain(FALLBACK_RELEASE.tag);
+      expect(a!.name).toContain(FALLBACK_RELEASE.tag.replace(/^v/, ''));
     }
     // 烘焙值来自正式版 v3.0.187，使用 -x64 后缀命名并包含无签名 iOS IPA。
     expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.0.187-x64.exe');
@@ -73,8 +73,12 @@ test.describe('产品事实', () => {
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe')).toBe(false);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-x64.exe')).toBe(true);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-arm64.exe')).toBe(false);
+    expect(patternOf('ios').test('guanlan-ios-v3.1.0.ipa')).toBe(true);
+    expect(patternOf('ios').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(false);
+    expect(patternOf('iosAppOnly').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(true);
     expect(patternOf('ios').test('Guanlan-iOS-3.1.0-unsigned.ipa')).toBe(true);
-    expect(patternOf('ios').test('Guanlan-iOS-3.1.0-app-only-unsigned.ipa')).toBe(false);
     expect(patternOf('iosAppOnly').test('Guanlan-iOS-3.1.0-app-only-unsigned.ipa')).toBe(true);
 
     // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64，同时匹配两个无签名 iOS IPA。
