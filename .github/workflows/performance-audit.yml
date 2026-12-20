@@ -31,30 +31,52 @@ jobs:
           foreach ($side in @('before', 'after')) {
             $tag = if ($side -eq 'before') { $env:BASELINE } else { $env:CANDIDATE }
             if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid version tag' }
-            # New releases publish the x64 portable as -x64.zip; older releases used the
-            # un-suffixed name or the legacy WinUI Portable name. Prefer the arch-specific
-            # x64 asset so the comparison always measures an x64 build.
-            $releaseAssets = @(gh release view $tag --json assets -q ".assets[].name")
+            # Current releases publish the x64 NSIS setup installer (without Portable zips
+            # or .sha256 sidecars). Prefer the x64 Setup installer and fall back to legacy
+            # Portable zips only when auditing older releases.
+            $releaseJson = gh release view $tag --json assets
             if ($LASTEXITCODE -ne 0) { throw 'Release asset listing failed' }
-            $asset = $null
+            $releaseAssets = ($releaseJson | ConvertFrom-Json).assets
+            $assetObj = $null
             foreach ($candidateAsset in @(
+              "guanlan-windows-setup-$tag-x64.exe",
+              "DeviceStateConsole-Windows-Setup-$tag-x64.exe",
               "DeviceStateConsole-Windows-Portable-$tag-x64.zip",
               "DeviceStateConsole-Windows-Portable-$tag.zip",
               "DeviceStateConsole-Windows-GUI-Portable-$tag.zip"
             )) {
-              if ($releaseAssets -contains $candidateAsset) {
-                $asset = $candidateAsset
+              $match = $releaseAssets | Where-Object { $_.name -eq $candidateAsset } | Select-Object -First 1
+              if ($match) {
+                $assetObj = $match
                 break
               }
             }
-            if (-not $asset) { throw "No x64 Windows Portable asset found for $tag" }
+            if (-not $assetObj) { throw "No x64 Windows asset found for $tag" }
+            $asset = $assetObj.name
             New-Item -ItemType Directory -Force $side | Out-Null
-            gh release download $tag --pattern $asset --pattern "$asset.sha256" --dir $side
+            gh release download $tag --pattern $asset --dir $side
             if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
-            $expected = ((Get-Content "$side/$asset.sha256" -Raw).Trim() -split '\s+')[0]
-            $actual = (Get-FileHash "$side/$asset" -Algorithm SHA256).Hash
+            $expected = $null
+            if ($assetObj.digest -match '^sha256:([a-fA-F0-9]{64})$') {
+              $expected = $matches[1].ToLowerInvariant()
+            } else {
+              # Legacy fallback for older releases without GitHub asset.digest.
+              gh release download $tag --pattern "$asset.sha256" --dir $side
+              if ($LASTEXITCODE -ne 0) { throw 'Asset digest and legacy .sha256 sidecar are both missing' }
+              $expected = (((Get-Content "$side/$asset.sha256" -Raw).Trim() -split '\s+')[0]).ToLowerInvariant()
+            }
+            $actual = (Get-FileHash "$side/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($expected -ne $actual) { throw 'Asset checksum mismatch' }
-            Expand-Archive "$side/$asset" "$side/app"
+            if ($asset.EndsWith('.exe')) {
+              7z x "$side/$asset" "-o$side/nsis" -y | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw 'NSIS installer extraction failed' }
+              $app7z = Get-ChildItem -Path "$side/nsis" -Recurse -Filter 'app-64.7z' | Select-Object -First 1
+              if (-not $app7z) { throw 'app-64.7z payload not found in NSIS installer' }
+              7z x $app7z.FullName "-o$side/app" -y | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw 'app-64.7z extraction failed' }
+            } else {
+              Expand-Archive "$side/$asset" "$side/app"
+            }
           }
       - name: Install isolated measurement tooling
         shell: pwsh

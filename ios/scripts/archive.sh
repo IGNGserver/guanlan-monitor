@@ -18,7 +18,7 @@ for target in DeviceStateConsole GuanlanAppOnly; do
   ditto "$archive/Products/Applications/$target.app" "$app"
   variant=""
   if [[ "$target" == "GuanlanAppOnly" ]]; then variant="-app-only"; fi
-  ipa="$PWD/dist-ios/Guanlan-iOS-$version$variant-unsigned.ipa"
+  ipa="$PWD/dist-ios/guanlan-ios-v$version$variant.ipa"
   (cd "$work" && ditto -c -k --norsrc --keepParent Payload "$ipa")
   unzip -tq "$ipa"
   python3 ios/scripts/verify.py "$app" "$ipa"

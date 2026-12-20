@@ -242,27 +242,29 @@ func selectDeviceRelease(source []deviceRelease, current, channel, goos, goarch 
 			continue
 		}
 		version := strings.TrimPrefix(release.Tag, "v")
-		name := ""
+		var candidates []string
 		switch {
 		case goos == "windows" && goarch == "amd64":
-			name = "DeviceStateConsole-Windows-Setup-v" + version + "-x64.exe"
+			candidates = []string{"guanlan-windows-setup-v" + version + "-x64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-x64.exe"}
 		case goos == "windows" && goarch == "arm64":
-			name = "DeviceStateConsole-Windows-Setup-v" + version + "-arm64.exe"
+			candidates = []string{"guanlan-windows-setup-v" + version + "-arm64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-arm64.exe"}
 		case goos == "linux" && goarch == "amd64":
-			name = "DeviceStateConsole-Linux-Install-v" + version + ".deb"
+			candidates = []string{"guanlan-linux-v" + version + ".deb", "DeviceStateConsole-Linux-Install-v" + version + ".deb"}
 		}
-		for _, asset := range release.Assets {
-			sha := strings.TrimPrefix(asset.Digest, "sha256:")
-			if name == "" || asset.Name != name || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > 9007199254740991 || !strings.HasPrefix(asset.Digest, "sha256:") || !validSha256(sha) || !strings.HasPrefix(asset.URL, "https://github.com/IGNGserver/guanlan-monitor/releases/download/"+release.Tag+"/") {
-				continue
+		for _, name := range candidates {
+			for _, asset := range release.Assets {
+				sha := strings.TrimPrefix(asset.Digest, "sha256:")
+				if asset.Name != name || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > 9007199254740991 || !strings.HasPrefix(asset.Digest, "sha256:") || !validSha256(sha) || !strings.HasPrefix(asset.URL, "https://github.com/IGNGserver/guanlan-monitor/releases/download/"+release.Tag+"/") {
+					continue
+				}
+				info.Available = true
+				info.LatestVersion = &version
+				info.AssetURL = &asset.URL
+				info.AssetName = &asset.Name
+				info.AssetSize = asset.Size
+				info.Sha256 = &sha
+				return info
 			}
-			info.Available = true
-			info.LatestVersion = &version
-			info.AssetURL = &asset.URL
-			info.AssetName = &asset.Name
-			info.AssetSize = asset.Size
-			info.Sha256 = &sha
-			return info
 		}
 	}
 	return info

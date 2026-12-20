@@ -32,6 +32,6 @@ $resolvedOutputDir = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
 }
 $resolvedOutputDir = [System.IO.Path]::GetFullPath($resolvedOutputDir)
 New-Item -ItemType Directory -Force -Path $resolvedOutputDir | Out-Null
-$destination = Join-Path $resolvedOutputDir "DeviceStateConsole-Android-v$Version.apk"
+$destination = Join-Path $resolvedOutputDir "guanlan-android-v$Version.apk"
 Copy-Item -LiteralPath $resolvedSource -Destination $destination -Force
 Write-Host "Android release asset created: $destination"

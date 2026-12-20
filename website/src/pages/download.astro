@@ -25,16 +25,21 @@ const platforms = [
     name: 'Android',
     intro: '安装后填写与桌面端相同的中枢地址和访问密钥。支持 One UI 数据优先总览、「关注」异常页、平板横屏侧栏、进程与容器一级实时页，以及三款主屏幕小组件（舰队健康、单机仪表盘、流量统计）。客户端支持 https:// 与可信网络 http://，升级时严格校验包名、递增 versionCode 与 IGNGserver 签名。',
   },
+  {
+    id: 'ios',
+    name: 'iOS / iPadOS',
+    intro: '提供完整版（含主屏幕小组件扩展）与精简版（仅主应用）两个无签名 .ipa 包，需通过 AltStore、Sideloadly 等自签/侧载工具安装。受限于免费 Apple ID 签名配额时可选精简版；安装后填写与桌面端相同的中枢地址和访问密钥即可连接。',
+  },
 ] as const;
 const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() === p);
 ---
 
-<Base title="下载" path="/download/" description="从产品仓库的 GitHub Releases 下载观澜的 Windows、Linux 与 Android 客户端。">
+<Base title="下载" path="/download/" description="从产品仓库的 GitHub Releases 下载观澜的 Windows、Linux、Android 与 iOS 客户端。">
   <PageHead
     index="DL"
     eyebrow="下载"
     title="下载观澜"
-    lede="所有安装包只通过产品仓库的 GitHub Releases 分发，每个文件都附带 .sha256 校验文件。本站不托管任何安装包。"
+    lede="所有安装包只通过产品仓库的 GitHub Releases 分发，完整性和 SHA-256 摘要由 GitHub Releases 原生提供。本站不托管任何安装包。"
   >
     <div class="rel" slot="aside">
       <p class="label">{release.prerelease ? '测试版通道' : '正式版'}</p>
@@ -83,9 +88,6 @@ const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() 
                           <a class:list={['btn btn--sm', { 'btn--primary': spec.primary }]} href={a.url} rel="noopener">
                             下载 · {formatSize(a.size)}
                           </a>
-                          <a class="asset__sha mono" href={`${a.url}.sha256`} rel="noopener">
-                            .sha256
-                          </a>
                         </>
                       ) : (
                         <a class="btn btn--sm" href={RELEASES_URL} rel="noopener">
@@ -116,11 +118,13 @@ const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() 
     <section class="card" aria-labelledby="h-verify">
       <p class="label label--amber">校验</p>
       <h2 id="h-verify">核对 SHA-256</h2>
-      <p class="dim">下载对应的 <code>.sha256</code> 文件，把其中的摘要与本地计算结果比对。</p>
-      <pre class="code"><code><span class="c"># Linux</span>
-sha256sum DeviceStateConsole-Linux-Install-vX.Y.Z.deb
+      <p class="dim">在 GitHub Releases 页面或 API 的 <code>asset.digest</code> 字段中查看官方 SHA-256 摘要，与本地计算结果比对。</p>
+      <pre class="code"><code><span class="c"># 查看该版本所有资产的原生 SHA-256 摘要</span>
+gh release view vX.Y.Z -R IGNGserver/guanlan-monitor --json assets --jq '.assets[] | "\(.name)  \(.digest)"'
+<span class="c"># Linux</span>
+sha256sum guanlan-linux-vX.Y.Z.deb
 <span class="c"># Windows PowerShell（x64；ARM64 用 -arm64.exe）</span>
-Get-FileHash -Algorithm SHA256 .\DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe</code></pre>
+Get-FileHash -Algorithm SHA256 .\guanlan-windows-setup-vX.Y.Z-x64.exe</code></pre>
     </section>
     <section class="card" aria-labelledby="h-connect">
       <p class="label label--amber">连接</p>

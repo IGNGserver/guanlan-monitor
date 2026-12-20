@@ -26,10 +26,12 @@ test.describe('产品事实', () => {
       const a = FALLBACK_RELEASE.assets[spec.key];
       expect(a, spec.key).toBeTruthy();
       expect(a!.name).toMatch(spec.pattern);
-      expect(a!.name).toContain(FALLBACK_RELEASE.tag);
+      expect(a!.name).toContain(FALLBACK_RELEASE.tag.replace(/^v/, ''));
     }
-    // 烘焙值来自历史版本（v3.0.174），仍为无后缀 x64 命名；新版 Windows x64 资产才带 -x64。
-    expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.0.174.exe');
+    // 烘焙值来自正式版 v3.0.187，使用 -x64 后缀命名并包含无签名 iOS IPA。
+    expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.0.187-x64.exe');
+    expect(FALLBACK_RELEASE.assets.ios?.name).toBe('Guanlan-iOS-3.0.187-unsigned.ipa');
+    expect(FALLBACK_RELEASE.assets.iosAppOnly?.name).toBe('Guanlan-iOS-3.0.187-app-only-unsigned.ipa');
   });
 
   test('pickRelease 跳过 draft 与旧命名，并兼容无后缀与 -x64 的 x64 命名', () => {
@@ -71,37 +73,36 @@ test.describe('产品事实', () => {
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe')).toBe(false);
-    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip')).toBe(true);
-    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0.zip')).toBe(true);
-    expect(patternOf('winPortable').test('DeviceStateConsole-Windows-Portable-v3.1.0-arm64.zip')).toBe(false);
-    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip')).toBe(true);
-    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0.zip')).toBe(true);
-    expect(patternOf('winUpdate').test('DeviceStateConsole-Windows-Update-v3.1.0-arm64.zip')).toBe(false);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-x64.exe')).toBe(true);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-arm64.exe')).toBe(false);
+    expect(patternOf('ios').test('guanlan-ios-v3.1.0.ipa')).toBe(true);
+    expect(patternOf('ios').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(false);
+    expect(patternOf('iosAppOnly').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(true);
+    expect(patternOf('ios').test('Guanlan-iOS-3.1.0-unsigned.ipa')).toBe(true);
+    expect(patternOf('iosAppOnly').test('Guanlan-iOS-3.1.0-app-only-unsigned.ipa')).toBe(true);
 
-    // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64。
+    // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64，同时匹配两个无签名 iOS IPA。
     const picked = pickRelease([
       {
         tag_name: 'v3.1.0',
         html_url: 'u',
         published_at: '2026-12-01T00:00:00Z',
         draft: false,
-        prerelease: true,
+        prerelease: false,
         assets: [
           asset('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe'),
           asset('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe'),
-          asset('DeviceStateConsole-Windows-Portable-v3.1.0-arm64.zip'),
-          asset('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip'),
-          asset('DeviceStateConsole-Windows-Update-v3.1.0-arm64.zip'),
-          asset('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip'),
           asset('DeviceStateConsole-Linux-Install-v3.1.0.deb'),
           asset('DeviceStateConsole-Android-v3.1.0.apk'),
+          asset('Guanlan-iOS-3.1.0-unsigned.ipa'),
+          asset('Guanlan-iOS-3.1.0-app-only-unsigned.ipa'),
         ],
       },
     ]);
     expect(picked?.tag).toBe('v3.1.0');
     expect(picked?.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe');
-    expect(picked?.assets.winPortable?.name).toBe('DeviceStateConsole-Windows-Portable-v3.1.0-x64.zip');
-    expect(picked?.assets.winUpdate?.name).toBe('DeviceStateConsole-Windows-Update-v3.1.0-x64.zip');
+    expect(picked?.assets.ios?.name).toBe('Guanlan-iOS-3.1.0-unsigned.ipa');
+    expect(picked?.assets.iosAppOnly?.name).toBe('Guanlan-iOS-3.1.0-app-only-unsigned.ipa');
 
     // 只有 ARM64 安装包的发布不能当作 x64 发布被选中。
     expect(

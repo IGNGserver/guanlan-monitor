@@ -21,7 +21,7 @@ run_id="${GITHUB_RUN_ID:-manual}"
 work_dir="$work_root/dsc-agent-update-$run_id"
 artifact_dir="$work_root/dsc-agent-artifact-$run_id"
 trap 'rm -rf "$work_dir"' EXIT
-package="$(find "$artifact_dir" -maxdepth 1 -type f -name "DeviceStateConsole-Linux-Install-v$REQUESTED_VERSION.deb" -print -quit)"
+package="$(find "$artifact_dir" -maxdepth 1 -type f \( -name "guanlan-linux-v$REQUESTED_VERSION.deb" -o -name "DeviceStateConsole-Linux-Install-v$REQUESTED_VERSION.deb" \) -print -quit)"
 [[ -n "$package" && -f "$package" ]] || {
   echo "The fixed-version Linux package is unavailable." >&2
   exit 1
@@ -518,8 +518,9 @@ done
 download_rollback_package() {
   local version="$1"
   local directory="$work_dir/rollback/$version"
-  local asset="DeviceStateConsole-Linux-Install-v$version.deb"
-  local staged_asset="$artifact_dir/rollback/$asset"
+  local staged_asset
+  staged_asset="$(find "$artifact_dir/rollback" -maxdepth 1 -type f \( -name "guanlan-linux-v$version.deb" -o -name "DeviceStateConsole-Linux-Install-v$version.deb" \) -print -quit)"
+  local asset="$(basename "${staged_asset:-guanlan-linux-v$version.deb}")"
   local staged_checksum="$staged_asset.sha256"
   [[ -f "$staged_asset" && -f "$staged_checksum" ]] || {
     echo "The rollback package for installed version $version was not staged." >&2

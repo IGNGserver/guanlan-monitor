@@ -33,7 +33,7 @@ function matrixEntry(yaml, firstLine) {
 }
 
 function assertWindowsSetupPath(block) {
-  assert.match(block, /DeviceStateConsole-Windows-Setup-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.exe/);
+  assert.match(block, /guanlan-windows-setup-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.exe/);
 }
 
 test("release-test keeps full verification before building and atomic publish after all platforms", () => {
@@ -125,7 +125,7 @@ test("release-test builds Windows x64 and ARM64 setup installers without redunda
 
   const upload = stepBlock(windows, "Upload Windows assets");
   assert.match(upload, /name: \$\{\{ matrix\.build_artifact \}\}/);
-  assert.match(upload, /DeviceStateConsole-Windows-Setup-v\*-\$\{\{ matrix\.arch \}\}\.exe/);
+  assert.match(upload, /guanlan-windows-setup-v\*-\$\{\{ matrix\.arch \}\}\.exe/);
   assert.equal(upload.includes("Windows-Update"), false);
   assert.equal(upload.includes("Windows-Portable"), false);
 });
@@ -189,7 +189,7 @@ test("release publish validation enforces clean installable asset set with iOS I
   assert.match(ios, /runs-on: xcode-27/);
   assert.match(ios, /bash ios\/scripts\/archive\.sh/);
   assert.match(ios, /name: ios-release-assets/);
-  assert.match(ios, /path: dist-ios\/Guanlan-iOS-\*-unsigned\.ipa/);
+  assert.match(ios, /path: dist-ios\/guanlan-ios-v\*\.ipa/);
 
   const publish = jobBlock(yaml, "publish");
   const validate = stepBlock(publish, "Validate tag and asset set");
@@ -198,20 +198,20 @@ test("release publish validation enforces clean installable asset set with iOS I
     ["*.sha256", 0],
     ["*.json", 0],
     ["*.zip", 0],
-    ["DeviceStateConsole-Windows-Setup-v*.exe", 2],
-    ["DeviceStateConsole-Windows-Setup-v*-x64.exe", 1],
-    ["DeviceStateConsole-Windows-Setup-v*-arm64.exe", 1],
-    ["DeviceStateConsole-Linux-Install-v*.deb", 1],
-    ["DeviceStateConsole-Android-v*.apk", 1],
-    ["Guanlan-iOS-*-unsigned.ipa", 2],
+    ["guanlan-windows-setup-v*.exe", 2],
+    ["guanlan-windows-setup-v*-x64.exe", 1],
+    ["guanlan-windows-setup-v*-arm64.exe", 1],
+    ["guanlan-linux-v*.deb", 1],
+    ["guanlan-android-v*.apk", 1],
+    ["guanlan-ios-v*.ipa", 2],
   ]) {
     assert.ok(
       validate.includes(`-name '${asset}' | wc -l)" -eq ${count}`),
       `publish must require ${count} ${asset}`,
     );
   }
-  assert.ok(validate.includes('-name "Guanlan-iOS-${version}-unsigned.ipa" | wc -l)" -eq 1'));
-  assert.ok(validate.includes('-name "Guanlan-iOS-${version}-app-only-unsigned.ipa" | wc -l)" -eq 1'));
+  assert.ok(validate.includes('-name "guanlan-ios-v${version}.ipa" | wc -l)" -eq 1'));
+  assert.ok(validate.includes('-name "guanlan-ios-v${version}-app-only.ipa" | wc -l)" -eq 1'));
   assert.ok(validate.includes('test "$(find release-assets -type f | wc -l)" -eq 6'));
   assert.match(yaml, /contains\(github\.ref_name, '-'\) && 'test' \|\| 'stable'/);
 });

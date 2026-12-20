@@ -29,16 +29,16 @@ export function assetNameFor(platform: UpdatePlatform, version: string, arch?: s
   switch (platform) {
     case "windows-gui": {
       const architecture = normalizeArch(arch);
-      return architecture ? `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe` : null;
+      return architecture ? `guanlan-windows-setup-v${version}-${architecture}.exe` : null;
     }
     case "linux-gui":
-      return arch && normalizeArch(arch) !== "x64" ? null : `DeviceStateConsole-Linux-Install-v${version}.deb`;
+      return arch && normalizeArch(arch) !== "x64" ? null : `guanlan-linux-v${version}.deb`;
     case "macos-gui": {
       const architecture = normalizeArch(arch);
-      return architecture ? `DeviceStateConsole-macOS-${architecture}-Install-v${version}.pkg` : null;
+      return architecture ? `guanlan-macos-${architecture}-v${version}.pkg` : null;
     }
     case "android":
-      return `DeviceStateConsole-Android-v${version}.apk`;
+      return `guanlan-android-v${version}.apk`;
     default:
       return null;
   }

@@ -64,14 +64,14 @@ test("Windows updates match the running architecture exactly and never fall back
   assert.equal(selectUpdate([both], "1.0.0", "preview", "windows-gui", "aarch64").available, false);
 });
 test("assetName keeps Linux and macOS contracts while requiring Windows architecture", () => {
-  assert.equal(assetName("windows-gui", "2.0.0", "x64"), "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
-  assert.equal(assetName("windows-gui", "2.0.0", "amd64"), "DeviceStateConsole-Windows-Setup-v2.0.0-x64.exe");
-  assert.equal(assetName("windows-gui", "2.0.0", "arm64"), "DeviceStateConsole-Windows-Setup-v2.0.0-arm64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "x64"), "guanlan-windows-setup-v2.0.0-x64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "amd64"), "guanlan-windows-setup-v2.0.0-x64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "arm64"), "guanlan-windows-setup-v2.0.0-arm64.exe");
   assert.equal(assetName("windows-gui", "2.0.0", "aarch64"), null);
   assert.equal(assetName("windows-gui", "2.0.0", ""), null);
-  assert.equal(assetName("linux-gui", "2.0.0", "x64"), "DeviceStateConsole-Linux-Install-v2.0.0.deb");
+  assert.equal(assetName("linux-gui", "2.0.0", "x64"), "guanlan-linux-v2.0.0.deb");
   assert.equal(assetName("linux-gui", "2.0.0", "arm64"), null);
-  assert.equal(assetName("macos-gui", "2.0.0", "arm64"), "DeviceStateConsole-macOS-arm64-Install-v2.0.0.pkg");
+  assert.equal(assetName("macos-gui", "2.0.0", "arm64"), "guanlan-macos-arm64-v2.0.0.pkg");
   assert.equal(assetName("macos-gui", "2.0.0", "amd64"), null);
 });
 test("oversized responses, malformed timestamps and malformed persisted releases fail closed", async () => {

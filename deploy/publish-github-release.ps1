@@ -39,7 +39,7 @@ $tag = "v$Version"
 $notes = Resolve-ReleasePath -Value $NotesFile -Fallback ".github/release-notes/v$Version.md" -RepoRoot $repoRoot
 $setup = Resolve-ReleasePath -Value $WindowsSetup -Fallback "release/windows-agent-setup/DeviceStateConsole-Windows-GUI-Setup-v$Version.exe" -RepoRoot $repoRoot
 $update = Resolve-ReleasePath -Value $WindowsUpdate -Fallback "release/windows-agent-setup/DeviceStateConsole-Windows-GUI-Update-v$Version.zip" -RepoRoot $repoRoot
-$apk = Resolve-ReleasePath -Value $AndroidApk -Fallback "release/android/DeviceStateConsole-Android-v$Version.apk" -RepoRoot $repoRoot
+$apk = Resolve-ReleasePath -Value $AndroidApk -Fallback "release/android/guanlan-android-v$Version.apk" -RepoRoot $repoRoot
 $windowsCli = Resolve-ReleasePath -Value $WindowsCliZip -Fallback "release/cli-agent/DeviceStateConsole-Windows-CLI-Install-v$Version.zip" -RepoRoot $repoRoot
 $linuxCli = Resolve-ReleasePath -Value $LinuxCliZip -Fallback "release/cli-agent/DeviceStateConsole-Linux-CLI-Install-v$Version.zip" -RepoRoot $repoRoot
 
