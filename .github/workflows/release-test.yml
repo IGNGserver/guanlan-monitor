@@ -13,13 +13,13 @@ on:
         options:
           - test
           - stable
-        default: test
+        default: stable
 
 permissions:
   contents: write
 
 env:
-  DSC_RELEASE_CHANNEL: ${{ github.event.inputs.channel || 'test' }}
+  DSC_RELEASE_CHANNEL: ${{ github.event.inputs.channel || (contains(github.ref_name, '-') && 'test' || 'stable') }}
 
 jobs:
   verify:
@@ -252,15 +252,6 @@ jobs:
             node scripts/verify-windows-hardware-integrity.mjs --arch arm64 $unpacked
           }
           node scripts/verify-windows-desktop-package.mjs $unpacked ${{ matrix.arch }}
-          # Portable and Update carry the same verified unpacked application.
-          # Compress once, reuse the bytes, and keep both public asset names.
-          $portable = Join-Path $outputDir "DeviceStateConsole-Windows-Portable-v${version}-${{ matrix.arch }}.zip"
-          Compress-Archive -Path (Join-Path $unpacked "*") -DestinationPath $portable -CompressionLevel Optimal -Force
-          $update = Join-Path $outputDir "DeviceStateConsole-Windows-Update-v${version}-${{ matrix.arch }}.zip"
-          Copy-Item -LiteralPath $portable -Destination $update -Force
-          $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
-          $updateHash = (Get-FileHash -LiteralPath $update -Algorithm SHA256).Hash
-          if ($portableHash -ne $updateHash) { throw "Portable and Update archives must be byte-identical after reuse." }
           Get-ChildItem $outputDir -File | Select-Object Name,Length
 
       - name: Smoke test bundled Windows Agent backend
@@ -292,10 +283,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.build_artifact }}
-          path: |
-            release/windows-desktop/DeviceStateConsole-Windows-Setup-v*-${{ matrix.arch }}.exe
-            release/windows-desktop/DeviceStateConsole-Windows-Update-v*-${{ matrix.arch }}.zip
-            release/windows-desktop/DeviceStateConsole-Windows-Portable-v*-${{ matrix.arch }}.zip
+          path: release/windows-desktop/DeviceStateConsole-Windows-Setup-v*-${{ matrix.arch }}.exe
           if-no-files-found: error
 
   windows-gui:
@@ -309,13 +297,13 @@ jobs:
           - arch: x64
             runner: windows-latest
             build_artifact: windows-release-assets
-            evidence_artifact: windows-gui-release-assets
+            evidence_artifact: windows-gui-launch-evidence-x64
             evidence_suffix: ""
             evidence_path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*.json
           - arch: arm64
             runner: windows-11-arm
             build_artifact: windows-arm64-release-assets
-            evidence_artifact: windows-gui-arm64-release-assets
+            evidence_artifact: windows-gui-launch-evidence-arm64
             evidence_suffix: "-arm64"
             evidence_path: release/windows-desktop/release-launch-evidence/Windows-Release-Launch-Evidence-v*-arm64.json
     steps:
@@ -593,15 +581,12 @@ jobs:
           dpkg-deb --contents "$package" | grep -F 'resources/agent/device-state-console-agent'
           dpkg-deb --contents "$package" | grep -F 'resources/agent/device-state-console-agent-backend'
           dpkg-deb --contents "$package" | grep -F 'resources/agent/guanlan-agent'
-          sha256sum "$package" > "$package.sha256"
 
       - name: Upload Linux GUI asset
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: linux-gui-release-assets
-          path: |
-            release/linux-desktop/DeviceStateConsole-Linux-Install-v*.deb
-            release/linux-desktop/DeviceStateConsole-Linux-Install-v*.deb.sha256
+          path: release/linux-desktop/DeviceStateConsole-Linux-Install-v*.deb
           if-no-files-found: error
 
   headless-linux:
@@ -795,6 +780,57 @@ jobs:
           path: release/android/DeviceStateConsole-Android-v*.apk
           if-no-files-found: error
 
+  ios:
+    name: Build unsigned iOS IPAs
+    runs-on: xcode-27
+    needs: verify
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify Xcode 27.2 and iOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR" || { echo "Xcode 27.2 required"; exit 1; }
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 27\.2$'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.33.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Prepare versioned resources and verify target boundaries
+        run: |
+          python3 ios/scripts/prepare.py
+          python3 ios/scripts/verify.py
+          node scripts/verify-version.mjs
+          plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
+          xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
+
+      - name: Archive and inspect full and app-only IPAs
+        run: bash ios/scripts/archive.sh
+
+      - name: Upload iOS assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-release-assets
+          path: dist-ios/Guanlan-iOS-*-unsigned.ipa
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
     runs-on: ubuntu-latest
@@ -805,7 +841,8 @@ jobs:
       - linux-gui
       - headless-linux
       - android
-    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' }}
+      - ios
+    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -823,40 +860,21 @@ jobs:
           set -euo pipefail
           version="$(tr -d '[:space:]' < VERSION)"
           test "${GITHUB_REF_NAME}" = "v${version}"
-          while IFS= read -r asset; do
-            case "$asset" in
-              *.exe|*.zip|*.deb|*.apk)
-                checksum="${asset}.sha256"
-                if [[ ! -f "$checksum" ]]; then
-                  asset_dir="$(dirname "$asset")"
-                  asset_name="$(basename "$asset")"
-                  (cd "$asset_dir" && sha256sum "$asset_name") > "$checksum"
-                fi
-                ;;
-            esac
-          done < <(find release-assets -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.deb' -o -name '*.apk' \) -print)
           find release-assets -type f -print
-          # Windows x64 and ARM64 are both required; arch globs must not cross-match.
+          # Clean release surface: no standalone .sha256 sidecars, evidence JSON, or duplicate zip archives.
+          test "$(find release-assets -type f -name '*.sha256' | wc -l)" -eq 0
+          test "$(find release-assets -type f -name '*.json' | wc -l)" -eq 0
+          test "$(find release-assets -type f -name '*.zip' | wc -l)" -eq 0
+          # Required installable packages only.
           test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe' | wc -l)" -eq 2
           test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-x64.exe' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*.zip' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*-x64.zip' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Portable-v*-arm64.zip' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*.zip' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*-x64.zip' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Update-v*-arm64.zip' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*.exe.sha256' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-x64.exe.sha256' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe.sha256' | wc -l)" -eq 1
-          # x64 evidence keeps the historical name; ARM64 evidence carries -arm64.
-          test "$(find release-assets -type f -name 'Windows-Release-Launch-Evidence-v*.json' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name "Windows-Release-Launch-Evidence-v${version}.json" | wc -l)" -eq 1
-          test "$(find release-assets -type f -name "Windows-Release-Launch-Evidence-v${version}-arm64.json" | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Linux-Install-v*.deb' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Linux-Install-v*.deb.sha256' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'DeviceStateConsole-Android-v*.apk' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'DeviceStateConsole-Android-v*.apk.sha256' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'Guanlan-iOS-*-unsigned.ipa' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name "Guanlan-iOS-${version}-unsigned.ipa" | wc -l)" -eq 1
+          test "$(find release-assets -type f -name "Guanlan-iOS-${version}-app-only-unsigned.ipa" | wc -l)" -eq 1
+          test "$(find release-assets -type f | wc -l)" -eq 6
 
       - name: Resolve GitHub release metadata
         id: release_metadata

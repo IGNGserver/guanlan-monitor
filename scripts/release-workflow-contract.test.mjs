@@ -47,7 +47,7 @@ test("release-test keeps full verification before building and atomic publish af
   assert.match(verify, /GOOS=windows GOARCH=arm64 go build \.\/\.\.\./);
   const publish = jobBlock(yaml, "publish");
   assert.match(publish, /if: \$\{\{ always\(\)/);
-  for (const job of ["windows", "windows-gui", "headless-windows", "linux-gui", "headless-linux", "android"]) {
+  for (const job of ["windows", "windows-gui", "headless-windows", "linux-gui", "headless-linux", "android", "ios"]) {
     assert.match(publish, new RegExp(`^\\s*- ${job}$`, "m"), `publish must wait for ${job}`);
     assert.match(
       publish,
@@ -60,7 +60,7 @@ test("release-test keeps full verification before building and atomic publish af
   assert.match(publish, /files: release-assets\/\*\*\/\*/);
 });
 
-test("release-test builds Windows x64 and ARM64 assets with arch-specific packaging and byte-identical Portable/Update reuse", () => {
+test("release-test builds Windows x64 and ARM64 setup installers without redundant Portable/Update zips", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const windows = jobBlock(yaml, "windows");
   assert.match(windows, /runs-on: \$\{\{ matrix\.runner \}\}/);
@@ -109,11 +109,9 @@ test("release-test builds Windows x64 and ARM64 assets with arch-specific packag
   assert.match(packageStep, /if \("\$\{\{ matrix\.arch \}\}" -eq "x64"\)/);
   assert.match(packageStep, /node scripts\/verify-windows-hardware-integrity\.mjs --arch arm64 \$unpacked/);
   assert.match(packageStep, /node scripts\/verify-windows-desktop-package\.mjs \$unpacked \$\{\{ matrix\.arch \}\}/);
-  assert.equal((windows.match(/Compress-Archive/g) ?? []).length, 1);
-  assert.match(packageStep, /Copy-Item -LiteralPath \$portable -Destination \$update -Force/);
-  assert.match(packageStep, /DeviceStateConsole-Windows-Portable-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.zip/);
-  assert.match(packageStep, /DeviceStateConsole-Windows-Update-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.zip/);
-  assert.match(packageStep, /Get-FileHash/);
+  assert.equal(windows.includes("Compress-Archive"), false);
+  assert.equal(windows.includes("Windows-Portable"), false);
+  assert.equal(windows.includes("Windows-Update"), false);
 
   const smoke = stepBlock(windows, "Smoke test bundled Windows Agent backend");
   assert.equal(smoke.includes("if:"), false, "backend smoke test must run for both architectures");
@@ -128,8 +126,8 @@ test("release-test builds Windows x64 and ARM64 assets with arch-specific packag
   const upload = stepBlock(windows, "Upload Windows assets");
   assert.match(upload, /name: \$\{\{ matrix\.build_artifact \}\}/);
   assert.match(upload, /DeviceStateConsole-Windows-Setup-v\*-\$\{\{ matrix\.arch \}\}\.exe/);
-  assert.match(upload, /DeviceStateConsole-Windows-Update-v\*-\$\{\{ matrix\.arch \}\}\.zip/);
-  assert.match(upload, /DeviceStateConsole-Windows-Portable-v\*-\$\{\{ matrix\.arch \}\}\.zip/);
+  assert.equal(upload.includes("Windows-Update"), false);
+  assert.equal(upload.includes("Windows-Portable"), false);
 });
 
 test("Windows GUI acceptance and headless verification run for x64 and ARM64 after the build matrix", () => {
@@ -151,14 +149,14 @@ test("Windows GUI acceptance and headless verification run for x64 and ARM64 aft
   const guiX64 = matrixEntry(gui, "arch: x64");
   assert.match(guiX64, /runner: windows-latest/);
   assert.match(guiX64, /build_artifact: windows-release-assets/);
-  assert.match(guiX64, /evidence_artifact: windows-gui-release-assets/);
+  assert.match(guiX64, /evidence_artifact: windows-gui-launch-evidence-x64/);
   assert.match(guiX64, /evidence_suffix: ""/);
   assert.match(guiX64, /evidence_path: release\/windows-desktop\/release-launch-evidence\/Windows-Release-Launch-Evidence-v\*\.json/);
 
   const guiArm64 = matrixEntry(gui, "arch: arm64");
   assert.match(guiArm64, /runner: windows-11-arm/);
   assert.match(guiArm64, /build_artifact: windows-arm64-release-assets/);
-  assert.match(guiArm64, /evidence_artifact: windows-gui-arm64-release-assets/);
+  assert.match(guiArm64, /evidence_artifact: windows-gui-launch-evidence-arm64/);
   assert.match(guiArm64, /evidence_suffix: "-arm64"/);
   assert.match(guiArm64, /evidence_path: release\/windows-desktop\/release-launch-evidence\/Windows-Release-Launch-Evidence-v\*-arm64\.json/);
 
@@ -185,46 +183,37 @@ test("Windows GUI acceptance and headless verification run for x64 and ARM64 aft
   assert.match(headlessArm64, /build_artifact: windows-arm64-release-assets/);
 });
 
-test("release publish validation requires both Windows architectures without cross-matching globs", () => {
+test("release publish validation enforces clean installable asset set with iOS IPAs and no sidecars", () => {
   const yaml = read(".github/workflows/release-test.yml");
+  const ios = jobBlock(yaml, "ios");
+  assert.match(ios, /runs-on: xcode-27/);
+  assert.match(ios, /bash ios\/scripts\/archive\.sh/);
+  assert.match(ios, /name: ios-release-assets/);
+  assert.match(ios, /path: dist-ios\/Guanlan-iOS-\*-unsigned\.ipa/);
+
   const publish = jobBlock(yaml, "publish");
   const validate = stepBlock(publish, "Validate tag and asset set");
-  assert.match(validate, /sha256sum/);
-  assert.ok(validate.includes("find release-assets -type f \\( -name '*.exe' -o -name '*.zip' -o -name '*.deb' -o -name '*.apk' \\) -print)"));
-
-  for (const arch of ["x64", "arm64"]) {
-    for (const asset of [
-      `DeviceStateConsole-Windows-Setup-v*-${arch}.exe`,
-      `DeviceStateConsole-Windows-Setup-v*-${arch}.exe.sha256`,
-      `DeviceStateConsole-Windows-Portable-v*-${arch}.zip`,
-      `DeviceStateConsole-Windows-Update-v*-${arch}.zip`,
-    ]) {
-      assert.ok(
-        validate.includes(`-name '${asset}' | wc -l)" -eq 1`),
-        `publish must require exactly one ${asset}`,
-      );
-    }
-  }
+  assert.equal(validate.includes("sha256sum"), false);
   for (const [asset, count] of [
+    ["*.sha256", 0],
+    ["*.json", 0],
+    ["*.zip", 0],
     ["DeviceStateConsole-Windows-Setup-v*.exe", 2],
-    ["DeviceStateConsole-Windows-Setup-v*.exe.sha256", 2],
-    ["DeviceStateConsole-Windows-Portable-v*.zip", 2],
-    ["DeviceStateConsole-Windows-Update-v*.zip", 2],
-    ["Windows-Release-Launch-Evidence-v*.json", 2],
+    ["DeviceStateConsole-Windows-Setup-v*-x64.exe", 1],
+    ["DeviceStateConsole-Windows-Setup-v*-arm64.exe", 1],
     ["DeviceStateConsole-Linux-Install-v*.deb", 1],
-    ["DeviceStateConsole-Linux-Install-v*.deb.sha256", 1],
     ["DeviceStateConsole-Android-v*.apk", 1],
-    ["DeviceStateConsole-Android-v*.apk.sha256", 1],
+    ["Guanlan-iOS-*-unsigned.ipa", 2],
   ]) {
     assert.ok(
       validate.includes(`-name '${asset}' | wc -l)" -eq ${count}`),
       `publish must require ${count} ${asset}`,
     );
   }
-  assert.ok(validate.includes('-name "Windows-Release-Launch-Evidence-v${version}.json" | wc -l)" -eq 1'));
-  assert.ok(validate.includes('-name "Windows-Release-Launch-Evidence-v${version}-arm64.json" | wc -l)" -eq 1'));
-  assert.ok(validate.includes(`-name 'DeviceStateConsole-Windows-Setup-v*-x64.exe' | wc -l)" -eq 1`));
-  assert.ok(validate.includes(`-name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe' | wc -l)" -eq 1`));
+  assert.ok(validate.includes('-name "Guanlan-iOS-${version}-unsigned.ipa" | wc -l)" -eq 1'));
+  assert.ok(validate.includes('-name "Guanlan-iOS-${version}-app-only-unsigned.ipa" | wc -l)" -eq 1'));
+  assert.ok(validate.includes('test "$(find release-assets -type f | wc -l)" -eq 6'));
+  assert.match(yaml, /contains\(github\.ref_name, '-'\) && 'test' \|\| 'stable'/);
 });
 
 test("website dispatch cannot fail a published release workflow and block update-feed", () => {
