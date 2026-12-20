@@ -48,14 +48,14 @@ final class GuanlanUITests: XCTestCase {
         app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
         find("settings.open").tap()
         find("settings.logout").tap()
-        let confirm = app.buttons["settings.confirmLogout"]
-        if confirm.waitForExistence(timeout: 2) {
-            confirm.tap()
-        } else {
-            // UIKit can expose a confirmation action by its title alone.
-            app.buttons.matching(NSPredicate(format: "label == 'Sign Out' AND identifier != 'settings.logout'"))
-                .firstMatch.tap()
-        }
-        _ = find("login.address")
+        // SwiftUI's confirmation dialog can expose the same action through
+        // multiple accessibility nodes while its presentation is settling.
+        let actions = app.buttons.matching(NSPredicate(
+            format: "identifier == 'settings.confirmLogout' OR (label == 'Sign Out' AND identifier != 'settings.logout')"
+        ))
+        XCTAssertTrue(actions.firstMatch.waitForExistence(timeout: 10))
+        let confirm = try XCTUnwrap(actions.allElementsBoundByIndex.first { $0.isHittable })
+        confirm.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 15))
     }
 }
