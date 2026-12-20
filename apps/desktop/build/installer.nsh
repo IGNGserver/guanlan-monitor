@@ -12,12 +12,40 @@
 !define DSC_AGENT_CLI_NAME "guanlan-agent.exe"
 !define DSC_AGENT_CLI_LEGACY_NAME "device-state-console-agent-backend.exe"
 
+; Electron-builder defines APP_64 for an x64 payload and APP_ARM64 for an ARM64
+; payload; a universal installer defines both. The bundled kernel-sensor stack
+; (PawnIO + LibreHardwareMonitor) is only shipped/installed for x64: LHM ARM64
+; kernel sensors are non-functional upstream (PR #1945 unmerged, issue #1162),
+; so ARM64 payloads omit windows-hardware/**. Pure ARM64 builds exclude the
+; x64 kernel-sensor paths at compile time; universal builds gate them at runtime
+; with IsNativeARM64. See docs/WINDOWS_ARM64.md.
+!ifdef APP_ARM64
+  !ifndef APP_64
+    !define DSC_ARM64_ONLY
+  !endif
+!endif
+
+!macro DSC_InstallHardwareSensorHelper
+  nsExec::Exec '"$INSTDIR\resources\agent\device-state-console-agent.exe" install-hardware-helper'
+  Pop $0
+!macroend
+
+!macro DSC_UninstallHardwareSensorHelper
+  nsExec::Exec '"$INSTDIR\resources\agent\device-state-console-agent.exe" uninstall-hardware-helper'
+  Pop $0
+!macroend
+
 !macro customHeader
 !ifndef BUILD_UNINSTALLER
   Var DSC_PREINSTALL_STATE
   Var DSC_RESTORE_LAUNCHED
+  ; electron-builder builds with -WX (warnings as errors) and NSIS warns about
+  ; variables that are never referenced, so x64-only PawnIO state is only
+  ; declared when the x64 detection/install path is compiled in.
+  !ifndef DSC_ARM64_ONLY
   Var DSC_PAWNIO_STATE
   Var DSC_PAWNIO_VERSION
+  !endif
   Var DSC_HUB
   Var DSC_KEY
   Var DSC_DEVICE
@@ -26,6 +54,10 @@
   Var DSC_SERVICE
   Var DSC_CONFIG_DIR
 
+  ; The bundled PawnIO/LHM kernel-sensor path is x64-only in this product; pure
+  ; ARM64 installers must not even compile the detection function. Universal
+  ; installers keep it and gate at runtime below.
+  !ifndef DSC_ARM64_ONLY
   Function DSC_DetectPawnIO
     StrCpy $DSC_PAWNIO_STATE ""
     StrCpy $DSC_PAWNIO_VERSION ""
@@ -60,6 +92,7 @@ dsc_detect_pawnio_service:
     ${EndIf}
     SetRegView 64
   FunctionEnd
+  !endif
 
   Function DSC_CapturePreInstallState
     StrCpy $DSC_PREINSTALL_STATE "not_started"
@@ -181,9 +214,19 @@ dsc_detect_pawnio_service:
   SetRegView 64
 
   ; LibreHardwareMonitor needs the bundled PawnIO kernel driver for CPU
-  ; package sensors on Windows. The setup is already running elevated, so
+  ; package sensors on Windows x64. The setup is already running elevated, so
   ; install it silently before the desktop app is launched. PawnIO is shared
   ; system-wide, so a verified existing installation must be left intact.
+  ; The bundled kernel-sensor stack is x64-only: pure ARM64 builds exclude this
+  ; block at compile time, and universal builds (APP_64 + APP_ARM64) skip it at
+  ; runtime on ARM64.
+  !ifndef DSC_ARM64_ONLY
+  !ifdef APP_ARM64
+    ${If} ${IsNativeARM64}
+      DetailPrint "Windows ARM64 detected; skipping the x64-only PawnIO/LibreHardwareMonitor kernel sensor stack."
+      Goto dsc_skip_pawnio_install
+    ${EndIf}
+  !endif
   Call DSC_DetectPawnIO
   ${If} $DSC_PAWNIO_STATE != ""
     DetailPrint "PawnIO $DSC_PAWNIO_VERSION is already installed; keeping the existing system driver."
@@ -210,19 +253,32 @@ dsc_detect_pawnio_service:
     Abort
   ${EndIf}
 dsc_skip_pawnio_install:
+  !else
+    DetailPrint "Windows ARM64 build; skipping the x64-only PawnIO/LibreHardwareMonitor kernel sensor stack."
+  !endif
 
-  ; CPU package sensors require privileged LHM access. When the machine-scope
-  ; GuanlanAgent service is enabled ($DSC_SERVICE != "0"), it already runs as
-  ; LocalSystem with an in-process collector, so remove any legacy duplicate
-  ; scheduled task; keep the SYSTEM helper only for user-only desktop installs.
+  ; CPU package sensors require privileged LHM access on Windows x64. When the
+  ; machine-scope GuanlanAgent service is enabled ($DSC_SERVICE != "0"), it
+  ; already runs as LocalSystem with an in-process collector, so remove any
+  ; legacy duplicate scheduled task; keep the SYSTEM helper only for user-only
+  ; desktop installs. ARM64 never installs the x64-only kernel-sensor SYSTEM
+  ; helper task; it only removes a stale registration left by an earlier x64 install.
   IfFileExists "$INSTDIR\resources\agent\device-state-console-agent.exe" 0 dsc_skip_hardware_sensor_helper
-  ${If} $DSC_SERVICE == "0"
-    nsExec::Exec '"$INSTDIR\resources\agent\device-state-console-agent.exe" install-hardware-helper'
-    Pop $0
-  ${Else}
-    nsExec::Exec '"$INSTDIR\resources\agent\device-state-console-agent.exe" uninstall-hardware-helper'
-    Pop $0
-  ${EndIf}
+  !ifdef DSC_ARM64_ONLY
+    !insertmacro DSC_UninstallHardwareSensorHelper
+  !else
+    !ifdef APP_ARM64
+      ${If} ${IsNativeARM64}
+        !insertmacro DSC_UninstallHardwareSensorHelper
+        Goto dsc_skip_hardware_sensor_helper
+      ${EndIf}
+    !endif
+    ${If} $DSC_SERVICE == "0"
+      !insertmacro DSC_InstallHardwareSensorHelper
+    ${Else}
+      !insertmacro DSC_UninstallHardwareSensorHelper
+    ${EndIf}
+  !endif
 dsc_skip_hardware_sensor_helper:
 
   ; Remove the old Inno Setup registration after the new installer owns this path.

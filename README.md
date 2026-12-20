@@ -15,7 +15,7 @@
 
 <p align="center">
     <a href="https://github.com/IGNGserver/guanlan-monitor/releases"><img src="https://img.shields.io/github/v/release/IGNGserver/guanlan-monitor?include_prereleases&style=flat-square&label=release&color=22c55e" alt="最新版本" /></a>
-    <img src="https://img.shields.io/badge/Windows-10%2B-0078D4?style=flat-square" alt="Windows 10 及以上" />
+    <img src="https://img.shields.io/badge/Windows-10%2F11%20x64%20%7C%20ARM64-0078D4?style=flat-square" alt="Windows 10/11 x64 与 Windows ARM64" />
     <img src="https://img.shields.io/badge/Linux-x64-64748b?style=flat-square&logo=linux&logoColor=white" alt="Linux x64" />
     <img src="https://img.shields.io/badge/Android-客户端-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 客户端" />
     <img src="https://img.shields.io/badge/Web-控制台-64748b?style=flat-square" alt="Web 控制台" />
@@ -40,9 +40,12 @@ iPhone 与 iPad 可使用[原生只读客户端](docs/ios-client.md)，查看设
 
 | 平台 | 文件 |
 |---|---|
-| Windows 10/11 | `DeviceStateConsole-Windows-Setup-v<版本>.exe`（安装版）<br>`DeviceStateConsole-Windows-Portable-v<版本>.zip`（便携版） |
+| Windows 10/11 x64 | `DeviceStateConsole-Windows-Setup-v<版本>-x64.exe`（安装版）<br>`DeviceStateConsole-Windows-Portable-v<版本>-x64.zip`（便携版） |
+| Windows ARM64 | `DeviceStateConsole-Windows-Setup-v<版本>-arm64.exe`（安装版）<br>`DeviceStateConsole-Windows-Portable-v<版本>-arm64.zip`（便携版） |
 | Linux x64 | `DeviceStateConsole-Linux-Install-v<版本>.deb`（Ubuntu / Debian amd64） |
 | Android | `DeviceStateConsole-Android-v<版本>.apk` |
+
+Windows 安装包按架构分开发布：`-x64` 与 `-arm64` 是两个独立交付单元，内置更新只匹配本机架构，不会跨架构回退或混用。Windows ARM64 版本（在 Windows 11 ARM64 上构建与验收）提供标准操作系统与硬件指标（CPU、内存、磁盘、网络、GPU 负载、进程等），不分发也不调用 x64 版本使用的内核驱动传感器栈（PawnIO / LibreHardwareMonitor），依赖该栈的附加传感器读数（CPU 封装温度、风扇转速、电压等）不可用或为空；详见 [Windows ARM64 支持说明](docs/WINDOWS_ARM64.md)。历史版本（如 v3.0.184）仍使用无后缀的 x64 文件名，新版本统一带 `-x64` / `-arm64` 后缀。
 
 装完打开客户端，填中枢地址和访问密钥就能用。中枢还没部署的话，先看 [部署文档](docs/INSTALL.md)。
 
@@ -70,6 +73,7 @@ iPhone 与 iPad 可使用[原生只读客户端](docs/ios-client.md)，查看设
 ## 文档
 
 - [部署与安装指南](docs/INSTALL.md)——静默安装参数、`guanlan-agent` 命令、中枢 Compose 部署、外部 MySQL/Redis、TLS 反代、发布规则
+- [Windows ARM64 支持说明](docs/WINDOWS_ARM64.md)——x64 与 ARM64 的采集能力差异、内核驱动传感器限制与验证方式
 - [可信实时监控](docs/TRUSTED_REALTIME_MONITORING.md)——实时通道的租约与查询语义
 - [外部数据库](docs/EXTERNAL_DATABASE.md)——权限 SQL、迁移与延迟参数
 - [版本与发布规范](RELEASE.md)、[贡献指南](CONTRIBUTING.md)

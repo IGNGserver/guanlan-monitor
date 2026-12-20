@@ -2,5 +2,39 @@
   "name": "PawnIO.Setup",
   "version": "2.2.0",
   "source": "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe",
-  "sha256": "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032"
+  "sha256": "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032",
+  "architectures": [
+    "x64",
+    "arm64"
+  ],
+  "embedded": {
+    "description": "PawnIO 2.2.0 is one x64 PE installer that detects the native Windows processor architecture and installs the matching x64 or ARM64 driver package. The ARM64 package below is pinned as upstream evidence; the product's ARM64 payload intentionally does not ship or install PawnIO because LibreHardwareMonitor ARM64 kernel-sensor support is not functional upstream (see docs/WINDOWS_ARM64.md).",
+    "cabinet": {
+      "resource": "RCDATA/105/1033",
+      "compressedSha256": "f98ce0660a9e304cb83eb608f80741220578b29527aca0a94d4b4d449c1cfe8b",
+      "sha256": "c2f74446ddebabeeaa8a5fe36c3be3622edb4fac0635d81abba331a817f432b0",
+      "folderCount": 13,
+      "fileCount": 25
+    },
+    "arm64": {
+      "variant": "signed-whcp",
+      "cabinetFolder": 3,
+      "driverFile": "PawnIO.sys",
+      "driverSha256": "8113d5850e4d7d2cbf7573b12a1de57f254f51b925b017e105fb558ce3a16600",
+      "driverPeMachine": "0xaa64",
+      "driverVersion": "2.2.0.0",
+      "driverDate": "03/11/2026",
+      "driverPublisher": "namazso.eu",
+      "driverPublisherIssuer": "GLOBALTRUST 2015 CODESIGNING 1",
+      "driverNestedSignature": "Microsoft Windows Hardware Compatibility Publisher",
+      "infFile": "PawnIO.inf",
+      "infArch": "ntarm64",
+      "infSha256": "9989a2d6985f1131dc7618cb0a4e76f5e59c4837c5057ed765b80bc979ac00cb",
+      "catalogFile": "pawnio.cat",
+      "catalogSha256": "d95848578d62d33d9eed30b7478d323611818ff6a38c43363aca58777e2f8d35",
+      "catalogSigner": "Microsoft Windows Hardware Compatibility Publisher",
+      "catalogIssuer": "Microsoft Windows Third Party Component CA 2014",
+      "catalogRoot": "Microsoft Root Certificate Authority 2010"
+    }
+  }
 }

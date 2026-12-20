@@ -54,17 +54,23 @@ func TestPendingStoreEvictsOldestSamplesWithinByteLimit(t *testing.T) {
 func TestDefaultFanProbeSelectionByPlatform(t *testing.T) {
 	tests := []struct {
 		goos     string
+		goarch   string
 		provider string
 		enabled  bool
 	}{
-		{goos: "linux", provider: "hwmon", enabled: true},
-		{goos: "windows", provider: "librehardwaremonitor", enabled: true},
-		{goos: "freebsd", provider: "disabled", enabled: false},
+		{goos: "linux", goarch: "amd64", provider: "hwmon", enabled: true},
+		{goos: "linux", goarch: "arm64", provider: "hwmon", enabled: true},
+		{goos: "windows", goarch: "amd64", provider: "librehardwaremonitor", enabled: true},
+		{goos: "windows", goarch: "arm64", provider: "disabled", enabled: false},
+		{goos: "windows", goarch: "386", provider: "disabled", enabled: false},
+		{goos: "darwin", goarch: "amd64", provider: "darwin", enabled: true},
+		{goos: "darwin", goarch: "arm64", provider: "darwin", enabled: true},
+		{goos: "freebsd", goarch: "amd64", provider: "disabled", enabled: false},
 	}
 	for _, test := range tests {
-		selection := defaultFanProbeSelection(test.goos)
+		selection := defaultFanProbeSelection(test.goos, test.goarch)
 		if selection.Target != "fan" || selection.Provider != test.provider || selection.Enabled != test.enabled {
-			t.Fatalf("default fan selection for %s = %#v, want provider=%q enabled=%v", test.goos, selection, test.provider, test.enabled)
+			t.Fatalf("default fan selection for %s/%s = %#v, want provider=%q enabled=%v", test.goos, test.goarch, selection, test.provider, test.enabled)
 		}
 	}
 
@@ -73,6 +79,46 @@ func TestDefaultFanProbeSelectionByPlatform(t *testing.T) {
 		selection := config.ProbeSelections[len(config.ProbeSelections)-1]
 		if selection.Target != "fan" || selection.Provider != "hwmon" || !selection.Enabled {
 			t.Fatalf("Linux runtime default must enable hwmon fans, got %#v", selection)
+		}
+	}
+}
+
+// The runtime default config is platform-gated too: Windows x64 keeps
+// LibreHardwareMonitor for fans while Windows ARM64 disables the fan block
+// because end-to-end LHM ARM64 kernel sensor support is not functional there.
+// GPU/CPU/memory/disk/network defaults stay identical so standard metrics keep
+// flowing.
+func TestDefaultRuntimeConfigFanSelectionByPlatform(t *testing.T) {
+	tests := []struct {
+		goos       string
+		goarch     string
+		fanEnabled bool
+		provider   string
+	}{
+		{goos: "windows", goarch: "amd64", fanEnabled: true, provider: "librehardwaremonitor"},
+		{goos: "windows", goarch: "arm64", fanEnabled: false, provider: "disabled"},
+		{goos: "linux", goarch: "amd64", fanEnabled: true, provider: "hwmon"},
+		{goos: "linux", goarch: "arm64", fanEnabled: true, provider: "hwmon"},
+		{goos: "darwin", goarch: "arm64", fanEnabled: true, provider: "darwin"},
+	}
+	for _, test := range tests {
+		cfg := newDefaultRuntimeConfigForPlatform(agentConnectionConfig{ServerURL: "http://127.0.0.1:1"}, test.goos, test.goarch)
+		byTarget := map[string]agentProbeSelection{}
+		for _, selection := range cfg.ProbeSelections {
+			byTarget[selection.Target] = selection
+		}
+		fan := byTarget["fan"]
+		if fan.Provider != test.provider || fan.Enabled != test.fanEnabled {
+			t.Fatalf("%s/%s fan selection = %#v, want provider=%q enabled=%v", test.goos, test.goarch, fan, test.provider, test.fanEnabled)
+		}
+		for _, target := range []string{"cpu", "memory", "disk", "network"} {
+			selection := byTarget[target]
+			if selection.Provider != "builtin" || !selection.Enabled {
+				t.Fatalf("%s/%s %s selection must stay builtin+enabled, got %#v", test.goos, test.goarch, target, selection)
+			}
+		}
+		if gpu := byTarget["gpu"]; gpu.Provider != "disabled" || gpu.Enabled {
+			t.Fatalf("%s/%s GPU runtime default must stay disabled, got %#v", test.goos, test.goarch, gpu)
 		}
 	}
 }

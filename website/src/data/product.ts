@@ -39,29 +39,37 @@ export interface AssetSpec {
   primary?: boolean;
 }
 
-/** 命名规则与用途见产品 README「下载与安装」与 docs/INSTALL.md「发布规则」。 */
+/**
+ * 命名规则与用途见产品 README「下载与安装」与 docs/INSTALL.md「发布规则」。
+ *
+ * Windows 自 ARM64 支持起按架构拆分交付单元：x64 使用 `-x64` 后缀，ARM64 使用 `-arm64`；
+ * Linux 仍是单一 x64 `.deb`，macOS 仍按 `x64`/`arm64` 分列。已发布的历史版本（如 v3.0.174、
+ * v3.0.184）仍使用旧的无后缀 x64 命名，因此下面的 x64 规则同时接受「无后缀」与「`-x64`」，
+ * 并且绝不匹配 `-arm64`。ARM64 资产不进入本站的 x64 安装行（避免把 ARM64 包作为 x64 推荐），
+ * 需要 ARM64 的用户请到 Releases 按 `-arm64` 文件名下载。
+ */
 export const ASSETS: AssetSpec[] = [
   {
     key: 'winSetup',
     platform: 'Windows',
-    label: '安装程序',
-    pattern: /^DeviceStateConsole-Windows-Setup-v[\d.]+\.exe$/,
-    note: '安装到 %ProgramFiles%\\DeviceStateConsoleAgent，创建快捷方式并注册开机自启的机器级 Agent 服务；支持 /S 静默安装、guanlan-agent update 升级与卸载。',
+    label: '安装程序（x64）',
+    pattern: /^DeviceStateConsole-Windows-Setup-v[\d.]+(?:-x64)?\.exe$/,
+    note: 'Windows 10/11 x64 安装程序（新版本为 -x64 命名，历史版本为无后缀命名）；安装到 %ProgramFiles%\\DeviceStateConsoleAgent，创建快捷方式并注册开机自启的机器级 Agent 服务；支持 /S 静默安装、guanlan-agent update 升级与卸载。Windows ARM64 设备请到 Releases 下载 -arm64.exe。',
     primary: true,
   },
   {
     key: 'winPortable',
     platform: 'Windows',
-    label: '便携版',
-    pattern: /^DeviceStateConsole-Windows-Portable-v[\d.]+\.zip$/,
-    note: '无需安装的 Windows 便携版。',
+    label: '便携版（x64）',
+    pattern: /^DeviceStateConsole-Windows-Portable-v[\d.]+(?:-x64)?\.zip$/,
+    note: '无需安装的 Windows x64 便携版；ARM64 设备请到 Releases 下载 -arm64.zip。',
   },
   {
     key: 'winUpdate',
     platform: 'Windows',
-    label: '更新包',
-    pattern: /^DeviceStateConsole-Windows-Update-v[\d.]+\.zip$/,
-    note: '仅用于已安装客户端的更新分发，不应作为首次安装方式。',
+    label: '更新包（x64）',
+    pattern: /^DeviceStateConsole-Windows-Update-v[\d.]+(?:-x64)?\.zip$/,
+    note: '仅用于已安装 x64 客户端的更新分发，不应作为首次安装方式；ARM64 更新包为 -arm64.zip。',
   },
   {
     key: 'deb',
@@ -100,6 +108,8 @@ const dl = (tag: string, name: string) => `${REPO_URL}/releases/download/${tag}/
 /**
  * 构建时拿不到 GitHub API（离线构建、限流）时使用的烘焙值。
  * 2026-11-14 核对：最新构建为 v3.0.174（测试版通道，prerelease=true）；最近正式稳定版为 v3.0.172。
+ * 该版本仍是 Windows 无后缀 x64 命名；在线构建由 pickRelease 按 ASSETS 规则选取最新发布，
+ * 同时兼容历史无后缀与新 `-x64` 命名，不会回退到本烘焙值。
  */
 export const FALLBACK_RELEASE: ReleaseInfo = (() => {
   const tag = 'v3.0.174';
@@ -386,11 +396,12 @@ export const CLIENTS = [
   {
     id: 'windows',
     name: 'Windows 桌面端',
-    sys: 'Windows',
+    sys: 'Windows 10/11 x64 · Windows ARM64',
     points: [
       '与 Web 共用工作区界面，统一「连接与本机 Agent」配置页',
       '常驻系统托盘：左键主界面，右键查看状态或退出',
       '关闭窗口或注销登录不会中断机器级服务采集',
+      'x64 与 ARM64 分架构交付，内置更新只匹配本机架构的安装包',
       '直连仓库静态更新源校验字节数与 SHA-256 升级',
     ],
   },
@@ -432,13 +443,14 @@ export const RESILIENCE_PILLARS = [
   {
     code: 'STATIC FEED UPDATE',
     title: '免鉴权静态源校验更新',
-    body: '桌面端、Android、guanlan-agent update 与 Web 直接读取仓库静态 updates.json，不携带中枢凭据，流式核对字节数与 SHA-256，严格禁止降级。',
+    body: '桌面端、Android、guanlan-agent update 与 Web 直接读取仓库静态 updates.json，不携带中枢凭据，按当前系统与架构精确匹配安装包，流式核对字节数与 SHA-256，严格禁止降级。',
   },
 ] as const;
 
 // ------------------------------------------------------------------ 无人值守
 
-export const WIN_SILENT = `& "DeviceStateConsole-Windows-Setup-vX.Y.Z.exe" /S \`
+/** Windows x64 silent install; ARM64 devices use the same switches with the `-arm64.exe` installer. */
+export const WIN_SILENT = `& "DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe" /S \`
     /HUB="https://hub.example.com" /KEY="<ACCESS_KEY>" \`
     /DEVICE=node-01 /HOSTNAME="节点01" /VERIFY=120`;
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -1248,10 +1249,121 @@ func (s *pendingStore) writeState() {
 	}
 }
 
+// windowsKernelSensorProbingSupported reports whether the low-level kernel
+// sensor stack (PawnIO driver, LibreHardwareMonitorLib.dll, the PowerShell/.NET
+// probes and the SYSTEM scheduled helper) can run end-to-end on the given
+// platform.
+//
+// PawnIO's official 2.2.0 installer does embed a WHCP-signed ARM64 driver (it is
+// verified and pinned separately in this repository), but end-to-end LHM ARM64
+// kernel sensor support is not functional: LibreHardwareMonitor's official
+// GitHub Release assets are x64-only and its ARM64 CPU/opcode support is
+// unmerged (issue #1162 open, PR #1945 closed unmerged; v0.9.6 still executes
+// x86 cpuid/rdtsc). The PawnIO ARM64 driver is therefore not shipped, installed
+// or used on ARM64. Only windows/amd64 is supported; Windows ARM64 still builds,
+// installs and reports standard OS/hardware metrics. The helper is pure on
+// (goos, goarch) so tests on any host can cover both branches without mutating
+// runtime.GOOS/GOARCH.
+func windowsKernelSensorProbingSupported(goos, goarch string) bool {
+	return agentconfig.WindowsKernelSensorProbingSupported(goos, goarch)
+}
+
+// windowsKernelSensorProbingDegraded reports whether the platform is Windows
+// without functional end-to-end kernel sensor probing (Windows ARM64 and any
+// other non-amd64 Windows architecture).
+func windowsKernelSensorProbingDegraded(goos, goarch string) bool {
+	return strings.EqualFold(strings.TrimSpace(goos), "windows") &&
+		!windowsKernelSensorProbingSupported(goos, goarch)
+}
+
+// WindowsKernelSensorProbingDegraded reports whether the running host is a
+// Windows platform without functional end-to-end kernel sensor probing (Windows
+// ARM64). Callers use it to skip the LHM/PawnIO sensor probes and return a
+// degraded backend status while standard metrics keep flowing.
+func WindowsKernelSensorProbingDegraded() bool {
+	return windowsKernelSensorProbingDegraded(runtime.GOOS, runtime.GOARCH)
+}
+
+func hostWindowsKernelSensorProbingSupported() bool {
+	return windowsKernelSensorProbingSupported(runtime.GOOS, runtime.GOARCH)
+}
+
+// errWindowsKernelSensorProbingUnsupported is returned by the x64-only LHM
+// worker/probe entrypoints when invoked on a platform without the kernel
+// sensor stack (Windows ARM64).
+var errWindowsKernelSensorProbingUnsupported = errors.New("low-level kernel sensor probing (PawnIO/LibreHardwareMonitor) is unsupported on Windows ARM64; standard OS/hardware metrics remain available")
+
+// degradedWindowsKernelSensorBackend explains why LibreHardwareMonitor kernel
+// sensors are not active on Windows ARM64 and what still works. Kept in one
+// place so every helper/probe entrypoint reports the same status.
+//
+// The blocker is LibreHardwareMonitor, not PawnIO: the PawnIO 2.2.0 installer
+// embeds a WHCP-signed ARM64 driver (verified/pinned separately), but LHM's
+// GitHub Release assets are x64-only and its ARM64 CPU/opcode support is
+// unmerged (issue #1162 / PR #1945), and the PawnIO ARM64 driver is not
+// shipped/installed/used on ARM64. See docs/WINDOWS_ARM64.md §3.
+func degradedWindowsKernelSensorBackend() sensorBackendStatus {
+	return sensorBackendStatus{
+		ID:     "librehardwaremonitor",
+		Label:  "LibreHardwareMonitor",
+		OK:     false,
+		Detail: "Windows ARM64 暂不支持 LibreHardwareMonitor 内核传感器采集：LHM 官方 Release 资产仅提供 x64，ARM64 CPU/opcode 支持尚未合入（上游 issue #1162 / PR #1945），PawnIO ARM64 签名驱动虽存在但未随 ARM64 分发或安装，无法端到端取数；已跳过 LHM/PawnIO 低级内核传感器探测，标准系统/硬件指标（gopsutil、WMI/CIM、GPU 性能计数器、nvidia-smi、smartctl、磁盘 SMART、任务管理器）继续正常采集",
+	}
+}
+
+// degradedWindowsKernelSensorMetrics is the empty sensor snapshot reported on
+// Windows ARM64: no LHM/PawnIO probes run, and the LHM backend is reported as
+// degraded so dashboards explain the missing CPU/board/fan sensors.
+func degradedWindowsKernelSensorMetrics() hardwareSensorMetrics {
+	return hardwareSensorMetrics{
+		gpus:               []gpuDeviceStats{},
+		fans:               []fanSensorStats{},
+		diskSensorMetadata: map[string]diskSensorMetadata{},
+		temperatureSensors: []temperatureSensorReading{},
+		sensorBackends:     []sensorBackendStatus{degradedWindowsKernelSensorBackend()},
+	}
+}
+
+// HardwareSensorProbeDegradedResponse is the hardware-sensor-probe response on
+// platforms without the kernel sensor stack (Windows ARM64). It mirrors the
+// empty sensor set and degraded LibreHardwareMonitor backend of
+// degradedWindowsKernelSensorMetrics without spawning any probe process.
+func HardwareSensorProbeDegradedResponse() HardwareSensorProbeResponse {
+	return HardwareSensorProbeResponse{
+		TemperatureSensors: []temperatureSensorReading{},
+		SensorBackends:     []sensorBackendStatus{degradedWindowsKernelSensorBackend()},
+		Fans:               []fanSensorStats{},
+	}
+}
+
+// hardwareSensorProbe is the one-shot sensor discovery called by the
+// hardware-sensor-probe CLI. It is a variable so tests can assert that Windows
+// ARM64 returns the degraded response without invoking the probe pipeline.
+var hardwareSensorProbe = ProbeHardwareSensors
+
 func runHardwareSensorProbe() error {
+	return runHardwareSensorProbeTo(os.Stdout)
+}
+
+func runHardwareSensorProbeTo(output io.Writer) error {
+	return runHardwareSensorProbeToFor(runtime.GOOS, runtime.GOARCH, output)
+}
+
+func runHardwareSensorProbeToFor(goos, goarch string, output io.Writer) error {
 	defer closeWindowsHardwareWorker()
-	response := ProbeHardwareSensors()
-	return json.NewEncoder(os.Stdout).Encode(response)
+	response := hardwareSensorProbeResponseFor(goos, goarch)
+	return json.NewEncoder(output).Encode(response)
+}
+
+// hardwareSensorProbeResponseFor selects the one-shot probe response for a
+// platform. Windows ARM64 returns the empty degraded response without invoking
+// the collector's probe pipeline; all other platforms keep the existing
+// ProbeHardwareSensors behaviour.
+func hardwareSensorProbeResponseFor(goos, goarch string) HardwareSensorProbeResponse {
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		return HardwareSensorProbeDegradedResponse()
+	}
+	return hardwareSensorProbe()
 }
 
 func sampleID(payload metricsPayload) string {
@@ -1291,7 +1403,13 @@ func buildIdentity(deviceID, hostnameOverride string) (agentIdentity, error) {
 }
 
 func newDefaultRuntimeConfig(connection agentConnectionConfig) agentRuntimeConfig {
-	fanSelection := defaultFanProbeSelection(runtime.GOOS)
+	return newDefaultRuntimeConfigForPlatform(connection, runtime.GOOS, runtime.GOARCH)
+}
+
+// newDefaultRuntimeConfigForPlatform is newDefaultRuntimeConfig parameterized by
+// platform so tests on any host can verify the Windows ARM64 fan default.
+func newDefaultRuntimeConfigForPlatform(connection agentConnectionConfig, goos, goarch string) agentRuntimeConfig {
+	fanSelection := defaultFanProbeSelection(goos, goarch)
 	return agentRuntimeConfig{
 		Connection: connection,
 		Sampling: agentSamplingConfig{
@@ -1314,11 +1432,20 @@ func newDefaultRuntimeConfig(connection agentConnectionConfig) agentRuntimeConfi
 	}
 }
 
-func defaultFanProbeSelection(goos string) agentProbeSelection {
+// defaultFanProbeSelection returns the default fan probe provider for a
+// platform. Windows x64 uses LibreHardwareMonitor (the only platform where the
+// PawnIO driver + x64 LHM assets are installed and used end-to-end); Windows
+// ARM64 has no functional LHM kernel sensor support (x64-only Release assets,
+// unmerged ARM64 CPU/opcode support), so its default is explicitly disabled
+// instead of advertising a provider that cannot run there.
+func defaultFanProbeSelection(goos, goarch string) agentProbeSelection {
 	switch strings.ToLower(strings.TrimSpace(goos)) {
 	case "linux":
 		return agentProbeSelection{Target: "fan", Provider: "hwmon", Enabled: true}
 	case "windows":
+		if !windowsKernelSensorProbingSupported(goos, goarch) {
+			return agentProbeSelection{Target: "fan", Provider: "disabled", Enabled: false}
+		}
 		return agentProbeSelection{Target: "fan", Provider: "librehardwaremonitor", Enabled: true}
 	case "darwin":
 		return agentProbeSelection{Target: "fan", Provider: "darwin", Enabled: true}
@@ -3589,18 +3716,36 @@ type hardwareSensorMetrics struct {
 	temperatureSensors      []temperatureSensorReading
 }
 
+// hardwareMonitorDLLPathResolver resolves the bundled/installed
+// LibreHardwareMonitorLib.dll path. It is a variable so tests can prove the
+// Windows ARM64 path returns before touching the x64-only library assets.
+var hardwareMonitorDLLPathResolver = resolveHardwareMonitorPath
+
+// windowsLHMProbeRunner runs the PowerShell LibreHardwareMonitor probe when no
+// fresh SYSTEM helper cache exists. It is a variable so tests can prove the
+// Windows x64 path invokes the LHM probe while Windows ARM64 never does.
+var windowsLHMProbeRunner = collectWindowsHardwareSnapshotsWithPowerShell
+
 // LibreHardwareMonitor exposes live clocks, including CPU boost clocks, where WMI often reports a nominal value.
 //
 // `gpuAdapters` is the shared inventory's adapter list, used to stamp the LHM
 // snapshots with PNP ids without a second Win32_VideoController query.
 func collectHardwareSensors(gpuAdapters []windowsGPUAdapterRecord) hardwareSensorMetrics {
-	if runtime.GOOS == "darwin" {
+	return collectHardwareSensorsForPlatform(runtime.GOOS, runtime.GOARCH, gpuAdapters)
+}
+
+// collectHardwareSensorsForPlatform is collectHardwareSensors parameterized by
+// platform so tests on any host can cover the Windows x64 and Windows ARM64
+// contracts without mutating runtime.GOOS/GOARCH.
+func collectHardwareSensorsForPlatform(goos, goarch string, gpuAdapters []windowsGPUAdapterRecord) hardwareSensorMetrics {
+	goos = strings.ToLower(strings.TrimSpace(goos))
+	if goos == "darwin" {
 		return collectDarwinHardwareSensors()
 	}
-	if runtime.GOOS == "linux" {
+	if goos == "linux" {
 		return collectLinuxHardwareSensors()
 	}
-	if runtime.GOOS != "windows" {
+	if goos != "windows" {
 		return hardwareSensorMetrics{
 			gpus:               []gpuDeviceStats{},
 			fans:               []fanSensorStats{},
@@ -3608,8 +3753,20 @@ func collectHardwareSensors(gpuAdapters []windowsGPUAdapterRecord) hardwareSenso
 			sensorBackends:     []sensorBackendStatus{},
 		}
 	}
+	// Windows ARM64 has no functional end-to-end LHM kernel sensor stack:
+	// LibreHardwareMonitor's official Release assets are x64-only and its ARM64
+	// CPU/opcode support is unmerged (issue #1162, PR #1945). PawnIO's ARM64
+	// signed driver exists upstream but is not shipped, installed or used on
+	// ARM64. Return before resolving the library, reading the SYSTEM cache,
+	// looking for a FanControl install or spawning PowerShell/.NET/LHM worker
+	// processes: even if x64-only assets are present they must never be invoked.
+	// Standard WMI/CIM, performance-counter, nvidia-smi, smartctl and disk-SMART
+	// paths are collected outside this function and keep working on ARM64.
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		return degradedWindowsKernelSensorMetrics()
+	}
 
-	dllPath := resolveHardwareMonitorPath()
+	dllPath := hardwareMonitorDLLPathResolver()
 	if dllPath == "" {
 		return hardwareSensorMetrics{
 			gpus:               []gpuDeviceStats{},
@@ -3650,7 +3807,7 @@ func collectHardwareSensors(gpuAdapters []windowsGPUAdapterRecord) hardwareSenso
 	// probe. Keep PowerShell as the primary path so CPU/PawnIO sensors are not
 	// lost to an incompatible optional probe, while retaining the .NET probe as
 	// a fallback for future compatible monitor libraries.
-	powerShellSnapshots, powerShellErr := collectWindowsHardwareSnapshotsWithPowerShell(dllPath)
+	powerShellSnapshots, powerShellErr := windowsLHMProbeRunner(dllPath)
 	if powerShellErr == nil {
 		powerShellSnapshots = alignWindowsHardwareGPUIdentifiers(powerShellSnapshots, gpuAdapters)
 		metrics := applyPrivilegedHardwareTemperature(mapHardwareSensors(powerShellSnapshots))
@@ -3732,7 +3889,10 @@ func hardwareSensorCachePath() string {
 }
 
 func applyPrivilegedHardwareTemperature(metrics hardwareSensorMetrics) hardwareSensorMetrics {
-	if runtime.GOOS != "windows" {
+	// Never read the SYSTEM sensor cache on Windows ARM64: that cache can only
+	// come from the LHM helper, which runs on x64 only, and must not be surfaced
+	// on a platform where end-to-end kernel sensor probing is unsupported.
+	if runtime.GOOS != "windows" || !hostWindowsKernelSensorProbingSupported() {
 		return metrics
 	}
 
@@ -3833,8 +3993,22 @@ func writeHardwareSensorCache(path string, snapshots []hardwareSensorSnapshot) e
 }
 
 func runHardwareSensorHelper(args []string) error {
-	if runtime.GOOS != "windows" {
+	return runHardwareSensorHelperForPlatform(runtime.GOOS, runtime.GOARCH, args)
+}
+
+// runHardwareSensorHelperForPlatform is runHardwareSensorHelper parameterized
+// by platform. Windows ARM64 has no functional LHM kernel sensor stack
+// (x64-only Release assets, unmerged ARM64 CPU/opcode support; the PawnIO ARM64
+// driver is not shipped/installed/used), so the helper exits cleanly instead of
+// running a PowerShell LHM probe loop; all other platforms keep the existing
+// behaviour.
+func runHardwareSensorHelperForPlatform(goos, goarch string, args []string) error {
+	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
 		return errors.New("hardware sensor helper is only available on Windows")
+	}
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		log.Printf("hardware sensor helper: not probing on Windows %s (no signed kernel sensor driver/library support); standard metrics are collected in-process", goarch)
+		return nil
 	}
 	outputPath := commandArgument(args, "--output")
 	if outputPath == "" {
@@ -3883,8 +4057,21 @@ func commandArgument(args []string, name string) string {
 }
 
 func installHardwareSensorHelper() error {
-	if runtime.GOOS != "windows" {
+	return installHardwareSensorHelperForPlatform(runtime.GOOS, runtime.GOARCH)
+}
+
+// installHardwareSensorHelperForPlatform is installHardwareSensorHelper
+// parameterized by platform. Windows ARM64 never creates or runs the SYSTEM
+// LHM-probing scheduled task: it only performs a best-effort cleanup of any
+// stale legacy task and returns nil so installer/upgrade flows stay idempotent.
+func installHardwareSensorHelperForPlatform(goos, goarch string) error {
+	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
 		return errors.New("hardware sensor helper is only available on Windows")
+	}
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		_ = cleanupLegacyHardwareSensorTask()
+		log.Printf("hardware sensor helper: task not installed on Windows %s (no signed kernel sensor driver/library support)", goarch)
+		return nil
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -3912,17 +4099,39 @@ func installHardwareSensorHelper() error {
 }
 
 func uninstallHardwareSensorHelper() error {
-	if runtime.GOOS != "windows" {
+	return uninstallHardwareSensorHelperForPlatform(runtime.GOOS, runtime.GOARCH)
+}
+
+// uninstallHardwareSensorHelperForPlatform is
+// uninstallHardwareSensorHelper parameterized by platform. Windows ARM64 only
+// performs a best-effort cleanup of a stale legacy task and always returns nil
+// because the LHM helper task (installed on x64 only) is not expected to exist
+// there.
+func uninstallHardwareSensorHelperForPlatform(goos, goarch string) error {
+	if !strings.EqualFold(strings.TrimSpace(goos), "windows") {
 		return nil
 	}
-	_ = runScheduledTaskCommand("/End", "/TN", hardwareSensorHelperTaskName)
-	if err := runScheduledTaskCommand("/Delete", "/TN", hardwareSensorHelperTaskName, "/F"); err != nil {
+	err := cleanupLegacyHardwareSensorTask()
+	if err != nil && !windowsKernelSensorProbingDegraded(goos, goarch) {
 		return err
 	}
 	return nil
 }
 
-func runScheduledTaskCommand(args ...string) error {
+// cleanupLegacyHardwareSensorTask stops and deletes the SYSTEM hardware sensor
+// task, ignoring errors (for example when the task does not exist). It never
+// creates or starts a task.
+func cleanupLegacyHardwareSensorTask() error {
+	_ = runScheduledTaskCommand("/End", "/TN", hardwareSensorHelperTaskName)
+	return runScheduledTaskCommand("/Delete", "/TN", hardwareSensorHelperTaskName, "/F")
+}
+
+// runScheduledTaskCommand runs schtasks.exe for the hardware sensor helper. It
+// is a variable so tests can assert that Windows ARM64 never creates or runs
+// the LHM-probing task while Windows x64 keeps the existing task sequence.
+var runScheduledTaskCommand = execScheduledTaskCommand
+
+func execScheduledTaskCommand(args ...string) error {
 	command := exec.Command("schtasks.exe", args...)
 	configureBackgroundCommand(command)
 	output, err := command.CombinedOutput()
@@ -3937,6 +4146,11 @@ func runScheduledTaskCommand(args ...string) error {
 }
 
 func collectWindowsHardwareSnapshotsWithPowerShell(dllPath string) ([]hardwareSensorSnapshot, error) {
+	// Defense in depth: never start the LHM worker or a PowerShell LHM probe on
+	// Windows ARM64, even if a caller bypassed collectHardwareSensors.
+	if WindowsKernelSensorProbingDegraded() {
+		return nil, errWindowsKernelSensorProbingUnsupported
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), hardwareSensorsTimeout)
 	defer cancel()
 	if isDefaultProbeRunner() {
@@ -4270,6 +4484,16 @@ func hardwareMonitorLibraryDetail(dllPath string) string {
 }
 
 func resolveHardwareMonitorProbePath() string {
+	return resolveHardwareMonitorProbePathFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func resolveHardwareMonitorProbePathFor(goos, goarch string) string {
+	// Windows ARM64 never runs the .NET LHM probe: LHM's official Release assets
+	// are x64-only and its ARM64 CPU/opcode support is unmerged (issue #1162, PR
+	// #1945), so there is no supported ARM64 LHM stack to load.
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		return ""
+	}
 	candidates := []string{}
 	if bundleRoot := currentBundleRoot(); bundleRoot != "" {
 		candidates = append(candidates,
@@ -4323,6 +4547,12 @@ func resolveDotnetPath() string {
 func collectWindowsHardwareSnapshotsWithDotnetProbe(probePath, dllPath string) ([]hardwareSensorSnapshot, hardwarePawnIOStatus, error) {
 	if runtime.GOOS != "windows" {
 		return nil, hardwarePawnIOStatus{}, errors.New(".NET hardware sensor probe is only available on Windows")
+	}
+	// Windows ARM64 has no functional LHM kernel sensor stack to probe (x64-only
+	// Release assets, unmerged ARM64 CPU/opcode support); never resolve dotnet
+	// or spawn the .NET HardwareSensorProbe.
+	if WindowsKernelSensorProbingDegraded() {
+		return nil, hardwarePawnIOStatus{}, errWindowsKernelSensorProbingUnsupported
 	}
 	dotnetPath := resolveDotnetPath()
 	if dotnetPath == "" {
@@ -4439,6 +4669,15 @@ func formatHardwarePawnIOStatus(status hardwarePawnIOStatus) string {
 }
 
 func resolveHardwareMonitorPath() string {
+	return resolveHardwareMonitorPathFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func resolveHardwareMonitorPathFor(goos, goarch string) string {
+	// Windows ARM64 must not resolve or load the x64-only LibreHardwareMonitor
+	// library even when x64 assets or a FanControl install happen to be present.
+	if windowsKernelSensorProbingDegraded(goos, goarch) {
+		return ""
+	}
 	if bundleRoot := currentBundleRoot(); bundleRoot != "" {
 		bundled := filepath.Join(bundleRoot, "windows-hardware", "librehardwaremonitor", "LibreHardwareMonitorLib.dll")
 		if info, err := os.Stat(bundled); err == nil && !info.IsDir() {

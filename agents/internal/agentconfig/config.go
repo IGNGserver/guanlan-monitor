@@ -93,9 +93,41 @@ type ProbePlan struct {
 	Default   string   `json:"default"`
 }
 
-// SupportedProbePlans returns the probe targets and providers for the host OS.
+// WindowsKernelSensorProbingSupported reports whether the low-level kernel
+// sensor stack (PawnIO driver, LibreHardwareMonitorLib.dll, the PowerShell/.NET
+// probes and the SYSTEM scheduled helper) can run end-to-end on the given
+// platform.
+//
+// PawnIO's official 2.2.0 installer does embed a WHCP-signed ARM64 driver (it is
+// verified and pinned separately in this repository), but end-to-end LHM ARM64
+// kernel sensor support is not functional: LibreHardwareMonitor's official
+// GitHub Release assets are x64-only and its ARM64 CPU/opcode support is
+// unmerged (issue #1162 open, PR #1945 closed unmerged; v0.9.6 still executes
+// x86 cpuid/rdtsc). The PawnIO ARM64 driver is therefore not shipped, installed
+// or used on ARM64. Only windows/amd64 is supported; Windows ARM64 must still
+// build, install and report standard OS/hardware metrics (gopsutil, WMI/CIM, GPU
+// performance counters, nvidia-smi, smartctl, disk SMART), and must not
+// advertise or invoke the LHM kernel sensor probes. The helper is pure so tests
+// on any host can cover both branches without mutating runtime.GOOS/GOARCH.
+func WindowsKernelSensorProbingSupported(goos, goarch string) bool {
+	return strings.EqualFold(strings.TrimSpace(goos), "windows") &&
+		strings.EqualFold(strings.TrimSpace(goarch), "amd64")
+}
+
+func isWindowsPlatform(goos string) bool {
+	return strings.EqualFold(strings.TrimSpace(goos), "windows")
+}
+
+// SupportedProbePlans returns the probe targets and providers for the host
+// platform.
 func SupportedProbePlans() []ProbePlan {
-	if runtime.GOOS == "darwin" {
+	return supportedProbePlansFor(runtime.GOOS, runtime.GOARCH)
+}
+
+// supportedProbePlansFor is SupportedProbePlans parameterized by platform so
+// tests can validate the Windows x64 and Windows ARM64 contracts from any host.
+func supportedProbePlansFor(goos, goarch string) []ProbePlan {
+	if goos == "darwin" {
 		return []ProbePlan{
 			{Target: "connection", Providers: []string{"gopsutil"}, Default: "gopsutil"},
 			{Target: "cpu", Providers: []string{"disabled", "darwin"}, Default: "darwin"},
@@ -106,7 +138,7 @@ func SupportedProbePlans() []ProbePlan {
 			{Target: "fan", Providers: []string{"disabled", "darwin"}, Default: "darwin"},
 		}
 	}
-	if runtime.GOOS == "linux" {
+	if goos == "linux" {
 		return []ProbePlan{
 			{Target: "connection", Providers: []string{"gopsutil"}, Default: "gopsutil"},
 			{Target: "cpu", Providers: []string{"disabled", "gopsutil"}, Default: "gopsutil"},
@@ -117,6 +149,16 @@ func SupportedProbePlans() []ProbePlan {
 			{Target: "fan", Providers: []string{"disabled", "librehardwaremonitor"}, Default: "librehardwaremonitor"},
 		}
 	}
+	// Windows x64 keeps LibreHardwareMonitor for fans. On Windows ARM64 the
+	// end-to-end LHM kernel sensor stack is not functional (x64-only Release
+	// assets; ARM64 CPU/opcode support unmerged) and the PawnIO ARM64 driver is
+	// not shipped/installed/used, so the fan plan only advertises "disabled" and
+	// never defaults to a provider this architecture cannot run. GPU WMI and the
+	// gopsutil targets stay unchanged.
+	fanPlan := ProbePlan{Target: "fan", Providers: []string{"disabled", "librehardwaremonitor"}, Default: "librehardwaremonitor"}
+	if isWindowsPlatform(goos) && !WindowsKernelSensorProbingSupported(goos, goarch) {
+		fanPlan = ProbePlan{Target: "fan", Providers: []string{"disabled"}, Default: "disabled"}
+	}
 	return []ProbePlan{
 		{Target: "connection", Providers: []string{"gopsutil"}, Default: "gopsutil"},
 		{Target: "cpu", Providers: []string{"disabled", "gopsutil"}, Default: "gopsutil"},
@@ -124,7 +166,7 @@ func SupportedProbePlans() []ProbePlan {
 		{Target: "disk", Providers: []string{"disabled", "gopsutil"}, Default: "gopsutil"},
 		{Target: "network", Providers: []string{"disabled", "gopsutil"}, Default: "gopsutil"},
 		{Target: "gpu", Providers: []string{"disabled", "wmi"}, Default: "wmi"},
-		{Target: "fan", Providers: []string{"disabled", "librehardwaremonitor"}, Default: "librehardwaremonitor"},
+		fanPlan,
 	}
 }
 
@@ -135,22 +177,30 @@ func SupportedProbePlans() []ProbePlan {
 // startup (see ServiceDefaults) so an unattended host starts reporting without
 // anybody opening the desktop UI.
 func Default() LocalConfig {
-	return defaultFor(runtime.GOOS)
+	return defaultFor(runtime.GOOS, runtime.GOARCH)
 }
 
-func defaultFor(goos string) LocalConfig {
+// defaultFor is Default parameterized by platform. On Windows ARM64 the fan
+// probe selection is disabled because end-to-end LHM kernel sensor support is
+// not functional there; Windows x64, Linux and macOS keep their existing
+// defaults.
+func defaultFor(goos, goarch string) LocalConfig {
 	deviceID := "windows-agent"
 	// An empty hostname means that the collector should report the operating
 	// system's device name. Keep the editable display-name field empty until a
 	// user explicitly chooses a custom name.
 	hostname := ""
+	fanSelection := ProbeSelection{Target: "fan", Provider: "librehardwaremonitor", Enabled: true}
+	if isWindowsPlatform(goos) && !WindowsKernelSensorProbingSupported(goos, goarch) {
+		fanSelection = ProbeSelection{Target: "fan", Provider: "disabled", Enabled: false}
+	}
 	probeSelections := []ProbeSelection{
 		{Target: "cpu", Provider: "gopsutil", Enabled: true},
 		{Target: "memory", Provider: "gopsutil", Enabled: true},
 		{Target: "disk", Provider: "gopsutil", Enabled: true},
 		{Target: "network", Provider: "gopsutil", Enabled: true},
 		{Target: "gpu", Provider: "wmi", Enabled: true},
-		{Target: "fan", Provider: "librehardwaremonitor", Enabled: true},
+		fanSelection,
 	}
 	if goos == "linux" {
 		deviceID = "linux-agent"
@@ -448,9 +498,18 @@ func AppendMissingMetricKeys(metrics []string, keys []string) []string {
 // NormalizeProbeSelections drops unknown targets, repairs unsupported
 // providers and appends any default target the document did not mention.
 func NormalizeProbeSelections(selections []ProbeSelection, defaults []ProbeSelection) []ProbeSelection {
+	return normalizeProbeSelectionsFor(selections, defaults, runtime.GOOS, runtime.GOARCH)
+}
+
+// normalizeProbeSelectionsFor is NormalizeProbeSelections parameterized by
+// platform. The supported provider list is validated against the platform's
+// probe plans: an existing config that names librehardwaremonitor stays valid
+// on Windows x64, while on Windows ARM64 the unsupported provider is repaired
+// to that platform's default ("disabled").
+func normalizeProbeSelectionsFor(selections []ProbeSelection, defaults []ProbeSelection, goos, goarch string) []ProbeSelection {
 	defaultByTarget := map[string]ProbeSelection{}
 	supportedByTarget := map[string]map[string]bool{}
-	for _, plan := range SupportedProbePlans() {
+	for _, plan := range supportedProbePlansFor(goos, goarch) {
 		providers := map[string]bool{}
 		for _, provider := range plan.Providers {
 			providers[provider] = true
@@ -478,17 +537,26 @@ func NormalizeProbeSelections(selections []ProbeSelection, defaults []ProbeSelec
 		seen[target] = struct{}{}
 
 		provider := strings.TrimSpace(item.Provider)
+		enabled := item.Enabled
 		if provider == "" || !providers[provider] {
 			provider = defaultByTarget[target].Provider
+			// A provider repaired to "disabled" (Windows ARM64 fan) must also
+			// lose the enabled flag so the normalized document matches the
+			// platform default shape. Other platforms never repair to
+			// "disabled", so their existing behaviour is unchanged.
+			if provider == "disabled" {
+				enabled = false
+			}
 		}
 		if provider == "" {
 			provider = "disabled"
+			enabled = false
 		}
 
 		result = append(result, ProbeSelection{
 			Target:   target,
 			Provider: provider,
-			Enabled:  item.Enabled,
+			Enabled:  enabled,
 		})
 	}
 

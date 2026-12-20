@@ -17,7 +17,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:desktop-ui-boundaries": "node ../../scripts/check-desktop-ui-boundaries.mjs",
     "test:ui-helpers": "node --test ../../packages/console-ui/src/helpers/layout.test.ts",
-    "package:windows": "pnpm build && electron-builder --win nsis portable",
+    "package:windows": "pnpm build && electron-builder --win nsis portable --x64 --arm64",
+    "package:windows:x64": "pnpm build && electron-builder --win nsis portable --x64",
+    "package:windows:arm64": "pnpm build && electron-builder --win nsis portable --arm64",
     "package:linux": "pnpm build && electron-builder --linux deb",
     "package:macos": "pnpm build && electron-builder --mac dir --publish never"
   },
@@ -77,10 +79,22 @@
     "win": {
       "icon": "../../windows-agent/DeviceStateConsoleAgent.WinUI/Assets/app-icon.ico",
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
-      "artifactName": "DeviceStateConsole-Windows-Setup-v${version}.${ext}"
+      "artifactName": "DeviceStateConsole-Windows-Setup-v${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -92,10 +106,13 @@
       "shortcutName": "观澜",
       "uninstallDisplayName": "观澜 version ${version}",
       "guid": "E7EC0D43-10D7-4D88-BB80-6F1E901C3E7A",
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "DeviceStateConsole-Windows-Setup-v${version}-${arch}.${ext}",
+      "buildUniversalInstaller": false
     },
     "portable": {
-      "artifactName": "DeviceStateConsole-Windows-Portable-v${version}.${ext}"
+      "artifactName": "DeviceStateConsole-Windows-Portable-v${version}-${arch}.${ext}",
+      "buildUniversalInstaller": false
     },
     "linux": {
       "target": [

@@ -31,10 +31,23 @@ jobs:
           foreach ($side in @('before', 'after')) {
             $tag = if ($side -eq 'before') { $env:BASELINE } else { $env:CANDIDATE }
             if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid version tag' }
-            $asset = "DeviceStateConsole-Windows-Portable-$tag.zip"
-            if (-not (gh release view $tag --json assets -q ".assets[].name" | Select-String -SimpleMatch $asset)) {
-              $asset = "DeviceStateConsole-Windows-GUI-Portable-$tag.zip"
+            # New releases publish the x64 portable as -x64.zip; older releases used the
+            # un-suffixed name or the legacy WinUI Portable name. Prefer the arch-specific
+            # x64 asset so the comparison always measures an x64 build.
+            $releaseAssets = @(gh release view $tag --json assets -q ".assets[].name")
+            if ($LASTEXITCODE -ne 0) { throw 'Release asset listing failed' }
+            $asset = $null
+            foreach ($candidateAsset in @(
+              "DeviceStateConsole-Windows-Portable-$tag-x64.zip",
+              "DeviceStateConsole-Windows-Portable-$tag.zip",
+              "DeviceStateConsole-Windows-GUI-Portable-$tag.zip"
+            )) {
+              if ($releaseAssets -contains $candidateAsset) {
+                $asset = $candidateAsset
+                break
+              }
             }
+            if (-not $asset) { throw "No x64 Windows Portable asset found for $tag" }
             New-Item -ItemType Directory -Force $side | Out-Null
             gh release download $tag --pattern $asset --pattern "$asset.sha256" --dir $side
             if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }

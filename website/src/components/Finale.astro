@@ -7,7 +7,7 @@ interface Props {
 }
 const { release } = Astro.props;
 const picks = [
-  { key: 'winSetup', os: 'win', label: 'Windows', kind: '安装程序 .exe' },
+  { key: 'winSetup', os: 'win', label: 'Windows', kind: '安装程序 .exe（x64）' },
   { key: 'deb', os: 'linux', label: 'Linux', kind: 'Debian / Ubuntu .deb' },
   { key: 'apk', os: 'android', label: 'Android', kind: 'APK' },
 ] as const;

@@ -11,10 +11,16 @@ server, web application, and shared package.
 
 | Delivery | Platform | Entry point | Lifecycle |
 | --- | --- | --- | --- |
-| Desktop product | Windows | `DeviceStateConsole-Windows-Setup-vX.Y.Z.exe` | Installs the tray application, the `guanlan-agent` machine-scope service and the collector. Supports `/S` plus `/HUB= /KEY= /DEVICE= /HOSTNAME= /SERVICE= /VERIFY=` for unattended installs. |
+| Desktop product | Windows | `DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe` / `DeviceStateConsole-Windows-Setup-vX.Y.Z-arm64.exe` | Installs the tray application, the `guanlan-agent` machine-scope service and the collector. Supports `/S` plus `/HUB= /KEY= /DEVICE= /HOSTNAME= /SERVICE= /VERIFY=` for unattended installs. Both x64 and ARM64 report standard OS/hardware metrics; the x64 build additionally uses the kernel-driver PawnIO/LibreHardwareMonitor sensor stack, which ARM64 does not ship or invoke. |
 | Desktop product | Linux | `DeviceStateConsole-Linux-Install-vX.Y.Z.deb` | Installs the Electron application and enables `guanlan-agent.service` (system unit). Supports unattended configuration through `GUANLAN_*` variables or `guanlan-agent config set`. |
-| Portable | Windows | `DeviceStateConsole-Windows-Portable-vX.Y.Z.zip` | Unpacked desktop application that spawns its own backend; no service is installed. |
+| Portable | Windows | `DeviceStateConsole-Windows-Portable-vX.Y.Z-x64.zip` / `DeviceStateConsole-Windows-Portable-vX.Y.Z-arm64.zip` | Unpacked desktop application that spawns its own backend; no service is installed. |
 | Portable / headless | Linux | Collector binary inside the Debian package | Can be run directly under any supervisor with `DSC_SERVER_URL`, `DSC_AGENT_SECRET`, `DSC_DEVICE_ID`, `DSC_HOSTNAME`. |
+
+Windows x64 (`-x64`) and ARM64 (`-arm64`) are independent delivery units; updates
+match the running architecture exactly and never cross-deliver or use the legacy
+un-suffixed Windows x64 names. Windows x64 and ARM64 both report standard OS and
+hardware metrics; only x64 ships and invokes the PawnIO/LibreHardwareMonitor
+kernel-driver sensor stack. See [`docs/WINDOWS_ARM64.md`](../docs/WINDOWS_ARM64.md).
 
 Android release APKs use `deploy/package-android-release.ps1` and are named
 `DeviceStateConsole-Android-vX.Y.Z.apk`.

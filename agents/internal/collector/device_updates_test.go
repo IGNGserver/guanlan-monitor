@@ -105,26 +105,50 @@ func TestDeviceFeedRateLimitPersists(t *testing.T) {
 	}
 }
 
+func deviceReleaseAssetForTest(tag, name string) deviceReleaseAsset {
+	return deviceReleaseAsset{
+		Name:   name,
+		State:  "uploaded",
+		Size:   100,
+		URL:    "https://github.com/IGNGserver/guanlan-monitor/releases/download/" + tag + "/" + name,
+		Digest: "sha256:" + strings.Repeat("a", 64),
+	}
+}
+
 func TestDeviceReleaseSelectionIsIndependentOfRunnerPlatform(t *testing.T) {
 	preview, draft := true, false
 	releases := []deviceRelease{{Tag: "v9.0.0", Prerelease: &preview, Draft: &draft, Assets: []deviceReleaseAsset{
-		{Name: "DeviceStateConsole-Linux-Install-v9.0.0.deb", State: "uploaded", Size: 100, URL: "https://github.com/IGNGserver/guanlan-monitor/releases/download/v9.0.0/DeviceStateConsole-Linux-Install-v9.0.0.deb", Digest: "sha256:" + strings.Repeat("a", 64)},
-		{Name: "DeviceStateConsole-Windows-Setup-v9.0.0.exe", State: "uploaded", Size: 100, URL: "https://github.com/IGNGserver/guanlan-monitor/releases/download/v9.0.0/DeviceStateConsole-Windows-Setup-v9.0.0.exe", Digest: "sha256:" + strings.Repeat("a", 64)},
+		deviceReleaseAssetForTest("v9.0.0", "DeviceStateConsole-Linux-Install-v9.0.0.deb"),
+		deviceReleaseAssetForTest("v9.0.0", "DeviceStateConsole-Windows-Setup-v9.0.0-x64.exe"),
+		deviceReleaseAssetForTest("v9.0.0", "DeviceStateConsole-Windows-Setup-v9.0.0-arm64.exe"),
+		// Historical un-suffixed Windows names are never selected for new updates.
+		deviceReleaseAssetForTest("v9.0.0", "DeviceStateConsole-Windows-Setup-v9.0.0.exe"),
 	}}}
 	for _, target := range []struct {
-		os, arch, extension string
-		available           bool
+		os, arch, assetName string
 	}{
-		{"linux", "amd64", ".deb", true}, {"windows", "amd64", ".exe", true},
-		{"linux", "arm64", "", false}, {"windows", "arm64", "", false},
-		{"darwin", "amd64", "", false}, {"darwin", "arm64", "", false},
+		{"linux", "amd64", "DeviceStateConsole-Linux-Install-v9.0.0.deb"},
+		{"windows", "amd64", "DeviceStateConsole-Windows-Setup-v9.0.0-x64.exe"},
+		{"windows", "arm64", "DeviceStateConsole-Windows-Setup-v9.0.0-arm64.exe"},
+		{"linux", "arm64", ""},
+		{"windows", "386", ""},
+		{"windows", "arm", ""},
+		{"darwin", "amd64", ""},
+		{"darwin", "arm64", ""},
 	} {
 		selected := selectDeviceRelease(releases, "1.0.0", "preview", target.os, target.arch)
-		if selected.Available != target.available {
+		if selected.Available != (target.assetName != "") {
 			t.Fatalf("wrong platform selection for %+v: %+v", target, selected)
 		}
-		if target.available && (selected.AssetName == nil || !strings.HasSuffix(*selected.AssetName, target.extension)) {
-			t.Fatalf("wrong delivery unit for %+v", target)
+		if target.assetName == "" {
+			continue
+		}
+		if selected.AssetName == nil || *selected.AssetName != target.assetName {
+			t.Fatalf("wrong delivery unit for %+v: %+v", target, selected)
+		}
+		expectedURL := "https://github.com/IGNGserver/guanlan-monitor/releases/download/v9.0.0/" + target.assetName
+		if selected.AssetURL == nil || *selected.AssetURL != expectedURL {
+			t.Fatalf("wrong delivery URL for %+v: %+v", target, selected)
 		}
 		if selectDeviceRelease(releases, "1.0.0", "stable", target.os, target.arch).Available {
 			t.Fatalf("stable accepted a preview for %+v", target)
@@ -132,6 +156,36 @@ func TestDeviceReleaseSelectionIsIndependentOfRunnerPlatform(t *testing.T) {
 		if selectDeviceRelease(releases, "9.0.0", "preview", target.os, target.arch).Available {
 			t.Fatalf("same-version reinstall offered for %+v", target)
 		}
+	}
+}
+
+func TestDeviceReleaseSelectionNeverCrossesArchitecture(t *testing.T) {
+	preview, draft := true, false
+	releaseWith := func(names ...string) []deviceRelease {
+		assets := make([]deviceReleaseAsset, 0, len(names))
+		for _, name := range names {
+			assets = append(assets, deviceReleaseAssetForTest("v9.0.0", name))
+		}
+		return []deviceRelease{{Tag: "v9.0.0", Prerelease: &preview, Draft: &draft, Assets: assets}}
+	}
+	x64Only := releaseWith("DeviceStateConsole-Windows-Setup-v9.0.0-x64.exe")
+	arm64Only := releaseWith("DeviceStateConsole-Windows-Setup-v9.0.0-arm64.exe")
+	legacyOnly := releaseWith("DeviceStateConsole-Windows-Setup-v9.0.0.exe")
+
+	if selected := selectDeviceRelease(x64Only, "1.0.0", "preview", "windows", "arm64"); selected.Available || selected.AssetName != nil {
+		t.Fatalf("arm64 accepted an x64-only feed: %+v", selected)
+	}
+	if selected := selectDeviceRelease(arm64Only, "1.0.0", "preview", "windows", "amd64"); selected.Available || selected.AssetName != nil {
+		t.Fatalf("x64 accepted an arm64-only feed: %+v", selected)
+	}
+	if selected := selectDeviceRelease(legacyOnly, "1.0.0", "preview", "windows", "amd64"); selected.Available || selected.AssetName != nil {
+		t.Fatalf("legacy un-suffixed setup asset was selected for a new update: %+v", selected)
+	}
+	if selected := selectDeviceRelease(x64Only, "1.0.0", "preview", "windows", "amd64"); !selected.Available || selected.AssetName == nil || *selected.AssetName != "DeviceStateConsole-Windows-Setup-v9.0.0-x64.exe" {
+		t.Fatalf("x64-only feed was not delivered exactly to x64: %+v", selected)
+	}
+	if selected := selectDeviceRelease(arm64Only, "1.0.0", "preview", "windows", "arm64"); !selected.Available || selected.AssetName == nil || *selected.AssetName != "DeviceStateConsole-Windows-Setup-v9.0.0-arm64.exe" {
+		t.Fatalf("arm64-only feed was not delivered exactly to arm64: %+v", selected)
 	}
 }
 

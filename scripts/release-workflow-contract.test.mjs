@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { GATE_PROFILES } from "./verify-workflow-gate.mjs";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 
@@ -13,40 +14,217 @@ function jobBlock(yaml, name) {
   return next ? rest.slice(0, next.index - 1) : rest;
 }
 
+function stepBlock(yaml, name) {
+  const marker = `      - name: ${name}\n`;
+  const start = yaml.indexOf(marker);
+  assert.notEqual(start, -1, `missing step ${name}`);
+  const rest = yaml.slice(start + marker.length);
+  const next = /\n {6}- [A-Za-z0-9_-]+:/.exec(`\n${rest}`);
+  return next ? rest.slice(0, next.index - 1) : rest;
+}
+
+function matrixEntry(yaml, firstLine) {
+  const marker = `          - ${firstLine}\n`;
+  const start = yaml.indexOf(marker);
+  assert.notEqual(start, -1, `missing matrix entry ${firstLine}`);
+  const rest = yaml.slice(start + marker.length);
+  const next = /\n          - [A-Za-z0-9_]+: /.exec(`\n${rest}`);
+  return next ? rest.slice(0, next.index - 1) : rest;
+}
+
+function assertWindowsSetupPath(block) {
+  assert.match(block, /DeviceStateConsole-Windows-Setup-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.exe/);
+}
+
 test("release-test keeps full verification before building and atomic publish after all platforms", () => {
   const yaml = read(".github/workflows/release-test.yml");
   assert.match(yaml, /^  verify:\n/m);
   assert.equal(yaml.includes("release-meta-scope.mjs"), false);
+  assert.ok(yaml.indexOf("  verify:\n") < yaml.indexOf("  windows:\n"), "verify must run before Windows builds");
+  const verify = jobBlock(yaml, "verify");
+  assert.match(verify, /go test \.\/\.\.\./);
+  assert.match(verify, /GOOS=windows GOARCH=amd64 go build \.\/\.\.\./);
+  assert.match(verify, /GOOS=windows GOARCH=arm64 go build \.\/\.\.\./);
   const publish = jobBlock(yaml, "publish");
-  assert.match(publish, /^\s*- windows-gui$/m);
-  assert.match(publish, /needs\['windows-gui'\]\.result == 'success'/);
+  assert.match(publish, /if: \$\{\{ always\(\)/);
+  for (const job of ["windows", "windows-gui", "headless-windows", "linux-gui", "headless-linux", "android"]) {
+    assert.match(publish, new RegExp(`^\\s*- ${job}$`, "m"), `publish must wait for ${job}`);
+    assert.match(
+      publish,
+      new RegExp(`needs(?:\\.${job}|\\['${job}'\\])\\.result == 'success'`),
+      `publish must require ${job} to succeed`,
+    );
+  }
   assert.match(publish, /pattern: "\*-release-assets"/);
+  assert.match(publish, /merge-multiple: true/);
   assert.match(publish, /files: release-assets\/\*\*\/\*/);
 });
 
-test("Windows packaging verifies the shared payload, compresses once, and preserves both asset names", () => {
+test("release-test builds Windows x64 and ARM64 assets with arch-specific packaging and byte-identical Portable/Update reuse", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const windows = jobBlock(yaml, "windows");
-  assert.match(windows, /node scripts\/verify-windows-desktop-package\.mjs \$unpacked/);
+  assert.match(windows, /runs-on: \$\{\{ matrix\.runner \}\}/);
+  assert.equal(windows.includes("runs-on: windows-latest"), false);
+
+  const x64 = matrixEntry(windows, "arch: x64");
+  assert.match(x64, /runner: windows-latest/);
+  assert.match(x64, /goarch: amd64/);
+  assert.match(x64, /rid: win-x64/);
+  assert.match(x64, /unpacked: win-unpacked/);
+  assert.match(x64, /build_artifact: windows-release-assets/);
+
+  const arm64 = matrixEntry(windows, "arch: arm64");
+  assert.match(arm64, /runner: windows-11-arm/);
+  assert.match(arm64, /goarch: arm64/);
+  assert.match(arm64, /rid: win-arm64/);
+  assert.match(arm64, /unpacked: win-arm64-unpacked/);
+  assert.match(arm64, /build_artifact: windows-arm64-release-assets/);
+
+  const agentBuild = stepBlock(windows, "Build bundled Windows Agent binaries");
+  assert.match(agentBuild, /\$env:GOOS = "windows"/);
+  assert.match(agentBuild, /\$env:GOARCH = "\$\{\{ matrix\.goarch \}\}"/);
+  assert.match(agentBuild, /device-state-console-agent-backend\.exe/);
+  assert.match(agentBuild, /guanlan-agent\.exe/);
+
+  const x64Assets = stepBlock(windows, "Add Windows hardware sensor probe and monitor assets (x64)");
+  assert.match(x64Assets, /if: matrix\.arch == 'x64'/);
+  assert.match(x64Assets, /-r \$\{\{ matrix\.rid \}\}/);
+  assert.match(x64Assets, /Copy-Item -Path "agents\/windows-hardware" -Destination "release\/desktop-agent\/windows-hardware" -Recurse -Force/);
+  assert.match(x64Assets, /node scripts\/verify-windows-hardware-integrity\.mjs\n/);
+  assert.match(x64Assets, /Get-AuthenticodeSignature/);
+  assert.equal(x64Assets.includes("--arch arm64"), false);
+
+  const arm64Assets = stepBlock(windows, "Add Windows ARM64 hardware sensor probe without x64 hardware assets");
+  assert.match(arm64Assets, /if: matrix\.arch == 'arm64'/);
+  assert.match(arm64Assets, /-r \$\{\{ matrix\.rid \}\}/);
+  assert.equal(arm64Assets.includes('Copy-Item -Path "agents/windows-hardware"'), false);
+  assert.match(arm64Assets, /Test-Path -LiteralPath "release\/desktop-agent\/windows-hardware"/);
+  assert.match(arm64Assets, /node scripts\/verify-windows-hardware-integrity\.mjs --arch arm64 release\/desktop-agent/);
+
+  const packageStep = stepBlock(windows, "Build Windows Electron setup and portable assets");
+  assert.match(packageStep, /electron-builder --win nsis dir --publish never "--config\.directories\.output=\$outputDir" --\$\{\{ matrix\.arch \}\}/);
+  assert.match(packageStep, /\$unpacked = Join-Path \$outputDir "\$\{\{ matrix\.unpacked \}\}"/);
+  assertWindowsSetupPath(packageStep);
+  assert.match(packageStep, /node scripts\/verify-electron-artifact-version\.mjs \$unpacked \$version/);
+  assert.match(packageStep, /if \("\$\{\{ matrix\.arch \}\}" -eq "x64"\)/);
+  assert.match(packageStep, /node scripts\/verify-windows-hardware-integrity\.mjs --arch arm64 \$unpacked/);
+  assert.match(packageStep, /node scripts\/verify-windows-desktop-package\.mjs \$unpacked \$\{\{ matrix\.arch \}\}/);
   assert.equal((windows.match(/Compress-Archive/g) ?? []).length, 1);
-  assert.match(windows, /Copy-Item -LiteralPath \$portable -Destination \$update -Force/);
-  assert.match(windows, /DeviceStateConsole-Windows-Portable-v\$version\.zip/);
-  assert.match(windows, /DeviceStateConsole-Windows-Update-v\$version\.zip/);
-  assert.match(windows, /Get-FileHash/);
+  assert.match(packageStep, /Copy-Item -LiteralPath \$portable -Destination \$update -Force/);
+  assert.match(packageStep, /DeviceStateConsole-Windows-Portable-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.zip/);
+  assert.match(packageStep, /DeviceStateConsole-Windows-Update-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.zip/);
+  assert.match(packageStep, /Get-FileHash/);
+
+  const smoke = stepBlock(windows, "Smoke test bundled Windows Agent backend");
+  assert.equal(smoke.includes("if:"), false, "backend smoke test must run for both architectures");
+  assert.match(smoke, /release\/desktop-agent\/device-state-console-agent-backend\.exe/);
+
+  // x64-only PawnIO/LHM handling must appear only on the x64 path; ARM64 must
+  // never stage or require the x64-only windows-hardware payload.
+  assert.equal((windows.match(/Copy-Item -Path "agents\/windows-hardware"/g) ?? []).length, 1);
+  assert.equal((windows.match(/Get-AuthenticodeSignature/g) ?? []).length, 2);
+  assert.equal((windows.match(/--arch arm64/g) ?? []).length, 2);
+
+  const upload = stepBlock(windows, "Upload Windows assets");
+  assert.match(upload, /name: \$\{\{ matrix\.build_artifact \}\}/);
+  assert.match(upload, /DeviceStateConsole-Windows-Setup-v\*-\$\{\{ matrix\.arch \}\}\.exe/);
+  assert.match(upload, /DeviceStateConsole-Windows-Update-v\*-\$\{\{ matrix\.arch \}\}\.zip/);
+  assert.match(upload, /DeviceStateConsole-Windows-Portable-v\*-\$\{\{ matrix\.arch \}\}\.zip/);
 });
 
-test("Windows GUI acceptance and headless verification both start after the build job", () => {
+test("Windows GUI acceptance and headless verification run for x64 and ARM64 after the build matrix", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const gui = jobBlock(yaml, "windows-gui");
   const headless = jobBlock(yaml, "headless-windows");
   assert.match(gui, /needs: windows/);
+  assert.match(gui, /runs-on: \$\{\{ matrix\.runner \}\}/);
+  assert.equal(gui.includes("runs-on: windows-latest"), false);
   assert.match(gui, /Silently install, reinstall and verify Windows GUI setup/);
+  assert.match(gui, /\$reinstaller = Start-Process/);
+  assertWindowsSetupPath(stepBlock(gui, "Silently install, reinstall and verify Windows GUI setup"));
   assert.match(gui, /Launch installed Release setup and capture Windows evidence/);
-  assert.match(gui, /name: windows-gui-release-assets/);
+  assert.match(gui, /DSC_RELEASE_ARCH: \$\{\{ matrix\.arch \}\}/);
+  assert.match(gui, /node scripts\/electron-release-acceptance\.cjs \$main\[0\]\.FullName \$evidenceDir/);
+  assert.match(gui, /Windows-Release-Launch-Evidence-v\$\{version\}\$\{\{ matrix\.evidence_suffix \}\}\.json/);
   assert.equal(gui.includes("Compress-Archive"), false);
+
+  const guiX64 = matrixEntry(gui, "arch: x64");
+  assert.match(guiX64, /runner: windows-latest/);
+  assert.match(guiX64, /build_artifact: windows-release-assets/);
+  assert.match(guiX64, /evidence_artifact: windows-gui-release-assets/);
+  assert.match(guiX64, /evidence_suffix: ""/);
+  assert.match(guiX64, /evidence_path: release\/windows-desktop\/release-launch-evidence\/Windows-Release-Launch-Evidence-v\*\.json/);
+
+  const guiArm64 = matrixEntry(gui, "arch: arm64");
+  assert.match(guiArm64, /runner: windows-11-arm/);
+  assert.match(guiArm64, /build_artifact: windows-arm64-release-assets/);
+  assert.match(guiArm64, /evidence_artifact: windows-gui-arm64-release-assets/);
+  assert.match(guiArm64, /evidence_suffix: "-arm64"/);
+  assert.match(guiArm64, /evidence_path: release\/windows-desktop\/release-launch-evidence\/Windows-Release-Launch-Evidence-v\*-arm64\.json/);
+
+  assert.match(stepBlock(gui, "Download the Windows install package"), /name: \$\{\{ matrix\.build_artifact \}\}/);
+  const guiUpload = stepBlock(gui, "Upload Windows GUI launch evidence");
+  assert.match(guiUpload, /name: \$\{\{ matrix\.evidence_artifact \}\}/);
+  assert.match(guiUpload, /path: \$\{\{ matrix\.evidence_path \}\}/);
+
   assert.match(headless, /needs: windows/);
   assert.equal(headless.includes("needs: windows-gui"), false);
+  assert.match(headless, /runs-on: \$\{\{ matrix\.runner \}\}/);
+  assert.equal(headless.includes("runs-on: windows-latest"), false);
   assert.match(headless, /Install silently with configuration switches/);
+  assertWindowsSetupPath(stepBlock(headless, "Install silently with configuration switches"));
+  assert.match(headless, /Verify the machine-scope service and the first upload/);
+  assert.match(headless, /Verify silent uninstall removes the service and keeps the configuration/);
+  assert.match(stepBlock(headless, "Download the Windows install package"), /name: \$\{\{ matrix\.build_artifact \}\}/);
+
+  const headlessX64 = matrixEntry(headless, "arch: x64");
+  assert.match(headlessX64, /runner: windows-latest/);
+  assert.match(headlessX64, /build_artifact: windows-release-assets/);
+  const headlessArm64 = matrixEntry(headless, "arch: arm64");
+  assert.match(headlessArm64, /runner: windows-11-arm/);
+  assert.match(headlessArm64, /build_artifact: windows-arm64-release-assets/);
+});
+
+test("release publish validation requires both Windows architectures without cross-matching globs", () => {
+  const yaml = read(".github/workflows/release-test.yml");
+  const publish = jobBlock(yaml, "publish");
+  const validate = stepBlock(publish, "Validate tag and asset set");
+  assert.match(validate, /sha256sum/);
+  assert.ok(validate.includes("find release-assets -type f \\( -name '*.exe' -o -name '*.zip' -o -name '*.deb' -o -name '*.apk' \\) -print)"));
+
+  for (const arch of ["x64", "arm64"]) {
+    for (const asset of [
+      `DeviceStateConsole-Windows-Setup-v*-${arch}.exe`,
+      `DeviceStateConsole-Windows-Setup-v*-${arch}.exe.sha256`,
+      `DeviceStateConsole-Windows-Portable-v*-${arch}.zip`,
+      `DeviceStateConsole-Windows-Update-v*-${arch}.zip`,
+    ]) {
+      assert.ok(
+        validate.includes(`-name '${asset}' | wc -l)" -eq 1`),
+        `publish must require exactly one ${asset}`,
+      );
+    }
+  }
+  for (const [asset, count] of [
+    ["DeviceStateConsole-Windows-Setup-v*.exe", 2],
+    ["DeviceStateConsole-Windows-Setup-v*.exe.sha256", 2],
+    ["DeviceStateConsole-Windows-Portable-v*.zip", 2],
+    ["DeviceStateConsole-Windows-Update-v*.zip", 2],
+    ["Windows-Release-Launch-Evidence-v*.json", 2],
+    ["DeviceStateConsole-Linux-Install-v*.deb", 1],
+    ["DeviceStateConsole-Linux-Install-v*.deb.sha256", 1],
+    ["DeviceStateConsole-Android-v*.apk", 1],
+    ["DeviceStateConsole-Android-v*.apk.sha256", 1],
+  ]) {
+    assert.ok(
+      validate.includes(`-name '${asset}' | wc -l)" -eq ${count}`),
+      `publish must require ${count} ${asset}`,
+    );
+  }
+  assert.ok(validate.includes('-name "Windows-Release-Launch-Evidence-v${version}.json" | wc -l)" -eq 1'));
+  assert.ok(validate.includes('-name "Windows-Release-Launch-Evidence-v${version}-arm64.json" | wc -l)" -eq 1'));
+  assert.ok(validate.includes(`-name 'DeviceStateConsole-Windows-Setup-v*-x64.exe' | wc -l)" -eq 1`));
+  assert.ok(validate.includes(`-name 'DeviceStateConsole-Windows-Setup-v*-arm64.exe' | wc -l)" -eq 1`));
 });
 
 test("website dispatch cannot fail a published release workflow and block update-feed", () => {
@@ -78,8 +256,96 @@ test("metadata fast lane is wired through the PR gates with explicit aggregate g
   assert.match(verify, /needs: scope/);
   assert.match(verify, /needs\.scope\.outputs\.mode == 'full'/);
   assert.match(ci, /pnpm test:release-scope/);
+  assert.match(verify, /node --test scripts\/verify-windows-hardware-integrity\.test\.mjs/);
+  assert.match(verify, /pnpm test:device-updates/);
   const macos = read(".github/workflows/macos-native.yml");
   assert.match(jobBlock(macos, "native"), /needs: scope/);
   const hub = read(".github/workflows/hub-performance.yml");
   assert.match(jobBlock(hub, "baseline"), /needs: scope/);
+});
+
+test("ci cross-compiles Windows Go agents and packages both Windows desktop architectures", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const go = jobBlock(ci, "go");
+  assert.match(go, /working-directory: agents/);
+  assert.match(go, /go build \.\/\.\.\./);
+  assert.match(go, /GOOS=windows GOARCH=amd64 go build \.\/\.\.\./);
+  assert.match(go, /GOOS=windows GOARCH=arm64 go build \.\/\.\.\./);
+
+  const desktop = jobBlock(ci, "desktop");
+  assert.match(desktop, /runs-on: \$\{\{ matrix\.os \}\}/);
+  const linux = matrixEntry(desktop, "os: ubuntu-24.04");
+  assert.match(linux, /target: linux/);
+  assert.equal(linux.includes("arch:"), false);
+  assert.match(desktop, /test -x "\$output_dir\/linux-unpacked\/resources\/agent\/device-state-console-agent"/);
+  assert.match(desktop, /test -x "\$output_dir\/linux-unpacked\/resources\/agent\/device-state-console-agent-backend"/);
+
+  const x64 = matrixEntry(desktop, "os: windows-latest");
+  assert.match(x64, /target: windows/);
+  assert.match(x64, /arch: x64/);
+  assert.match(x64, /goarch: amd64/);
+  assert.match(x64, /rid: win-x64/);
+  assert.match(x64, /unpacked: win-unpacked/);
+  const arm64 = matrixEntry(desktop, "os: windows-11-arm");
+  assert.match(arm64, /target: windows/);
+  assert.match(arm64, /arch: arm64/);
+  assert.match(arm64, /goarch: arm64/);
+  assert.match(arm64, /rid: win-arm64/);
+  assert.match(arm64, /unpacked: win-arm64-unpacked/);
+
+  const setupDotnet = stepBlock(desktop, "Setup .NET for Windows desktop bundle");
+  assert.match(setupDotnet, /if: matrix\.target == 'windows'/);
+
+  const agentBuild = stepBlock(desktop, "Build Windows desktop Agent bundle");
+  assert.match(agentBuild, /if: matrix\.target == 'windows'/);
+  assert.match(agentBuild, /\$env:GOOS = "windows"/);
+  assert.match(agentBuild, /\$env:GOARCH = "\$\{\{ matrix\.goarch \}\}"/);
+  assert.match(agentBuild, /guanlan-agent\.exe/);
+
+  const x64Assets = stepBlock(desktop, "Add Windows hardware sensor probe and monitor assets (x64)");
+  assert.match(x64Assets, /if: matrix\.target == 'windows' && matrix\.arch == 'x64'/);
+  assert.match(x64Assets, /-r \$\{\{ matrix\.rid \}\}/);
+  assert.match(x64Assets, /Copy-Item -Path "agents\/windows-hardware" -Destination "release\/desktop-agent\/windows-hardware" -Recurse -Force/);
+  assert.match(x64Assets, /node scripts\/verify-windows-hardware-integrity\.mjs\n/);
+  assert.equal(x64Assets.includes("--arch arm64"), false);
+
+  const arm64Assets = stepBlock(desktop, "Add Windows ARM64 hardware sensor probe without x64 hardware assets");
+  assert.match(arm64Assets, /if: matrix\.target == 'windows' && matrix\.arch == 'arm64'/);
+  assert.match(arm64Assets, /-r \$\{\{ matrix\.rid \}\}/);
+  assert.equal(arm64Assets.includes('Copy-Item -Path "agents/windows-hardware"'), false);
+  assert.match(arm64Assets, /Test-Path -LiteralPath "release\/desktop-agent\/windows-hardware"/);
+  assert.match(arm64Assets, /node scripts\/verify-windows-hardware-integrity\.mjs --arch arm64 release\/desktop-agent/);
+
+  const smoke = stepBlock(desktop, "Electron package smoke test (Windows)");
+  assert.match(smoke, /if: matrix\.target == 'windows'/);
+  assert.match(smoke, /electron-builder --win dir --publish never "--config\.directories\.output=\$outputDir" --\$\{\{ matrix\.arch \}\}/);
+  assert.match(smoke, /\$unpacked = Join-Path \$outputDir "\$\{\{ matrix\.unpacked \}\}"/);
+  assert.match(smoke, /node scripts\/verify-electron-artifact-version\.mjs \$unpacked \$version/);
+  assert.match(smoke, /node scripts\/verify-windows-desktop-package\.mjs \$unpacked \$\{\{ matrix\.arch \}\}/);
+  assert.match(smoke, /if \("\$\{\{ matrix\.arch \}\}" -eq "x64"\)/);
+  assert.match(smoke, /node scripts\/verify-windows-hardware-integrity\.mjs --arch arm64 \$unpacked/);
+
+  assert.equal((desktop.match(/Copy-Item -Path "agents\/windows-hardware"/g) ?? []).length, 1);
+  assert.equal((desktop.match(/Get-AuthenticodeSignature/g) ?? []).length, 0);
+  assert.equal((desktop.match(/--arch arm64/g) ?? []).length, 2);
+});
+
+test("ci keeps stable job IDs wired to the unchanged gate profile", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const gate = jobBlock(ci, "gate");
+  assert.match(gate, /GATE_PROFILE: ci/);
+  assert.match(gate, /NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}/);
+  for (const job of ["scope", "verify", "go", "android", "windows-gui", "desktop", "web-visual", "electron-visual", "gate"]) {
+    assert.match(ci, new RegExp(`^  ${job}:\\n`, "m"), `missing ci job ${job}`);
+  }
+  for (const job of GATE_PROFILES.ci) {
+    assert.match(gate, new RegExp(`\\b${job}\\b`), `ci gate must account for ${job}`);
+  }
+  assert.equal(gate.includes("windows-11-arm"), false);
+
+  // The legacy WinUI bundle job stays x64-only; the unified Electron job owns ARM64.
+  const legacyWindowsGui = jobBlock(ci, "windows-gui");
+  assert.match(legacyWindowsGui, /runs-on: windows-latest/);
+  assert.equal(legacyWindowsGui.includes("windows-11-arm"), false);
+  assert.equal(legacyWindowsGui.includes("matrix."), false);
 });

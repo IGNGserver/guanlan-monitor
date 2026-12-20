@@ -1,14 +1,30 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 internal static class Program
 {
+    private const string Arm64UnsupportedMessage =
+        "Windows ARM64 不支持 x64 LibreHardwareMonitorLib/PawnIO 内核驱动；已降级跳过低级硬件传感器探测，标准系统/硬件指标由 Go 采集路径提供。";
+
     private static int Main(string[] args)
     {
+        // The bundled LibreHardwareMonitorLib.dll is PE x86-64 and upstream
+        // LibreHardwareMonitor ARM64 CPU/opcode support is unmerged (issue
+        // #1162 / PR #1945), so loading it in an ARM64 probe would throw
+        // BadImageFormatException or execute x86 opcodes. Degrade to an empty
+        // snapshot instead. OSArchitecture also covers an x64-emulated probe
+        // running on a Windows ARM64 host. x64 behavior is unchanged.
+        if (IsWindowsArm64())
+        {
+            Console.WriteLine(JsonSerializer.Serialize(DegradedArm64Result()));
+            return 0;
+        }
+
         var dllPath = ReadArgument(args, "--dll");
         if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath))
         {
@@ -28,6 +44,24 @@ internal static class Program
             return 1;
         }
     }
+
+    private static bool IsWindowsArm64() =>
+        OperatingSystem.IsWindows()
+        && (RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            || RuntimeInformation.OSArchitecture == Architecture.Arm64);
+
+    private static HardwareProbeResult DegradedArm64Result() => new()
+    {
+        Snapshots = [],
+        PawnIo = new PawnIoStatus
+        {
+            Available = false,
+            Installed = null,
+            Loaded = null,
+            Version = string.Empty,
+            Error = Arm64UnsupportedMessage
+        }
+    };
 
     private static HardwareProbeResult ReadSnapshots(string dllPath)
     {

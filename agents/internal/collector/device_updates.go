@@ -243,10 +243,12 @@ func selectDeviceRelease(source []deviceRelease, current, channel, goos, goarch 
 		}
 		version := strings.TrimPrefix(release.Tag, "v")
 		name := ""
-		if goos == "windows" && goarch == "amd64" {
-			name = "DeviceStateConsole-Windows-Setup-v" + version + ".exe"
-		}
-		if goos == "linux" && goarch == "amd64" {
+		switch {
+		case goos == "windows" && goarch == "amd64":
+			name = "DeviceStateConsole-Windows-Setup-v" + version + "-x64.exe"
+		case goos == "windows" && goarch == "arm64":
+			name = "DeviceStateConsole-Windows-Setup-v" + version + "-arm64.exe"
+		case goos == "linux" && goarch == "amd64":
 			name = "DeviceStateConsole-Linux-Install-v" + version + ".deb"
 		}
 		for _, asset := range release.Assets {

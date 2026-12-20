@@ -54,6 +54,26 @@ test("macOS installer selection matches architecture and refuses missing/unknown
   assert.equal(assetNameFor("macos-gui", "3.0.151", "i386"), null);
 });
 
+test("Windows installer selection requires an explicit x64/arm64 architecture and never guesses", () => {
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "x64"), "DeviceStateConsole-Windows-Setup-v3.0.185-x64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "amd64"), "DeviceStateConsole-Windows-Setup-v3.0.185-x64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm64"), "DeviceStateConsole-Windows-Setup-v3.0.185-arm64.exe");
+  // Legacy `/api/updates` callers may omit arch; refuse instead of guessing x64 or using the old un-suffixed name.
+  assert.equal(assetNameFor("windows-gui", "3.0.185"), null);
+  assert.equal(assetNameFor("windows-gui", "3.0.185", ""), null);
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "aarch64"), null);
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "i386"), null);
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm"), null);
+});
+
+test("Linux keeps its single x64 package for legacy callers but refuses explicit other architectures", () => {
+  assert.equal(assetNameFor("linux-gui", "3.0.185"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "x64"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "amd64"), "DeviceStateConsole-Linux-Install-v3.0.185.deb");
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "arm64"), null);
+  assert.equal(assetNameFor("linux-gui", "3.0.185", "i386"), null);
+});
+
 test("explicit unavailable metrics stay out of historical charts while observed zero remains", () => {
   const payload = stateWith({ metricQuality: { cpuUsage: { state: "direct" }, swapUsage: { state: "direct" }, memoryCommitted: { state: "not_applicable" }, gpuUsage: { state: "unavailable" } } }).latest;
   payload.cpuUsagePercent = 0;

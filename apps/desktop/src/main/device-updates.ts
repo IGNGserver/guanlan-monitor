@@ -52,8 +52,24 @@ export function compareVersions(left: string, right: string): number | null {
   }
   return 0;
 }
+function normalizeArch(arch: string): "x64" | "arm64" | null {
+  if (arch === "x64" || arch === "amd64") return "x64";
+  if (arch === "arm64") return "arm64";
+  return null;
+}
+/**
+ * Exact delivery unit per platform, version and running architecture.
+ * Windows installers carry an explicit `-x64` / `-arm64` suffix; Electron reports
+ * `process.arch` as `x64` or `arm64`, and `amd64` is accepted as the Go spelling.
+ * Unknown architectures (including `aarch64` and empty values) return null: never
+ * fall back to the other architecture or to the historical un-suffixed Windows name.
+ * Linux remains the single x64 `.deb`; macOS already required an explicit arch.
+ */
 export function assetName(platform: UpdatePlatform, version: string, arch: string): string | null {
-  if (platform === "windows-gui" && arch === "x64") return `DeviceStateConsole-Windows-Setup-v${version}.exe`;
+  if (platform === "windows-gui") {
+    const architecture = normalizeArch(arch);
+    return architecture ? `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe` : null;
+  }
   if (platform === "linux-gui" && arch === "x64") return `DeviceStateConsole-Linux-Install-v${version}.deb`;
   if (platform === "macos-gui" && ["arm64", "x64"].includes(arch)) return `DeviceStateConsole-macOS-${arch}-Install-v${version}.pkg`;
   return null;
