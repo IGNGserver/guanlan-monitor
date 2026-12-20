@@ -1,78 +1,99 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {
-	};
-	objectVersion = 56;
+	classes = {};
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		110100012C60000100000001 /* DeviceStateConsoleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000002 /* DeviceStateConsoleApp.swift */; };
-		110100012C60000100000003 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000004 /* Models.swift */; };
-		110100012C60000100000005 /* ApiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000006 /* ApiClient.swift */; };
-		110100012C60000100000007 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000008 /* AppViewModel.swift */; };
-		110100012C60000100000009 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C6000010000000A /* AppRootView.swift */; };
-		110100012C6000010000000B /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C6000010000000C /* LoginView.swift */; };
-		110100012C6000010000000D /* DeviceListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C6000010000000E /* DeviceListView.swift */; };
-		110100012C6000010000000F /* DeviceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000010 /* DeviceDetailView.swift */; };
-		110100012C60000100000011 /* BlockSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000012 /* BlockSheetView.swift */; };
-		110100012C60000100000013 /* TrafficView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000014 /* TrafficView.swift */; };
-		110100012C60000100000015 /* MiniLineChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000016 /* MiniLineChartView.swift */; };
-		110100012C60000100000017 /* MetricConfigSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110100012C60000100000018 /* MetricConfigSheet.swift */; };
+		675F24A096D35F933D3122F0 /* GuanlanWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = FCD4C2CA6573DD611938DFBC /* GuanlanWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		4F1F6B8FF3E26A8163FCF97B /* Proxy */ = {isa = PBXContainerItemProxy; containerPortal = 110100012C60000000000100 /* root */; proxyType = 1; remoteGlobalIDString = 7687C45AB93D0949262D98B0; remoteInfo = GuanlanWidgets; };
+		2EE6CB0B9A2C8800FCC3A51C /* Proxy */ = {isa = PBXContainerItemProxy; containerPortal = 110100012C60000000000100 /* root */; proxyType = 1; remoteGlobalIDString = 110100012C60000000000010; remoteInfo = DeviceStateConsole; };
+		653249A13477EB7A5CBF18F9 /* Proxy */ = {isa = PBXContainerItemProxy; containerPortal = 110100012C60000000000100 /* root */; proxyType = 1; remoteGlobalIDString = 110100012C60000000000010; remoteInfo = DeviceStateConsole; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		BE489A7AE058B482CE15F25D /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				675F24A096D35F933D3122F0 /* GuanlanWidgets.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		3BC782779253E851D0E22CC5 /* Project.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Project.xcconfig; sourceTree = "<group>"; };
+		09094415E5933FAC7B6FD465 /* App.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = App.plist; sourceTree = "<group>"; };
+		C2B45B7633AC5FB9B4DCC4C6 /* Widget.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Widget.plist; sourceTree = "<group>"; };
+		3FCB7809F6EB9AB9D5E1FA99 /* Shared.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Shared.entitlements; sourceTree = "<group>"; };
+		A727374CEA13A662A362B8D6 /* Guanlan.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = Guanlan.xctestplan; sourceTree = "<group>"; };
 		110100012C60000100000000 /* DeviceStateConsole.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DeviceStateConsole.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		110100012C60000100000002 /* DeviceStateConsoleApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStateConsoleApp.swift; sourceTree = "<group>"; };
-		110100012C60000100000004 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
-		110100012C60000100000006 /* ApiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApiClient.swift; sourceTree = "<group>"; };
-		110100012C60000100000008 /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
-		110100012C6000010000000A /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/AppRootView.swift; sourceTree = "<group>"; };
-		110100012C6000010000000C /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/LoginView.swift; sourceTree = "<group>"; };
-		110100012C6000010000000E /* DeviceListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/DeviceListView.swift; sourceTree = "<group>"; };
-		110100012C60000100000010 /* DeviceDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/DeviceDetailView.swift; sourceTree = "<group>"; };
-		110100012C60000100000012 /* BlockSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/BlockSheetView.swift; sourceTree = "<group>"; };
-		110100012C60000100000014 /* TrafficView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/TrafficView.swift; sourceTree = "<group>"; };
-		110100012C60000100000016 /* MiniLineChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Components/MiniLineChartView.swift; sourceTree = "<group>"; };
-		110100012C60000100000018 /* MetricConfigSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views/Components/MetricConfigSheet.swift; sourceTree = "<group>"; };
-		110100012C60000100000019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		2183B95FEF6A8D1BFD9CAC86 /* GuanlanAppOnly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GuanlanAppOnly.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FCD4C2CA6573DD611938DFBC /* GuanlanWidgets.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.appex; includeInIndex = 0; path = GuanlanWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		352048B16013020C37CD157C /* GuanlanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.xctest; includeInIndex = 0; path = GuanlanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		375C987965C60E8FE5940B91 /* GuanlanUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.xctest; includeInIndex = 0; path = GuanlanUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		83F0404929346BF056F2D1C0 /* DeviceStateConsole */ = {isa = PBXFileSystemSynchronizedRootGroup; path = DeviceStateConsole; sourceTree = "<group>"; };
+		E663154D12F2A3551FAF42FD /* GuanlanWidgetShared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = GuanlanWidgetShared; sourceTree = "<group>"; };
+		B8C772641DD25925D10072EE /* GuanlanWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = GuanlanWidgets; sourceTree = "<group>"; };
+		BE92A25DF74264B31B93B565 /* GuanlanTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = GuanlanTests; sourceTree = "<group>"; };
+		271D4A169F57CE65AAE142E1 /* GuanlanUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = GuanlanUITests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AD473B396C1743501B54549D /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		B139199371FFD427E5019010 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		BF6BC3628F8D776AACE359DE /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		F6EE6A8BBBCC36E5C3B68C06 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5AA2CB97EBB3F250E480C9A9 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
-		110100012C60000000000001 = {
-			isa = PBXGroup;
-			children = (
-				110100012C60000000000002 /* DeviceStateConsole */,
-				110100012C60000000000003 /* Products */,
-			);
-			sourceTree = "<group>";
-		};
-		110100012C60000000000002 /* DeviceStateConsole */ = {
-			isa = PBXGroup;
-			children = (
-				110100012C60000100000002 /* DeviceStateConsoleApp.swift */,
-				110100012C60000100000004 /* Models.swift */,
-				110100012C60000100000006 /* ApiClient.swift */,
-				110100012C60000100000008 /* AppViewModel.swift */,
-				110100012C6000010000000A /* AppRootView.swift */,
-				110100012C6000010000000C /* LoginView.swift */,
-				110100012C6000010000000E /* DeviceListView.swift */,
-				110100012C60000100000010 /* DeviceDetailView.swift */,
-				110100012C60000100000012 /* BlockSheetView.swift */,
-				110100012C60000100000014 /* TrafficView.swift */,
-				110100012C60000100000016 /* MiniLineChartView.swift */,
-				110100012C60000100000018 /* MetricConfigSheet.swift */,
-				110100012C60000100000019 /* Info.plist */,
-			);
-			path = DeviceStateConsole;
-			sourceTree = "<group>";
-		};
-		110100012C60000000000003 /* Products */ = {
+		FE0A091FDBFB3E9C31B7A1BD /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				110100012C60000100000000 /* DeviceStateConsole.app */,
+				2183B95FEF6A8D1BFD9CAC86 /* GuanlanAppOnly.app */,
+				FCD4C2CA6573DD611938DFBC /* GuanlanWidgets.appex */,
+				352048B16013020C37CD157C /* GuanlanTests.xctest */,
+				375C987965C60E8FE5940B91 /* GuanlanUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		8851142DA56FD885CE668A16 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				3BC782779253E851D0E22CC5 /* Project.xcconfig */,
+				09094415E5933FAC7B6FD465 /* App.plist */,
+				C2B45B7633AC5FB9B4DCC4C6 /* Widget.plist */,
+				3FCB7809F6EB9AB9D5E1FA99 /* Shared.entitlements */,
+				A727374CEA13A662A362B8D6 /* Guanlan.xctestplan */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		110100012C60000000000001 /* main */ = {
+			isa = PBXGroup;
+			children = (
+				83F0404929346BF056F2D1C0 /* DeviceStateConsole */,
+				E663154D12F2A3551FAF42FD /* GuanlanWidgetShared */,
+				B8C772641DD25925D10072EE /* GuanlanWidgets */,
+				BE92A25DF74264B31B93B565 /* GuanlanTests */,
+				271D4A169F57CE65AAE142E1 /* GuanlanUITests */,
+				8851142DA56FD885CE668A16 /* Config */,
+				FE0A091FDBFB3E9C31B7A1BD /* Products */,
+			);
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -80,185 +101,341 @@
 /* Begin PBXNativeTarget section */
 		110100012C60000000000010 /* DeviceStateConsole */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 110100012C60000000000020 /* Build configuration list for PBXNativeTarget "DeviceStateConsole" */;
+			buildConfigurationList = 2442974E66BBEE813D8B8CF9 /* Config */;
 			buildPhases = (
-				110100012C60000000000030 /* Sources */,
+				E0D7A905AA21E5F873157737 /* Sources */,
+				AD473B396C1743501B54549D /* Frameworks */,
+				A436793EB791122F425D97D8 /* Resources */,
+				BE489A7AE058B482CE15F25D /* Embed App Extensions */,
 			);
-			buildRules = (
-			);
+			buildRules = ();
 			dependencies = (
+				821DF01E4D8B5291ED339242 /* Dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				83F0404929346BF056F2D1C0 /* DeviceStateConsole */,
+				E663154D12F2A3551FAF42FD /* GuanlanWidgetShared */,
 			);
 			name = DeviceStateConsole;
 			productName = DeviceStateConsole;
 			productReference = 110100012C60000100000000 /* DeviceStateConsole.app */;
 			productType = "com.apple.product-type.application";
 		};
+		071017DB1D097107A309FFFA /* GuanlanAppOnly */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BDDCA5D4FD39B5B8C712B59A /* Config */;
+			buildPhases = (
+				18B9A4950477F5F2E7B6DF84 /* Sources */,
+				B139199371FFD427E5019010 /* Frameworks */,
+				1D823596E10DD854353FE679 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				83F0404929346BF056F2D1C0 /* DeviceStateConsole */,
+				E663154D12F2A3551FAF42FD /* GuanlanWidgetShared */,
+			);
+			name = GuanlanAppOnly;
+			productName = GuanlanAppOnly;
+			productReference = 2183B95FEF6A8D1BFD9CAC86 /* GuanlanAppOnly.app */;
+			productType = "com.apple.product-type.application";
+		};
+		7687C45AB93D0949262D98B0 /* GuanlanWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FD7B663A5F4BBC282305F735 /* Config */;
+			buildPhases = (
+				974D5A1C78DC49A7325664EB /* Sources */,
+				BF6BC3628F8D776AACE359DE /* Frameworks */,
+				69394C0F1A841CC19B3D7A82 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				E663154D12F2A3551FAF42FD /* GuanlanWidgetShared */,
+				B8C772641DD25925D10072EE /* GuanlanWidgets */,
+			);
+			name = GuanlanWidgets;
+			productName = GuanlanWidgets;
+			productReference = FCD4C2CA6573DD611938DFBC /* GuanlanWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		72F1E5CAF097E5475AF9559D /* GuanlanTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 517BC3B61560CA6C5692C248 /* Config */;
+			buildPhases = (
+				BBE8E27F6E58E8B2BBDDDAAF /* Sources */,
+				F6EE6A8BBBCC36E5C3B68C06 /* Frameworks */,
+				0012AEA4F2B63166443D14C7 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				838A4FECF443FCC1F253B580 /* Dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				BE92A25DF74264B31B93B565 /* GuanlanTests */,
+			);
+			name = GuanlanTests;
+			productName = GuanlanTests;
+			productReference = 352048B16013020C37CD157C /* GuanlanTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		B12A36E65CCF1A02C99E99AE /* GuanlanUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E639C9E5D9B469B7A32513DC /* Config */;
+			buildPhases = (
+				10BF6A800F79FFA2116340EF /* Sources */,
+				5AA2CB97EBB3F250E480C9A9 /* Frameworks */,
+				A053DA5FDE341F6F72FB09DC /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				7EB790E5163B11A249B4B3C1 /* Dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				271D4A169F57CE65AAE142E1 /* GuanlanUITests */,
+			);
+			name = GuanlanUITests;
+			productName = GuanlanUITests;
+			productReference = 375C987965C60E8FE5940B91 /* GuanlanUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		110100012C60000000000100 /* Project object */ = {
+		110100012C60000000000100 /* root */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 1540;
-				LastUpgradeCheck = 1540;
-
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					72F1E5CAF097E5475AF9559D = {TestTargetID = 110100012C60000000000010; };
+					B12A36E65CCF1A02C99E99AE = {TestTargetID = 110100012C60000000000010; };
+				};
 			};
-			buildConfigurationList = 110100012C60000000000200 /* Build configuration list for PBXProject "DeviceStateConsole" */;
-			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = zh_CN;
+			buildConfigurationList = 75837D3FB3ADFD63B6770BC5 /* Config */;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (
-				en,
-				Base,
-				zh_CN,
-			);
-			mainGroup = 110100012C60000000000001;
-			productRefGroup = 110100012C60000000000003 /* Products */;
+			knownRegions = (en, Base, "zh-Hans", );
+			mainGroup = 110100012C60000000000001 /* main */;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = FE0A091FDBFB3E9C31B7A1BD /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				110100012C60000000000010 /* DeviceStateConsole */,
+				071017DB1D097107A309FFFA /* GuanlanAppOnly */,
+				7687C45AB93D0949262D98B0 /* GuanlanWidgets */,
+				72F1E5CAF097E5475AF9559D /* GuanlanTests */,
+				B12A36E65CCF1A02C99E99AE /* GuanlanUITests */,
 			);
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		A436793EB791122F425D97D8 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		1D823596E10DD854353FE679 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		69394C0F1A841CC19B3D7A82 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		0012AEA4F2B63166443D14C7 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A053DA5FDE341F6F72FB09DC /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
-		110100012C60000000000030 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				110100012C60000100000001 /* DeviceStateConsoleApp.swift in Sources */,
-				110100012C60000100000003 /* Models.swift in Sources */,
-				110100012C60000100000005 /* ApiClient.swift in Sources */,
-				110100012C60000100000007 /* AppViewModel.swift in Sources */,
-				110100012C60000100000009 /* AppRootView.swift in Sources */,
-				110100012C6000010000000B /* LoginView.swift in Sources */,
-				110100012C6000010000000D /* DeviceListView.swift in Sources */,
-				110100012C6000010000000F /* DeviceDetailView.swift in Sources */,
-				110100012C60000100000011 /* BlockSheetView.swift in Sources */,
-				110100012C60000100000013 /* TrafficView.swift in Sources */,
-				110100012C60000100000015 /* MiniLineChartView.swift in Sources */,
-				110100012C60000100000017 /* MetricConfigSheet.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
+		E0D7A905AA21E5F873157737 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		18B9A4950477F5F2E7B6DF84 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		974D5A1C78DC49A7325664EB /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		BBE8E27F6E58E8B2BBDDDAAF /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		10BF6A800F79FFA2116340EF /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		821DF01E4D8B5291ED339242 /* Dependency */ = {isa = PBXTargetDependency; target = 7687C45AB93D0949262D98B0 /* GuanlanWidgets */; targetProxy = 4F1F6B8FF3E26A8163FCF97B /* Proxy */; };
+		838A4FECF443FCC1F253B580 /* Dependency */ = {isa = PBXTargetDependency; target = 110100012C60000000000010 /* DeviceStateConsole */; targetProxy = 2EE6CB0B9A2C8800FCC3A51C /* Proxy */; };
+		7EB790E5163B11A249B4B3C1 /* Dependency */ = {isa = PBXTargetDependency; target = 110100012C60000000000010 /* DeviceStateConsole */; targetProxy = 653249A13477EB7A5CBF18F9 /* Proxy */; };
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
-		110100012C60000000000210 /* Debug */ = {
+		44EEF0B9B15E6090B4ACEF6F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
-				CURRENT_PROJECT_VERSION = 1;
-				DSC_RELEASE_CHANNEL = test;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = DeviceStateConsole/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.68;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dsc.ios;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				"INFOPLIST_FILE[sdk=iphonesimulator*]" = Config/Simulator.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Shared.entitlements;
+				INFOPLIST_FILE = Config/App.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE)";
 			};
 			name = Debug;
 		};
-		110100012C60000000000211 /* Release */ = {
+		E7B91F68BE2B68157676EFB8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
-				CURRENT_PROJECT_VERSION = 1;
-				DSC_RELEASE_CHANNEL = test;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = DeviceStateConsole/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.68;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dsc.ios;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Shared.entitlements;
+				INFOPLIST_FILE = Config/App.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE)";
 			};
 			name = Release;
 		};
-		110100012C60000000000201 /* Debug */ = {
+		5F0457A7C3A7525AF33EFC91 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = dwarf;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Config/AppOnly.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) APP_ONLY";
+			};
+			name = Debug;
+		};
+		E80DE8B6A93B06DD734E7EBC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Config/AppOnly.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) APP_ONLY";
+			};
+			name = Release;
+		};
+		461089A2F7BA4398B3FA823E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Shared.entitlements;
+				INFOPLIST_FILE = Config/Widget.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).widgets";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		75872E082C755BC730CE59BC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Shared.entitlements;
+				INFOPLIST_FILE = Config/Widget.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).widgets";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		F2A4A210D2EAD505A202DD86 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).tests";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DeviceStateConsole.app/DeviceStateConsole";
+			};
+			name = Debug;
+		};
+		CE647EA11545382C40805946 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).tests";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DeviceStateConsole.app/DeviceStateConsole";
+			};
+			name = Release;
+		};
+		0420217DBCA9337CE98C0F81 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).uitests";
+				TEST_TARGET_NAME = DeviceStateConsole;
+			};
+			name = Debug;
+		};
+		19C2DEF8459D497065C269E3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "$(GUANLAN_BUNDLE).uitests";
+				TEST_TARGET_NAME = DeviceStateConsole;
+			};
+			name = Release;
+		};
+		7DBC97B0FE196449997E320B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3BC782779253E851D0E22CC5 /* Project.xcconfig */;
+			buildSettings = {
 				ENABLE_TESTABILITY = YES;
-				GCC_DYNAMIC_NO_PIC = NO;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"DEBUG=1",
-					"$(inherited)",
-				);
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;
 		};
-		110100012C60000000000202 /* Release */ = {
+		261FD7061D96464F2CD72EF0 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3BC782779253E851D0E22CC5 /* Project.xcconfig */;
 			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_IDENTITY = "";
-				COPY_PHASE_STRIP = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_NS_ASSERTIONS = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MTL_FAST_MATH = YES;
-				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		110100012C60000000000200 /* Build configuration list for PBXProject "DeviceStateConsole" */ = {
+		2442974E66BBEE813D8B8CF9 /* Config */ = {
 			isa = XCConfigurationList;
+			buildConfigurations = (
+				44EEF0B9B15E6090B4ACEF6F /* Debug */,
+				E7B91F68BE2B68157676EFB8 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
-			buildConfigurations = (
-				110100012C60000000000201 /* Debug */,
-				110100012C60000000000202 /* Release */,
-			);
 		};
-		110100012C60000000000020 /* Build configuration list for PBXNativeTarget "DeviceStateConsole" */ = {
+		BDDCA5D4FD39B5B8C712B59A /* Config */ = {
 			isa = XCConfigurationList;
+			buildConfigurations = (
+				5F0457A7C3A7525AF33EFC91 /* Debug */,
+				E80DE8B6A93B06DD734E7EBC /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+		FD7B663A5F4BBC282305F735 /* Config */ = {
+			isa = XCConfigurationList;
 			buildConfigurations = (
-				110100012C60000000000210 /* Debug */,
-				110100012C60000000000211 /* Release */,
+				461089A2F7BA4398B3FA823E /* Debug */,
+				75872E082C755BC730CE59BC /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		517BC3B61560CA6C5692C248 /* Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F2A4A210D2EAD505A202DD86 /* Debug */,
+				CE647EA11545382C40805946 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E639C9E5D9B469B7A32513DC /* Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0420217DBCA9337CE98C0F81 /* Debug */,
+				19C2DEF8459D497065C269E3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		75837D3FB3ADFD63B6770BC5 /* Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7DBC97B0FE196449997E320B /* Debug */,
+				261FD7061D96464F2CD72EF0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 110100012C60000000000100 /* Project object */;
+	rootObject = 110100012C60000000000100 /* root */;
 }
