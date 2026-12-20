@@ -1,10 +1,17 @@
 import SwiftUI
 
+// TableColumn needs a nonoptional Comparable sort key. Missing readings
+// sort below zero and keep their unavailable label in the displayed cells.
+private extension LiveProcess {
+    var cpuOrder: Double { cpuPercent ?? -.infinity }
+    var memoryOrder: Double { memoryBytes ?? -.infinity }
+}
+
 struct ProcessList: View {
     let processes: LiveProcesses
     let wide: Bool
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var sort = [KeyPathComparator(\LiveProcess.cpuPercent, order: .reverse)]
+    @State private var sort = [KeyPathComparator(\LiveProcess.cpuOrder, order: .reverse)]
     @State private var selection: String?
 
     var body: some View {
@@ -14,8 +21,8 @@ struct ProcessList: View {
                 Table(ordered, selection: $selection, sortOrder: $sort) {
                     TableColumn(tr("Name"), value: \.name)
                     TableColumn("PID", value: \.pid) { Text($0.pid.formatted()) }.width(68)
-                    TableColumn("CPU", value: \.cpuPercent) { Text(ReadingUnit.percent.format($0.cpuPercent)) }
-                    TableColumn("RSS", value: \.memoryBytes) { Text(ReadingUnit.bytes.format($0.memoryBytes)) }
+                    TableColumn("CPU", value: \.cpuOrder) { Text(ReadingUnit.percent.format($0.cpuPercent)) }
+                    TableColumn("RSS", value: \.memoryOrder) { Text(ReadingUnit.bytes.format($0.memoryBytes)) }
                 }
                 .frame(minHeight: 320)
                 if let item = ordered.first(where: { $0.id == selection }) { details(item) }
