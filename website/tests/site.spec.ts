@@ -170,13 +170,14 @@ test.describe('减少动态', () => {
 test.describe('子页面', () => {
   test.beforeEach(({ page }) => withoutWebGL(page));
 
-  test('下载页：每个资产都有直链与 .sha256', async ({ page }) => {
+  test('下载页：每个资产都有直链且无 .sha256 边车链接', async ({ page }) => {
     await page.goto('/download/');
     await expect(page.getByRole('heading', { level: 1, name: '下载观澜' })).toBeVisible();
     const assets = page.locator('.asset');
     await expect(assets).toHaveCount(5);
     const links = await page.locator('.asset__act a').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
-    expect(links.filter((l) => l.endsWith('.sha256'))).toHaveLength(5);
+    expect(links).toHaveLength(5);
+    expect(links.filter((l) => l.endsWith('.sha256'))).toHaveLength(0);
     for (const l of links) expect(l).toMatch(/^https:\/\/github\.com\/IGNGserver\/guanlan-monitor\/releases\//);
   });
 

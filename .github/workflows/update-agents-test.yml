@@ -45,6 +45,7 @@ jobs:
       - name: Download and verify published Agent package
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
           ROLLBACK_VERSIONS: ${{ inputs.rollback_versions }}
         run: |
@@ -53,7 +54,7 @@ jobs:
             echo "Agent update requires a fixed semantic version." >&2
             exit 1
           }
-          for command in curl sha256sum dpkg-deb; do
+          for command in curl gh sha256sum dpkg-deb; do
             command -v "$command" >/dev/null 2>&1 || {
               echo "$command is required on the staging runner." >&2
               exit 1
@@ -62,29 +63,38 @@ jobs:
           stage_dir="$GITHUB_WORKSPACE/release"
           mkdir -p "$stage_dir"
 
-          verify_asset_checksum() {
-            local file="$1"
-            local manifest="$2"
-            local expected actual
-            expected="$(awk 'NR == 1 { print $1 }' "$manifest")"
+          resolve_and_verify_asset() {
+            local version="$1"
+            local asset="$2"
+            local dest_dir="$3"
+            local base_url="https://github.com/IGNGserver/guanlan-monitor/releases/download/v${version}"
+            local digest expected actual
+            digest="$(gh api "repos/IGNGserver/guanlan-monitor/releases/tags/v${version}" \
+              --jq ".assets[] | select(.name == \"${asset}\") | .digest // empty" 2>/dev/null || true)"
+            if [[ "$digest" =~ ^sha256:([[:xdigit:]]{64})$ ]]; then
+              expected="${BASH_REMATCH[1],,}"
+              printf '%s  %s\n' "$expected" "$asset" > "$dest_dir/$asset.sha256"
+            else
+              # Fallback to legacy .sha256 sidecar for older releases without GitHub asset.digest.
+              curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 180 \
+                "$base_url/$asset.sha256" -o "$dest_dir/$asset.sha256"
+              expected="$(awk 'NR == 1 { print tolower($1) }' "$dest_dir/$asset.sha256")"
+            fi
             [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || {
-              echo "The checksum manifest is invalid: $manifest" >&2
+              echo "The checksum for ${asset} (v${version}) is invalid." >&2
               exit 1
             }
-            actual="$(sha256sum "$file" | awk '{ print $1 }')"
+            curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 300 \
+              "$base_url/$asset" -o "$dest_dir/$asset"
+            actual="$(sha256sum "$dest_dir/$asset" | awk '{ print tolower($1) }')"
             [[ "$actual" == "$expected" ]] || {
-              echo "The checksum does not match its manifest: $file" >&2
+              echo "The checksum does not match for ${asset} (v${version})." >&2
               exit 1
             }
           }
 
           asset="DeviceStateConsole-Linux-Install-v${REQUESTED_VERSION}.deb"
-          base_url="https://github.com/IGNGserver/guanlan-monitor/releases/download/v${REQUESTED_VERSION}"
-          curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 180 \
-            "$base_url/$asset.sha256" -o "$stage_dir/$asset.sha256"
-          curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 300 \
-            "$base_url/$asset" -o "$stage_dir/$asset"
-          verify_asset_checksum "$stage_dir/$asset" "$stage_dir/$asset.sha256"
+          resolve_and_verify_asset "$REQUESTED_VERSION" "$asset" "$stage_dir"
           echo "The Linux package SHA-256 checksum is verified."
           [[ "$(dpkg-deb -f "$stage_dir/$asset" Version)" == "$REQUESTED_VERSION" ]] || {
             echo "The Debian package version does not match the requested release." >&2
@@ -104,15 +114,20 @@ jobs:
             echo "The Linux package does not contain the Guanlan Agent CLI." >&2
             exit 1
           }
-          expected="$REQUESTED_VERSION (test)"
-          [[ "$("$agent_binary" version)" == "$expected" ]] || {
-            echo "The package collector version or channel does not match the requested test release." >&2
-            exit 1
-          }
-          [[ "$("$agent_cli" version)" == "$expected" ]] || {
-            echo "The package Agent CLI version or channel does not match the requested test release." >&2
-            exit 1
-          }
+          case "$("$agent_binary" version)" in
+            "$REQUESTED_VERSION (test)"|"$REQUESTED_VERSION (stable)") ;;
+            *)
+              echo "The package collector version or channel does not match v${REQUESTED_VERSION}." >&2
+              exit 1
+              ;;
+          esac
+          case "$("$agent_cli" version)" in
+            "$REQUESTED_VERSION (test)"|"$REQUESTED_VERSION (stable)") ;;
+            *)
+              echo "The package Agent CLI version or channel does not match v${REQUESTED_VERSION}." >&2
+              exit 1
+              ;;
+          esac
           install -m 0755 "$agent_binary" "$stage_dir/device-state-console-agent"
           install -m 0644 deploy/update-test-agents.sh "$stage_dir/update-test-agents.sh"
 
@@ -128,12 +143,7 @@ jobs:
               exit 1
             }
             rollback_asset="DeviceStateConsole-Linux-Install-v${rollback_version}.deb"
-            rollback_url="https://github.com/IGNGserver/guanlan-monitor/releases/download/v${rollback_version}"
-            curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 180 \
-              "$rollback_url/$rollback_asset.sha256" -o "$rollback_dir/$rollback_asset.sha256"
-            curl -4 -fL --retry 8 --retry-all-errors --connect-timeout 20 --max-time 300 \
-              "$rollback_url/$rollback_asset" -o "$rollback_dir/$rollback_asset"
-            verify_asset_checksum "$rollback_dir/$rollback_asset" "$rollback_dir/$rollback_asset.sha256"
+            resolve_and_verify_asset "$rollback_version" "$rollback_asset" "$rollback_dir"
             [[ "$(dpkg-deb -f "$rollback_dir/$rollback_asset" Version)" == "$rollback_version" ]] || {
               echo "The rollback Debian package version does not match $rollback_version." >&2
               exit 1
