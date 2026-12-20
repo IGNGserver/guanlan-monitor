@@ -5,7 +5,7 @@ version=$(tr -d '[:space:]' < VERSION)
 scratch="${RUNNER_TEMP:-${BUILD_SCRATCH_ROOT:-$HOME/.build}/guanlan/ios}"
 mkdir -p "$scratch" dist-ios
 
-for target in DeviceStateConsole GuanlanAppOnly; do
+for target in DeviceStateConsole; do
   work=$(mktemp -d "$scratch/guanlan-archive.XXXXXXXX")
   archive="$work/$target.xcarchive"
   xcodebuild -quiet -project ios/DeviceStateConsole.xcodeproj \
@@ -17,7 +17,6 @@ for target in DeviceStateConsole GuanlanAppOnly; do
   app="$work/Payload/$target.app"
   ditto "$archive/Products/Applications/$target.app" "$app"
   variant=""
-  if [[ "$target" == "GuanlanAppOnly" ]]; then variant="-app-only"; fi
   ipa="$PWD/dist-ios/guanlan-ios-v$version$variant.ipa"
   (cd "$work" && ditto -c -k --norsrc --keepParent Payload "$ipa")
   unzip -tq "$ipa"

@@ -203,7 +203,8 @@ test("release publish validation enforces clean installable asset set with iOS I
     ["guanlan-windows-setup-v*-arm64.exe", 1],
     ["guanlan-linux-v*.deb", 1],
     ["guanlan-android-v*.apk", 1],
-    ["guanlan-ios-v*.ipa", 2],
+    ["*-app-only*", 0],
+    ["guanlan-ios-v*.ipa", 1],
   ]) {
     assert.ok(
       validate.includes(`-name '${asset}' | wc -l)" -eq ${count}`),
@@ -211,8 +212,8 @@ test("release publish validation enforces clean installable asset set with iOS I
     );
   }
   assert.ok(validate.includes('-name "guanlan-ios-v${version}.ipa" | wc -l)" -eq 1'));
-  assert.ok(validate.includes('-name "guanlan-ios-v${version}-app-only.ipa" | wc -l)" -eq 1'));
-  assert.ok(validate.includes('test "$(find release-assets -type f | wc -l)" -eq 6'));
+  assert.equal(validate.includes("app-only.ipa"), false);
+  assert.ok(validate.includes('test "$(find release-assets -type f | wc -l)" -eq 5'));
   assert.match(yaml, /contains\(github\.ref_name, '-'\) && 'test' \|\| 'stable'/);
 });
 

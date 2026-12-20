@@ -4,7 +4,7 @@
  *   docs/TRUSTED_REALTIME_MONITORING.md（实时查看与凭据恢复）、
  *   docs/EXTERNAL_DATABASE.md（外部 MySQL / Redis）、docs/CLIENT_UPDATES.md（静态源更新）、
  *   .github/release-notes/v3.*.md。改文案前先核对产品仓库，不得编造未发布能力。
- * 最近一次核对：2026-12-20，产品 VERSION = 3.0.187（正式版 v3.0.187）。
+ * 最近一次核对：2026-12-20，产品 VERSION = 3.0.188（正式版 v3.0.188）。
  */
 
 export const REPO = 'IGNGserver/guanlan-monitor';
@@ -28,7 +28,7 @@ export const SUMMARY =
 
 // ------------------------------------------------------------------ 发布资产
 
-export type AssetKey = 'winSetup' | 'deb' | 'apk' | 'ios' | 'iosAppOnly';
+export type AssetKey = 'winSetup' | 'deb' | 'apk' | 'ios';
 
 export interface AssetSpec {
   key: AssetKey;
@@ -77,17 +77,10 @@ export const ASSETS: AssetSpec[] = [
   {
     key: 'ios',
     platform: 'iOS',
-    label: '完整版（IPA）',
+    label: 'IPA（含小组件扩展）',
     pattern: /^(?:guanlan-ios-v[\d.]+\.ipa|Guanlan-iOS-[\d.]+-unsigned\.ipa)$/,
-    note: '适用于 iOS / iPadOS（含小组件扩展），未签名，需通过自签或侧载工具安装。',
+    note: '适用于 iOS / iPadOS（包含主屏幕小组件扩展），通过自签或侧载工具安装。',
     primary: true,
-  },
-  {
-    key: 'iosAppOnly',
-    platform: 'iOS',
-    label: '精简版（IPA）',
-    pattern: /^(?:guanlan-ios-v[\d.]+-app-only\.ipa|Guanlan-iOS-[\d.]+-app-only-unsigned\.ipa)$/,
-    note: '仅含主应用（不含小组件扩展），适合受免费签名 App ID 数量限制的侧载环境。',
   },
 ];
 
@@ -113,13 +106,12 @@ const dl = (tag: string, name: string) => `${REPO_URL}/releases/download/${tag}/
  * 在线构建由 pickRelease 按 ASSETS 规则选取最新发布，同时兼容历史无后缀与新 `-x64` 命名。
  */
 export const FALLBACK_RELEASE: ReleaseInfo = (() => {
-  const tag = 'v3.0.187';
+  const tag = 'v3.0.188';
   const sizes: Record<AssetKey, [string, number]> = {
-    winSetup: ['DeviceStateConsole-Windows-Setup-v3.0.187-x64.exe', 112782170],
-    deb: ['DeviceStateConsole-Linux-Install-v3.0.187.deb', 99608176],
-    apk: ['DeviceStateConsole-Android-v3.0.187.apk', 9567266],
-    ios: ['Guanlan-iOS-3.0.187-unsigned.ipa', 3293924],
-    iosAppOnly: ['Guanlan-iOS-3.0.187-app-only-unsigned.ipa', 3155759],
+    winSetup: ['guanlan-windows-setup-v3.0.188-x64.exe', 112788929],
+    deb: ['guanlan-linux-v3.0.188.deb', 99607680],
+    apk: ['guanlan-android-v3.0.188.apk', 9567266],
+    ios: ['guanlan-ios-v3.0.188.ipa', 3293924],
   };
   const assets: ReleaseInfo['assets'] = {};
   for (const [key, [name, size]] of Object.entries(sizes) as [AssetKey, [string, number]][]) {
@@ -128,7 +120,7 @@ export const FALLBACK_RELEASE: ReleaseInfo = (() => {
   return {
     tag,
     url: `${REPO_URL}/releases/tag/${tag}`,
-    publishedAt: '2026-12-20T12:31:49Z',
+    publishedAt: '2026-12-20T13:03:23Z',
     prerelease: false,
     assets,
   };

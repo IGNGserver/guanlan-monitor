@@ -28,7 +28,7 @@ const platforms = [
   {
     id: 'ios',
     name: 'iOS / iPadOS',
-    intro: '提供完整版（含主屏幕小组件扩展）与精简版（仅主应用）两个无签名 .ipa 包，需通过 AltStore、Sideloadly 等自签/侧载工具安装。受限于免费 Apple ID 签名配额时可选精简版；安装后填写与桌面端相同的中枢地址和访问密钥即可连接。',
+    intro: '提供包含主屏幕小组件扩展的统一 .ipa 安装包，可通过 AltStore、Sideloadly 等自签或侧载工具安装。安装后填写与桌面端相同的中枢地址和访问密钥即可连接。',
   },
 ] as const;
 const byPlatform = (p: string) => ASSETS.filter((a) => a.platform.toLowerCase() === p);

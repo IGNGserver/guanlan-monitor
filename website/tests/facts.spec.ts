@@ -28,10 +28,9 @@ test.describe('产品事实', () => {
       expect(a!.name).toMatch(spec.pattern);
       expect(a!.name).toContain(FALLBACK_RELEASE.tag.replace(/^v/, ''));
     }
-    // 烘焙值来自正式版 v3.0.187，使用 -x64 后缀命名并包含无签名 iOS IPA。
-    expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.0.187-x64.exe');
-    expect(FALLBACK_RELEASE.assets.ios?.name).toBe('Guanlan-iOS-3.0.187-unsigned.ipa');
-    expect(FALLBACK_RELEASE.assets.iosAppOnly?.name).toBe('Guanlan-iOS-3.0.187-app-only-unsigned.ipa');
+    // 烘焙值来自正式版 v3.0.188，采用统一小写 guanlan-* 命名，仅发布含小组件扩展的 iOS IPA。
+    expect(FALLBACK_RELEASE.assets.winSetup?.name).toBe('guanlan-windows-setup-v3.0.188-x64.exe');
+    expect(FALLBACK_RELEASE.assets.ios?.name).toBe('guanlan-ios-v3.0.188.ipa');
   });
 
   test('pickRelease 跳过 draft 与旧命名，并兼容无后缀与 -x64 的 x64 命名', () => {
@@ -77,11 +76,9 @@ test.describe('产品事实', () => {
     expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-arm64.exe')).toBe(false);
     expect(patternOf('ios').test('guanlan-ios-v3.1.0.ipa')).toBe(true);
     expect(patternOf('ios').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(false);
-    expect(patternOf('iosAppOnly').test('guanlan-ios-v3.1.0-app-only.ipa')).toBe(true);
     expect(patternOf('ios').test('Guanlan-iOS-3.1.0-unsigned.ipa')).toBe(true);
-    expect(patternOf('iosAppOnly').test('Guanlan-iOS-3.1.0-app-only-unsigned.ipa')).toBe(true);
 
-    // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64，同时匹配两个无签名 iOS IPA。
+    // 同一发布同时提供 x64 与 arm64 时，站点 x64 行只能取 -x64，且只匹配含扩展的 iOS IPA。
     const picked = pickRelease([
       {
         tag_name: 'v3.1.0',
@@ -90,19 +87,17 @@ test.describe('产品事实', () => {
         draft: false,
         prerelease: false,
         assets: [
-          asset('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe'),
-          asset('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe'),
-          asset('DeviceStateConsole-Linux-Install-v3.1.0.deb'),
-          asset('DeviceStateConsole-Android-v3.1.0.apk'),
-          asset('Guanlan-iOS-3.1.0-unsigned.ipa'),
-          asset('Guanlan-iOS-3.1.0-app-only-unsigned.ipa'),
+          asset('guanlan-windows-setup-v3.1.0-arm64.exe'),
+          asset('guanlan-windows-setup-v3.1.0-x64.exe'),
+          asset('guanlan-linux-v3.1.0.deb'),
+          asset('guanlan-android-v3.1.0.apk'),
+          asset('guanlan-ios-v3.1.0.ipa'),
         ],
       },
     ]);
     expect(picked?.tag).toBe('v3.1.0');
-    expect(picked?.assets.winSetup?.name).toBe('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe');
-    expect(picked?.assets.ios?.name).toBe('Guanlan-iOS-3.1.0-unsigned.ipa');
-    expect(picked?.assets.iosAppOnly?.name).toBe('Guanlan-iOS-3.1.0-app-only-unsigned.ipa');
+    expect(picked?.assets.winSetup?.name).toBe('guanlan-windows-setup-v3.1.0-x64.exe');
+    expect(picked?.assets.ios?.name).toBe('guanlan-ios-v3.1.0.ipa');
 
     // 只有 ARM64 安装包的发布不能当作 x64 发布被选中。
     expect(

@@ -174,9 +174,9 @@ test.describe('子页面', () => {
     await page.goto('/download/');
     await expect(page.getByRole('heading', { level: 1, name: '下载观澜' })).toBeVisible();
     const assets = page.locator('.asset');
-    await expect(assets).toHaveCount(5);
+    await expect(assets).toHaveCount(4);
     const links = await page.locator('.asset__act a').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
-    expect(links).toHaveLength(5);
+    expect(links).toHaveLength(4);
     expect(links.filter((l) => l.endsWith('.sha256'))).toHaveLength(0);
     for (const l of links) expect(l).toMatch(/^https:\/\/github\.com\/IGNGserver\/guanlan-monitor\/releases\//);
   });
