@@ -1,6 +1,6 @@
 {
   "name": "@dsc/shared",
-  "version": "3.0.184",
+  "version": "3.0.185",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
