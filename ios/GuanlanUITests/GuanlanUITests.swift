@@ -25,10 +25,12 @@ final class GuanlanUITests: XCTestCase {
             return element
         }
 
-        let address = find("login.address")
+        let address = app.textFields["login.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 25))
         address.tap()
         address.typeText(fixture.baseURL)
-        let key = find("login.key")
+        let key = app.secureTextFields["login.key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
         key.tap()
         key.typeText(fixture.accessKey + "\n")
 

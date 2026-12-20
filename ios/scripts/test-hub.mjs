@@ -45,11 +45,26 @@ const initialization = channel("fastify.initialization");
 const observe = ({ fastify }) => {
   hub = fastify;
   hub.log.level = "silent";
+  // Simulator cold boots can outlast the 5m history window. Insert a fresh,
+  // single sample at sign-in and leave it unchanged for the conditional GET.
+  hub.addHook("onRequest", async (request) => {
+    if (request.url !== "/api/auth/login") return;
+    const payload = createHubContractPayload({ deviceId: deviceID, timestamp: Date.now() });
+    payload.cpuUsagePercent = 99;
+    const result = await hub.inject({
+      method: "POST",
+      url: "/api/agent/ingest",
+      headers: { Authorization: "Bearer " + accessKey },
+      payload
+    });
+    if (result.statusCode !== 200 || !result.json().ok) throw Error("Seed failed");
+  });
   hub.addHook("onResponse", async (request, reply) => {
     if (!expected.size) return;
     const path = request.url.split("?")[0];
     const status = reply.statusCode;
     const cookie = String(reply.getHeader("set-cookie") ?? "");
+    if (path !== "/api/agent/ingest") console.log(suite, request.routeOptions.url, status);
     if (path === "/api/auth/login" && status === 200 && cookie.includes("dsc_session=")) expected.delete("login");
     if (path === "/api/auth/session" && status === 200) expected.delete("session");
     if (path === "/api/instances") {
@@ -73,14 +88,6 @@ try {
   const baseURL = "http://127.0.0.1:" + address.port;
   const ready = await fetch(baseURL + "/api/health/readiness");
   if (!ready.ok || (await ready.json()).status !== "ready") throw Error("Hub not ready");
-  const payload = createHubContractPayload({ deviceId: deviceID, timestamp: Date.now() });
-  payload.cpuUsagePercent = 99;
-  const result = await fetch(baseURL + "/api/agent/ingest", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessKey },
-    body: JSON.stringify(payload)
-  });
-  if (!result.ok || !(await result.json()).ok) throw Error("Seed failed");
   writeFileSync(fixture, JSON.stringify({ baseURL, deviceID, accessKey }), { flag: "wx", mode: 0o600 });
   ownsFixture = true;
   console.log("Isolated " + suite + " Hub ready");
