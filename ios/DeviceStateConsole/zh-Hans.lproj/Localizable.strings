@@ -164,3 +164,24 @@
 "Publish Sample" = "写入示例数据";
 "Clear Shared Data" = "清除共享数据";
 "With sharing off, add the Fleet widget and publish a sample twice. Check that the count changes, then clear shared data. iOS controls when displayed copies update." = "关闭共享后，添加概览小组件并写入两次示例数据。确认数量变化后清除共享数据。iOS 决定已显示的内容何时更新。";
+
+"Monitor your devices from your HTTPS Hub." = "通过你的 HTTPS 中枢实时监控设备状态。";
+"Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device." = "请核对地址、端口和代理路径。连接局域网中枢时请允许本地网络访问。记住的会话将安全保存在本机。";
+"Accent" = "强调色";
+"Blue" = "蓝色";
+"Green" = "绿色";
+"Purple" = "紫色";
+"Teal" = "青色";
+"Orange" = "橙色";
+"Rose" = "玫瑰红";
+"Motion" = "动态效果";
+"Reduced" = "减弱";
+"Full" = "完整";
+"Haptics" = "触觉反馈";
+"Standard" = "标准";
+"Enhanced" = "增强";
+"Show password" = "显示密码";
+"Hide password" = "隐藏密码";
+"Diagnostics" = "诊断信息";
+"Build" = "构建类型";
+"For personal-certificate installations, renew the signing profile before it expires and keep the same app and group identifiers when updating." = "使用个人签名安装时，请在证书到期前续签，更新时保持相同的应用标识与共享群组。";

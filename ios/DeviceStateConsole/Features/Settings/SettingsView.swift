@@ -27,7 +27,7 @@ struct SettingsView: View {
                             LabeledContent("Last attempt", value: time.formatted())
                         }
                         if let problem = monitor.problem {
-                            Text(problem.message).foregroundStyle(.secondary)
+                            DesignStatusBanner(message: problem.message, tone: .error)
                         }
                         Button("Sign Out", role: .destructive) { confirming = true }
                             .accessibilityIdentifier("settings.logout")
@@ -39,6 +39,7 @@ struct SettingsView: View {
                             Text("Light").tag(Appearance.light)
                             Text("Dark").tag(Appearance.dark)
                         }
+                        DesignExperienceControls()
                         NavigationLink(value: SettingsPage.pins) {
                             Label("Pinned Devices", systemImage: "pin")
                         }
@@ -79,17 +80,24 @@ struct SettingsView: View {
                     let version = info?["CFBundleShortVersionString"] as? String ?? "—"
                     let build = info?["CFBundleVersion"] as? String ?? "—"
                     LabeledContent("Guanlan", value: "\(version) (\(build))")
-                    #if APP_ONLY
-                    Text("App-only build")
-                    #else
-                    Text("Widget build")
-                    #endif
                     if let hubVersion { LabeledContent("Hub version", value: hubVersion) }
-                    if let versionFailure { Text(versionFailure.message).foregroundStyle(.secondary) }
+                    if let versionFailure { DesignStatusBanner(message: versionFailure.message, tone: .error) }
                     Button("Check Hub Version") { Task { await readVersion() } }
                         .disabled(checking || monitor.accessDenied)
-                    Text("For sideloaded builds, renew the signing profile before it expires. Keep the same app and group identifiers when updating.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink("Diagnostics") {
+                        Form {
+                            Section("Installation") {
+                                #if APP_ONLY
+                                LabeledContent("Build", value: "App-only")
+                                #else
+                                LabeledContent("Build", value: "Full (with widgets)")
+                                #endif
+                                Text("For personal-certificate installations, renew the signing profile before it expires and keep the same app and group identifiers when updating.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .navigationTitle("Diagnostics")
+                    }
                 }
             }
             .navigationTitle("Settings")

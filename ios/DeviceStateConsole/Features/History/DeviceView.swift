@@ -73,6 +73,7 @@ struct DeviceView: View {
                 }
                 .disabled(monitor.fleet[key] == nil)
                 .accessibilityIdentifier("device.pin")
+                .designHaptic(.lightImpact, trigger: pinned)
             }
         }
         .refreshable {

@@ -15,6 +15,7 @@ struct LiveView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var buffer = LiveBuffer()
     @State private var connection: LiveConnection?
     @State private var error: HubError?
@@ -89,9 +90,11 @@ struct LiveView: View {
             })) {
                 ForEach(LiveTopic.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            .designChoicePicker(accessibilitySize: textSize.isAccessibilitySize)
             Picker(tr("Interval"), selection: Binding(get: { settings.interval }, set: { settings.interval = $0 })) {
                 ForEach([1, 2, 5], id: \.self) { Text(Duration.seconds($0).formatted(.units())).tag($0) }
             }
+            .designChoicePicker(accessibilitySize: textSize.isAccessibilitySize)
         } header: { Text(monitor.fleet[key]?.displayName ?? tr("Device")) }
           footer: { Text(tr("Live data is read only while this panel is open. A disconnected agent can still have history.")) }
     }
@@ -101,6 +104,7 @@ struct LiveView: View {
             Label(settings.paused ? tr("Resume") : tr("Pause"), systemImage: settings.paused ? "play" : "pause")
         }
         .accessibilityIdentifier("live.pause")
+        .designHaptic(.lightImpact, trigger: settings.paused)
     }
 
     private func status(now: Date) -> some View {

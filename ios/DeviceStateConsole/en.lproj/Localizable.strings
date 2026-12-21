@@ -164,3 +164,24 @@
 "Publish Sample" = "Publish Sample";
 "Clear Shared Data" = "Clear Shared Data";
 "With sharing off, add the Fleet widget and publish a sample twice. Check that the count changes, then clear shared data. iOS controls when displayed copies update." = "With sharing off, add the Fleet widget and publish a sample twice. Check that the count changes, then clear shared data. iOS controls when displayed copies update.";
+
+"Monitor your devices from your HTTPS Hub." = "Monitor your devices from your HTTPS Hub.";
+"Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device." = "Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device.";
+"Accent" = "Accent";
+"Blue" = "Blue";
+"Green" = "Green";
+"Purple" = "Purple";
+"Teal" = "Teal";
+"Orange" = "Orange";
+"Rose" = "Rose";
+"Motion" = "Motion";
+"Reduced" = "Reduced";
+"Full" = "Full";
+"Haptics" = "Haptics";
+"Standard" = "Standard";
+"Enhanced" = "Enhanced";
+"Show password" = "Show password";
+"Hide password" = "Hide password";
+"Diagnostics" = "Diagnostics";
+"Build" = "Build";
+"For personal-certificate installations, renew the signing profile before it expires and keep the same app and group identifiers when updating." = "For personal-certificate installations, renew the signing profile before it expires and keep the same app and group identifiers when updating.";
