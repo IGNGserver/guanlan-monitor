@@ -9,6 +9,7 @@ struct GuanlanApp: App {
             WindowRoot()
                 .environment(monitor)
                 .preferredColorScheme(monitor.preferences.appearance.scheme)
+                .designEnvironment(defaultAccent: .teal)
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [monitor] in
             await monitor.refreshInBackground()
