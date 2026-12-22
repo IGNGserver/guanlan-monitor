@@ -75,6 +75,10 @@ struct SettingsView: View {
                     .disabled(!account.remembered)
                 }
 
+                Section("Updates") {
+                    UpdateCard()
+                }
+
                 Section("About") {
                     let info = Bundle.main.infoDictionary
                     let version = info?["CFBundleShortVersionString"] as? String ?? "—"
