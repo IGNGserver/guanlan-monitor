@@ -4,13 +4,14 @@ import SwiftUI
 struct GuanlanApp: App {
     @State private var monitor = Monitor()
     @State private var updater = Updater()
+    @AppStorage("setup.appearance") private var setupAppearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
             WindowRoot()
                 .environment(monitor)
                 .environment(updater)
-                .preferredColorScheme(monitor.preferences.appearance.scheme)
+                .preferredColorScheme((monitor.session == nil ? setupAppearance : monitor.preferences.appearance).scheme)
                 .designEnvironment()
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [monitor] in
@@ -75,12 +76,13 @@ private struct WindowRoot: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var router = WindowRouter()
     @State private var windowID = UUID()
+    @State private var setupSettings = false
     @State private var pending: WidgetRoute?
     @SceneStorage("Guanlan.collection") private var restoredTab = CollectionTab.fleet.rawValue
 
     private var routing: RouteRequest {
         RouteRequest(route: pending, scope: monitor.session?.id,
-                     ready: phase == .active && !router.showingSettings && !monitor.accessDenied)
+                     ready: phase == .active && !monitor.accessDenied)
     }
 
     private var needsList: Bool {
@@ -103,9 +105,6 @@ private struct WindowRoot: View {
                     .id(session.id)
                     .focusedSceneValue(\.guanlanRouter, router)
                     .focusedSceneValue(\.guanlanMonitor, monitor)
-                    .sheet(isPresented: $router.showingSettings) {
-                        SettingsView().overlay { PrivacyCover() }
-                    }
                     .alert("Device changed", isPresented: $router.missingDevice) {
                         Button("Choose Device") { router.setDirectory(.all) }
                         Button("Cancel", role: .cancel) {}
@@ -113,16 +112,22 @@ private struct WindowRoot: View {
                         Text("This pin is no longer available. Choose a device again.")
                     }
             } else {
-                ConnectView()
+                TabView(selection: $setupSettings) {
+                    ConnectView()
+                        .tabItem { Label("Connect", systemImage: "link") }.tag(false)
+                    SettingsView(localOnly: true)
+                        .tabItem { Label("Settings", systemImage: "gearshape") }.tag(true)
+                }
             }
         }
         .environment(router)
         .task { await monitor.bootstrapIfNeeded() }
         .overlay { PrivacyCover() }
-        .onAppear { router.selection = CollectionTab(rawValue: restoredTab) ?? .fleet }
-        .onChange(of: router.selection) { _, tab in restoredTab = tab.rawValue }
+        .onAppear { router.restoreArea(restoredTab) }
+        .onChange(of: router.restoredArea) { _, area in restoredTab = area }
         .onChange(of: monitor.session?.id) { old, new in
             if old != nil, old != new {
+                setupSettings = false
                 self.router = WindowRouter()
                 restoredTab = CollectionTab.fleet.rawValue
                 pending = nil

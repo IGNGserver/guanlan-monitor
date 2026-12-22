@@ -3,6 +3,22 @@ import XCTest
 
 final class WindowTests: XCTestCase {
     @MainActor
+    func testOverviewModesAndSettingsKeepPathsSeparate() async {
+        let router = WindowRouter()
+        router.restoreArea("devices")
+        router.show(.live(DeviceKey("one")))
+        router.area = .attention
+        router.openSettings(.widgets)
+        XCTAssertNil(router.currentDestination)
+        router.area = .overview
+        XCTAssertEqual(router.selection, .devices)
+        XCTAssertEqual(router.currentDestination, .live(DeviceKey("one")))
+        router.restoreArea("fleet")
+        XCTAssertNil(router.currentDestination)
+        XCTAssertEqual(router.restoredArea, "fleet")
+    }
+
+    @MainActor
     func testThreeIndependentStacksAndTwoWindows() async {
         let first = WindowRouter()
         let second = WindowRouter()

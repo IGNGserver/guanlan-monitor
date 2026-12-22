@@ -14,6 +14,7 @@ struct LiveView: View {
     let key: DeviceKey
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
+    @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var buffer = LiveBuffer()
@@ -37,7 +38,7 @@ struct LiveView: View {
     }
 
     private var subscription: Subscription {
-        let active = phase == .active && !settings.paused && router.currentDestination == .live(key)
+        let active = phase == .active && visibleStack && !settings.paused && router.currentDestination == .live(key)
             && !router.showingSettings && monitor.confirmed
         return Subscription(key: key, topic: settings.topic, interval: settings.interval, enabled: active, retry: retry)
     }

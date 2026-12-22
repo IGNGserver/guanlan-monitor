@@ -16,7 +16,7 @@ struct CollectionView: View {
                 list
             }
         }
-        .navigationTitle(tab == .devices ? router.filter.label : tab.label)
+        .navigationTitle(tab == .attention ? tab.label : String(localized: "Overview"))
         .toolbar {
             if tab == .devices { ToolbarItem { DirectoryMenu() } }
             ToolbarItem {
@@ -26,12 +26,6 @@ struct CollectionView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .disabled(monitor.refreshing || monitor.accessDenied)
-            }
-            ToolbarItem {
-                Button { router.openSettings() } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .accessibilityIdentifier("settings.open")
             }
         }
     }
@@ -43,12 +37,14 @@ struct CollectionView: View {
         )
         return ScrollViewReader { proxy in
             List(selection: selected) {
+                if tab != .attention { OverviewControls(tab: tab) }
                 CheckSection()
                 if monitor.checkedAt == nil {
                     if monitor.problem == nil { ProgressView("Loading devices") }
                 } else if monitor.fleet.devices.isEmpty {
                     ContentUnavailableView("No devices", systemImage: "desktopcomputer",
                                            description: Text("Devices appear here after an agent reports to the Hub."))
+                    Button("Refresh") { Task { await monitor.refresh() } }
                 } else {
                     switch tab {
                     case .fleet: FleetSections(split: split)
@@ -58,6 +54,7 @@ struct CollectionView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(20)
             .refreshable { await monitor.refresh() }
             .onAppear {
                 if router.selection == tab, let key = router.currentDestination?.deviceKey {
@@ -66,6 +63,47 @@ struct CollectionView: View {
             }
             .onChange(of: router.currentDestination?.deviceKey) { _, key in
                 if split, let key { proxy.scrollTo(key, anchor: .center) }
+            }
+        }
+    }
+}
+
+private struct OverviewControls: View {
+    let tab: CollectionTab
+    @Environment(WindowRouter.self) private var router
+    @Environment(Monitor.self) private var monitor
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        @Bindable var router = router
+        @Bindable var state = router.investigation
+        Section {
+            Picker("Overview", selection: $router.selection) {
+                Text("Summary").tag(CollectionTab.fleet)
+                Text("Devices").tag(CollectionTab.devices)
+            }
+            .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
+            .accessibilityIdentifier("overview.mode")
+            if tab == .devices && (router.filter != .all || router.status != nil || router.resource != nil) {
+                Button("Clear Filters") { router.resetFilters() }
+            }
+            if !monitor.fleet.devices.isEmpty && (tab == .fleet || router.trendCards) {
+                Picker("Overview range", selection: $state.overviewWindow) {
+                    ForEach([HistoryWindow.fiveMinutes, .hour, .day], id: \.self) { window in
+                        Text(window.rawValue).tag(window)
+                    }
+                }
+                .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
+                .accessibilityIdentifier("overview.range")
+                if tab == .devices, monitor.fleet.devices.count > 30 && !state.requestedLargeOverview {
+                    Button(tr("Load comparison")) { state.requestedLargeOverview = true }
+                }
+                if monitor.confirmed && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview) {
+                    ReadStatus(failure: state.overview.failure,
+                               waiting: state.overview.value?.window != state.overviewWindow.rawValue) {
+                        state.overviewRetry += 1
+                    }
+                }
             }
         }
     }
@@ -115,6 +153,7 @@ private struct FleetSections: View {
                 router.paths[.attention] = []
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("\(fleet.devices.count) devices").font(.headline)
                     Text("\(fleet.concerns.count) need attention")
                         .font(.title2.bold())
                         .monospacedDigit()
@@ -156,15 +195,34 @@ private struct AttentionSections: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var order = [DeviceKey]()
-    private var queue: [Concern] { monitor.fleet.concerns }
+    @Environment(WindowRouter.self) private var router
+    private var groups: [String] {
+        Set(monitor.fleet.devices.compactMap(\.group)).sorted()
+    }
+    private var queue: [Concern] {
+        guard let group = router.attentionGroup, groups.contains(group) else { return monitor.fleet.concerns }
+        return monitor.fleet.concerns.filter { $0.device.group == group }
+    }
     private var currentOrder: [DeviceKey] { queue.map(\.id) }
     private var ordered: [Concern] {
         if !voiceOver || order.isEmpty { return queue }
         let known = Set(order)
-        return order.compactMap { monitor.fleet.concern($0) } + queue.filter { !known.contains($0.id) }
+        let visible = Set(currentOrder)
+        return order.filter { visible.contains($0) }.compactMap { monitor.fleet.concern($0) }
+            + queue.filter { !known.contains($0.id) }
     }
 
     var body: some View {
+        @Bindable var router = router
+        if !groups.isEmpty {
+            Picker("Groups", selection: $router.attentionGroup) {
+                Text("All groups").tag(nil as String?)
+                ForEach(groups, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            .onChange(of: groups, initial: true) { _, names in
+                if let selected = router.attentionGroup, !names.contains(selected) { router.attentionGroup = nil }
+            }
+        }
         if queue.isEmpty {
             if !monitor.confirmed {
                 ContentUnavailableView("Check needed", systemImage: "clock")
@@ -181,10 +239,12 @@ private struct AttentionSections: View {
                 }
             }
             .onAppear { order = currentOrder }
-            ForEach([WidgetSeverity.critical, .warning], id: \.self) { severity in
-                let entries = ordered.filter { $0.leading.severity == severity }
+            ForEach([WidgetSeverity.critical, .warning, nil], id: \.self) { severity in
+                let entries = ordered.filter {
+                    ($0.leading.resource == nil ? nil : $0.leading.severity) == severity
+                }
                 if !entries.isEmpty {
-                    Section(severity.label) {
+                    Section(severity?.label ?? String(localized: "Offline devices")) {
                         ForEach(entries) { concern in
                             DeviceButton(device: concern.device, showReading: false)
                             ForEach(concern.issues) { issue in

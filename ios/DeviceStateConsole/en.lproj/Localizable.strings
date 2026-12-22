@@ -203,3 +203,17 @@
 "Retry session check" = "Retry session check";
 "Storage is taking longer than expected. You can keep editing." = "Storage is taking longer than expected. You can keep editing.";
 "Retry queued" = "Retry queued";
+"Use the HTTPS address provided by your Hub administrator." = "Use the HTTPS address provided by your Hub administrator.";
+"Overview" = "Overview";
+"Summary" = "Summary";
+"Compact" = "Compact";
+"Trend cards" = "Trend cards";
+"Density" = "Density";
+"Offline devices" = "Offline devices";
+"All groups" = "All groups";
+"Overview range" = "Overview range";
+"Hardware" = "Hardware";
+"Live" = "Live";
+"Last known readings" = "Last known readings";
+"%lld devices" = "%lld devices";
+"Device" = "Device";

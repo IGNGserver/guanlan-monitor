@@ -3,7 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
-    @Environment(\.dismiss) private var dismiss
+    var localOnly = false
+    @AppStorage("setup.appearance") private var setupAppearance = Appearance.system
+    @State private var localPath = [SettingsPage]()
     @State private var confirming = false
     @State private var hubVersion: String?
     @State private var checking = false
@@ -11,9 +13,22 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var router = router
-        NavigationStack(path: $router.settingsPath) {
+        NavigationStack(path: localOnly ? $localPath : $router.settingsPath) {
             Form {
-                if let account = monitor.session {
+                if localOnly {
+                    Section("On This Device") {
+                        Picker("Appearance", selection: $setupAppearance) {
+                            Text("System").tag(Appearance.system)
+                            Text("Light").tag(Appearance.light)
+                            Text("Dark").tag(Appearance.dark)
+                        }
+                        DesignExperienceControls()
+                    }
+                    Section("Connect to Hub") {
+                        Text("Use the HTTPS address provided by your Hub administrator.")
+                        SystemSettingsLink()
+                    }
+                } else if let account = monitor.session {
                     Section("Hub") {
                         Text(account.base).textSelection(.enabled)
                         LabeledContent("Signed in", value: account.issuedAt.formatted())
@@ -85,10 +100,12 @@ struct SettingsView: View {
                     let version = info?["CFBundleShortVersionString"] as? String ?? "—"
                     let build = info?["CFBundleVersion"] as? String ?? "—"
                     LabeledContent("Guanlan", value: "\(version) (\(build))")
-                    if let hubVersion { LabeledContent("Hub version", value: hubVersion) }
-                    if let versionFailure { DesignStatusBanner(message: versionFailure.message, tone: .error) }
-                    Button("Check Hub Version") { Task { await readVersion() } }
-                        .disabled(checking || monitor.accessDenied)
+                    if !localOnly, monitor.session != nil {
+                        if let hubVersion { LabeledContent("Hub version", value: hubVersion) }
+                        if let versionFailure { DesignStatusBanner(message: versionFailure.message, tone: .error) }
+                        Button("Check Hub Version") { Task { await readVersion() } }
+                            .disabled(checking || monitor.accessDenied)
+                    }
                     NavigationLink("Diagnostics") {
                         Form {
                             Section("Installation") {
@@ -106,11 +123,6 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .widgets: WidgetSettings()

@@ -82,40 +82,45 @@ struct ConnectView: View {
                     }
                 }
 
-                Section {
-                    if monitor.bootstrap == .retry {
-                        Button {
-                            Task { await monitor.bootstrapIfNeeded(retry: true) }
-                        } label: {
-                            if monitor.problem == .protectedData { Text("Unlock and Retry") }
-                            else { Text("Retry session check") }
-                        }
-                            .frame(maxWidth: .infinity)
-                            .controlSize(.large)
-                            .designPrimaryAction()
-                    } else if let retry = monitor.loginRetry {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            if context.date < retry {
-                                Text("Try again in \(Int(ceil(retry.timeIntervalSince(context.date)))) seconds")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            } else {
-                                connectButton
-                            }
-                        }
-                    } else {
-                        connectButton
-                    }
-                }
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                .listRowBackground(Color.clear)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                submission
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(.bar)
             }
             .designFormContainer()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Connect to Hub")
             .navigationBarTitleDisplayMode(.inline)
             .designHaptic(.error, trigger: monitor.problem)
+        }
+    }
+
+    @ViewBuilder private var submission: some View {
+        if monitor.bootstrap == .retry {
+            Button {
+                Task { await monitor.bootstrapIfNeeded(retry: true) }
+            } label: {
+                if monitor.problem == .protectedData { Text("Unlock and Retry") }
+                else { Text("Retry session check") }
+            }
+                .frame(maxWidth: .infinity)
+                .controlSize(.large)
+                .designPrimaryAction()
+        } else if let retry = monitor.loginRetry {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                if context.date < retry {
+                    Text("Try again in \(Int(ceil(retry.timeIntervalSince(context.date)))) seconds")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } else {
+                    connectButton
+                }
+            }
+        } else {
+            connectButton
         }
     }
 

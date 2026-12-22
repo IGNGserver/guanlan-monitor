@@ -35,12 +35,26 @@ final class ReadCoordinatorTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testOverviewSharesOnlyMatchingRangesAndBudgets() async throws {
+        let reads = ReadCoordinator(), scope = UUID(), probe = Probe()
+        let keys: [ReadKey] = [.overview(.hour, 120), .overview(.hour, 120),
+                               .overview(.day, 120), .overview(.hour, 240)]
+        try await withThrowingTaskGroup(of: Int.self) { group in
+            for key in keys {
+                group.addTask { try await reads.read(scope: scope, key: key) { try await probe.load() } }
+            }
+            try await group.waitForAll()
+        }
+        let count = await probe.calls
+        XCTAssertEqual(count, 3)
+    }
+
     func testConstrainedAndNormalBudgets() async throws {
         for limit in [1, 2] {
             let reads = ReadCoordinator(), probe = Probe(), scope = UUID()
             await reads.setConstrained(limit == 1)
             try await withThrowingTaskGroup(of: Int.self) { group in
-                for key in [ReadKey.version, .inventory, .overview] {
+                for key in [ReadKey.version, .inventory, .overview(.fiveMinutes, 120)] {
                     group.addTask { try await reads.read(scope: scope, key: key) { try await probe.load() } }
                 }
                 try await group.waitForAll()

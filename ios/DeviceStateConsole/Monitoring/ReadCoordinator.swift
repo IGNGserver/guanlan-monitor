@@ -1,7 +1,8 @@
 import Foundation
 
 enum ReadKey: Hashable, Sendable {
-    case inventory, version, overview
+    case inventory, version
+    case overview(HistoryWindow, Int)
     case metrics(DeviceKey, String, Int)
     case traffic(DeviceKey, TrafficQuery)
     case connection(DeviceKey)

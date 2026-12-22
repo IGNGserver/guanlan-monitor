@@ -1,30 +1,69 @@
 import SwiftUI
 
+private struct VisibleStackKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var visibleStack: Bool {
+        get { self[VisibleStackKey.self] }
+        set { self[VisibleStackKey.self] = newValue }
+    }
+}
+
 struct Workspace: View {
+    @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
 
     var body: some View {
+        let state = router.investigation
+        let window = state.overviewWindow
+        let budget = 120
+        let query = ReadKey.overview(window, budget)
+        let active = phase == .active && router.area == .overview && router.currentDestination == nil
+            && (router.selection == .fleet || router.trendCards) && monitor.confirmed
+            && !monitor.fleet.devices.isEmpty && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview)
+        shell.task(id: QueryTask(key: query, active: active, retry: state.overviewRetry)) {
+            guard active else { return }
+            await state.overview.load(query, monitor: monitor, repeatEvery: window.pollSeconds) { hub, scope in
+                try await hub.overview(scope: scope, window: window.rawValue, pointBudget: budget)
+            }
+        }
+    }
+
+    @ViewBuilder private var shell: some View {
         @Bindable var router = router
         if sizeClass == .regular {
             NavigationSplitView(columnVisibility: $router.columns) {
                 sidebar
                     .navigationSplitViewColumnWidth(min: 185, ideal: 225, max: 320)
             } content: {
-                CollectionView(tab: router.selection, split: true)
-                    .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 500)
+                if router.showingSettings {
+                    SettingsView()
+                } else {
+                    CollectionView(tab: router.selection, split: true)
+                        .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 500)
+                }
             } detail: {
-                splitDetail
+                if router.showingSettings {
+                    ContentUnavailableView("Settings", systemImage: "gearshape")
+                } else { splitDetail }
             }
             .navigationSplitViewStyle(.balanced)
         } else {
-            // Keep the three real destinations mounted regardless of status.
-            // A pin or group becomes a filter in Devices when the window narrows.
-            TabView(selection: $router.selection) {
-                compact(.fleet)
-                compact(.devices)
-                compact(.attention).badge(monitor.badge)
+            TabView(selection: $router.area) {
+                compact(router.overviewMode)
+                    .tabItem { Label("Overview", systemImage: "rectangle.3.group") }
+                    .tag(WorkspaceArea.overview)
+                compact(.attention)
+                    .tabItem { Label("Attention", systemImage: "exclamationmark.triangle") }
+                    .badge(monitor.badge)
+                    .tag(WorkspaceArea.attention)
+                SettingsView()
+                    .tabItem { Label("Settings", systemImage: "gearshape") }
+                    .tag(WorkspaceArea.settings)
             }
         }
     }
@@ -61,7 +100,7 @@ struct Workspace: View {
     private func compact(_ tab: CollectionTab) -> some View {
         let path = Binding(
             get: { router.paths[tab] ?? [] },
-            set: { if sizeClass != .regular { router.paths[tab] = $0 } }
+            set: { if sizeClass != .regular && router.selection == tab && !router.showingSettings { router.paths[tab] = $0 } }
         )
         return NavigationStack(path: path) {
             CollectionView(tab: tab, split: false)
@@ -69,8 +108,8 @@ struct Workspace: View {
                     DestinationView(destination: destination)
                 }
         }
-        .tabItem { Label(tab.label, systemImage: tab.symbol) }
-        .tag(tab)
+        .environment(\.visibleStack, !router.showingSettings && router.selection == tab)
+        .id(tab)
     }
 
     private var splitDetail: some View {
