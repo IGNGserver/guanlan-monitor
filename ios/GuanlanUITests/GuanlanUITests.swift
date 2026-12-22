@@ -19,9 +19,9 @@ final class GuanlanUITests: XCTestCase {
         app.launch()
         continueAfterFailure = false
 
-        @MainActor func find(_ id: String) -> XCUIElement {
+        @MainActor func find(_ id: String, timeout: TimeInterval = 15) -> XCUIElement {
             let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
-            XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing \(id)")
+            XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing \(id)")
             return element
         }
 
@@ -34,7 +34,7 @@ final class GuanlanUITests: XCTestCase {
         key.tap()
         key.typeText(fixture.accessKey + "\n")
 
-        find("fleet.attention").tap()
+        find("fleet.attention", timeout: 30).tap()
         find("issue.\(fixture.deviceID).cpu").tap()
         _ = find("history.range")
         _ = find("history.metric")

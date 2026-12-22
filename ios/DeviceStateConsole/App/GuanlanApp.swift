@@ -134,7 +134,7 @@ private struct WindowRoot: View {
             acceptReminder()
         }
         .task(id: phase) {
-            if phase == .active {
+            if phase == .active, !ProcessInfo.processInfo.arguments.contains("-guanlan-ui-testing") {
                 await updater.check(manual: false)
             }
         }
