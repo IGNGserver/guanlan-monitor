@@ -9,7 +9,11 @@ struct DeviceView: View {
     @State private var page = ReadPage<MetricsResponse>()
     @Environment(\.dynamicTypeSize) private var type
     @State private var retry = 0
-    @State private var columns = 1
+    @State private var paneWidth: CGFloat = 0
+
+    private var columns: Int {
+        WorkspaceLayout.summaryColumns(width: paneWidth, accessibility: type.isAccessibilitySize)
+    }
 
     private var active: Bool {
         phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .device(key)
@@ -61,9 +65,7 @@ struct DeviceView: View {
                 ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             }
         }
-        .onGeometryChange(for: Int.self) { proxy in
-            WorkspaceLayout.summaryColumns(width: proxy.size.width, accessibility: type.isAccessibilitySize)
-        } action: { columns = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
         .readablePanel(DesignMetrics.readingMaxWidth)
         .navigationTitle(monitor.fleet[key]?.displayName ?? tr("Device"))
         .navigationBarTitleDisplayMode(.inline)
