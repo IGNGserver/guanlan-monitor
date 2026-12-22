@@ -58,8 +58,12 @@ actor WidgetPublisher {
         self.generation = generation
         pending = nil
         last = nil
-        defer { WidgetKind.allCases.forEach(reload) }
-        switch resolve() {
+        let file = resolve()
+        // Serialize deletion with commits, but never notify WidgetKit for an absent group.
+        defer {
+            if case .group = file { WidgetKind.allCases.forEach(reload) }
+        }
+        switch file {
         case .appOnly: return .appOnly
         case .unavailable:
             blocked = true

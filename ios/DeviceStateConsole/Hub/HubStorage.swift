@@ -21,6 +21,35 @@ struct HubCredential: Codable, Equatable, Sendable {
     var backgroundAccess: Bool
 }
 
+/// One admission per restore. The UI deadline and a late Keychain result
+/// compete for the same decision, even if the actor is blocked in Security.
+final class RestoreAttempt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var decided = false
+    let deadline: ContinuousClock.Instant
+
+    init(timeout: Duration = .seconds(2)) {
+        deadline = .now.advanced(by: timeout)
+    }
+
+    func admit() throws {
+        try lock.withLock {
+            guard !decided, !Task.isCancelled, ContinuousClock.now < deadline else {
+                throw CancellationError()
+            }
+            decided = true
+        }
+    }
+
+    func expire() -> Bool {
+        lock.withLock {
+            guard !decided else { return false }
+            decided = true
+            return true
+        }
+    }
+}
+
 protocol HubVault: Sendable {
     func read() throws -> HubCredential?
     func write(_ credential: HubCredential) throws

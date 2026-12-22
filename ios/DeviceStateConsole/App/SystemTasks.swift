@@ -2,9 +2,19 @@ import BackgroundTasks
 import UIKit
 @preconcurrency import UserNotifications
 
+enum SignedOutTasks {
+    // Capture only immutable identifiers. No UIApplication access off the main actor.
+    static func cancel() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Reminders.identifier])
+        center.removeDeliveredNotifications(withIdentifiers: [Reminders.identifier])
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BackgroundRefresh.identifier)
+    }
+}
+
 @MainActor
 enum BackgroundRefresh {
-    static let identifier = (Bundle.main.bundleIdentifier ?? "com.dsc.ios") + ".refresh"
+    nonisolated static let identifier = (Bundle.main.bundleIdentifier ?? "com.dsc.ios") + ".refresh"
     static var unlocked: Bool { UIApplication.shared.isProtectedDataAvailable }
 
     static func cancel() {
@@ -28,7 +38,7 @@ enum BackgroundRefresh {
 /// Neither the payload nor the request identifier contains a device or Hub ID.
 @MainActor
 enum Reminders {
-    static let identifier = "Guanlan.check"
+    nonisolated static let identifier = "Guanlan.check"
     private static let delegate = Delegate()
 
     static func install(_ handler: @escaping @MainActor () -> Void) {

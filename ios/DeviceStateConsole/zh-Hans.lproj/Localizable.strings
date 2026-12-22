@@ -200,3 +200,6 @@
 "Share IPA" = "分享 IPA";
 "Update metadata or package verification failed." = "更新元数据或安装包校验失败。";
 "Update check failed with HTTP %lld." = "检查更新失败（HTTP %lld）。";
+"Retry session check" = "重新核对登录状态";
+"Storage is taking longer than expected. You can keep editing." = "读取本机存储时间较长，你可以继续填写。";
+"Retry queued" = "将在当前读取结束后重试";

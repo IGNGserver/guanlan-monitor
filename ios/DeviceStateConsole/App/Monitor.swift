@@ -2,11 +2,18 @@ import Foundation
 import Network
 import Observation
 
+enum BootstrapPhase: Equatable {
+    case pending, checking, delayed, retry, ready
+
+    var canSubmit: Bool { self == .ready }
+}
+
 /// One authenticated scope for all windows. Only the host manages credentials,
 /// schedules reads and maps real identifiers to anonymous widget references.
 @MainActor @Observable
 final class Monitor {
-    let hub = HubClient()
+    let hub: HubClient
+    private let restoreTimeout: Duration
     let reads = ReadCoordinator()
 
     private(set) var session: HubSession?
@@ -15,7 +22,8 @@ final class Monitor {
     private(set) var checkedAt: Date?
     private(set) var attemptedAt: Date?
     private(set) var confirmed = false
-    private(set) var isRestoring = true
+    private(set) var bootstrap = BootstrapPhase.pending
+    private(set) var retryQueued = false
     private(set) var connecting = false
     private(set) var refreshing = false
     private(set) var constrained = false
@@ -27,8 +35,8 @@ final class Monitor {
     private(set) var reminderError = false
     private(set) var reminderRequest: UUID?
 
-    @ObservationIgnored private let publisher = WidgetPublisher()
-    @ObservationIgnored private let store = PreferenceStore()
+    @ObservationIgnored private let publisher: WidgetPublisher
+    @ObservationIgnored private let store: PreferenceStore
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var restoreTask: Task<Void, Never>?
     @ObservationIgnored private var poll: Task<Void, Never>?
@@ -46,7 +54,15 @@ final class Monitor {
     var badge: Int { confirmed ? fleet.concerns.count : 0 }
     var accessDenied: Bool { problem == .forbidden }
 
-    init() {
+    @ObservationIgnored private var attempt: RestoreAttempt?
+    @ObservationIgnored private var localCleanup: Task<Void, Never>?
+
+    init(hub: HubClient = HubClient(), publisher: WidgetPublisher = WidgetPublisher(),
+         store: PreferenceStore = PreferenceStore(), restoreTimeout: Duration = .seconds(2)) {
+        self.hub = hub
+        self.publisher = publisher
+        self.store = store
+        self.restoreTimeout = restoreTimeout
         network.pathUpdateHandler = { [weak self] path in
             let limited = path.isConstrained
             Task { @MainActor in
@@ -66,37 +82,79 @@ final class Monitor {
         }
     }
 
-    func restore() async {
-        if let restoreTask { return await restoreTask.value }
-        guard isRestoring || (problem == .protectedData && session == nil) else { return }
+    func bootstrapIfNeeded(retry: Bool = false) async {
+        if let restoreTask {
+            // A synchronous Keychain call cannot be preempted. Queue just one
+            // retry behind it rather than running competing reads.
+            if retry && bootstrap == .delayed { retryQueued = true }
+            return await restoreTask.value
+        }
+        guard session == nil, bootstrap == .pending || (retry && bootstrap == .retry) else { return }
+        let ticket = RestoreAttempt(timeout: restoreTimeout)
+        attempt = ticket
+        bootstrap = .checking
+        problem = nil
+        let deadline = Task { @MainActor in
+            do { try await Task.sleep(until: ticket.deadline, clock: .continuous) }
+            catch { return }
+            if attempt === ticket, ticket.expire() { bootstrap = .delayed }
+        }
+        // Owned by the app. A disappearing window cannot cancel another window's lookup.
         let task = Task { @MainActor in
-            defer { isRestoring = false }
+            defer {
+                deadline.cancel()
+                if attempt === ticket {
+                    attempt = nil
+                    restoreTask = nil
+                    if retryQueued {
+                        retryQueued = false
+                        Task { await bootstrapIfNeeded(retry: true) }
+                    }
+                }
+            }
             do {
-                if let restored = try await hub.restore() {
-                    let cached = await hub.cachedInventory(scope: restored.id)
-                    establish(restored, cached: cached)
+                let restored = try await hub.restore(attempt: ticket)
+                guard attempt === ticket, bootstrap == .checking else { return }
+                bootstrap = .ready
+                if let restored {
+                    establish(restored, cached: nil)
+                    if let cached = await hub.cachedInventory(scope: restored.id),
+                       session?.id == restored.id, checkedAt == nil, !accessDenied {
+                        fleet = FleetHealth(cached.devices, thresholds: preferences.thresholds)
+                        checkedAt = cached.checkedAt
+                    }
                 } else {
-                    await clearRestoredData()
+                    scheduleSignedOutCleanup()
                 }
             } catch {
+                guard attempt === ticket else { return }
                 problem = error as? HubError ?? .storage
-                if problem == .expired { await clearRestoredData() }
+                if problem == .expired {
+                    bootstrap = .ready
+                    scheduleSignedOutCleanup()
+                } else {
+                    bootstrap = .retry
+                }
             }
         }
         restoreTask = task
         await task.value
-        restoreTask = nil
     }
 
-    private func clearRestoredData() async {
-        store.clear()
-        Reminders.remove()
-        BackgroundRefresh.cancel()
-        await clearWidgets()
+    private func scheduleSignedOutCleanup() {
+        needsClear = true
+        widgetGeneration &+= 1
+        let generation = widgetGeneration
+        localCleanup = Task.detached(priority: .utility) { [store] in
+            store.clear()
+            SignedOutTasks.cancel()
+        }
+        Task { await hub.clearUnusedCache() }
+        Task { await clearWidgets(ifCurrent: generation) }
     }
 
     func connect(address: String, accessKey: String, remember: Bool) async {
-        guard session == nil, !connecting, !isRestoring, problem != .protectedData,
+        guard session == nil, !connecting, bootstrap.canSubmit, problem != .protectedData,
               (loginRetry ?? .distantPast) <= .now else { return }
         connecting = true
         problem = nil
@@ -104,6 +162,9 @@ final class Monitor {
         defer { connecting = false }
         do {
             let result = try await hub.login(address: address, accessKey: accessKey, remember: remember)
+            // Old settings and system requests must be gone before scheduling new ones.
+            await localCleanup?.value
+            localCleanup = nil
             establish(result, cached: nil)
         } catch {
             if case .rateLimited(let seconds) = error as? HubError {
@@ -198,8 +259,8 @@ final class Monitor {
             if wasEmpty {
                 confirmed = false
                 Task {
-                    await restore()
-                    if needsClear { await clearWidgets() }
+                    await bootstrapIfNeeded(retry: problem == .protectedData)
+                    if needsClear && session != nil { await clearWidgets() }
                     beginPolling()
                 }
             }
@@ -393,7 +454,7 @@ final class Monitor {
     }
 
     func refreshInBackground() async {
-        await restore()
+        await bootstrapIfNeeded(retry: problem == .protectedData)
         if session == nil, problem == .protectedData {
             // This task was scheduled while opted in. The session is still
             // locked, so defer without replacing the last confirmed snapshot.

@@ -52,23 +52,32 @@ actor HubClient {
                    remembered: remembered, backgroundAccess: record.backgroundAccess)
     }
 
-    func restore() throws -> HubSession? {
-        if let current = currentSession() { return current }
+    func restore(attempt: RestoreAttempt = RestoreAttempt()) throws -> HubSession? {
+        if let current = currentSession() {
+            try attempt.admit()
+            return current
+        }
         guard loginID == nil else { throw HubError.busy }
         guard let saved = try vault.read() else {
-            cache.clear()
+            try attempt.admit()
             return nil
         }
         guard saved.cookie.expires > .now,
               (try? HubAddress(saved.base, testOrigin: testOrigin))?.normalized == saved.base else {
+            try attempt.admit()
             clearSession()
             throw HubError.expired
         }
-        transport = makeTransport()
+        let restoredTransport = makeTransport()
+        try attempt.admit()
+        transport = restoredTransport
         remembered = true
         credential = saved
-        lastInventory = cache.read(scope: saved.id)
         return session(for: saved)
+    }
+
+    func clearUnusedCache() {
+        if credential == nil && loginID == nil { cache.clear() }
     }
 
     func login(address: String, accessKey: String, remember: Bool = true) async throws -> HubSession {
@@ -195,7 +204,9 @@ actor HubClient {
     }
 
     func cachedInventory(scope: UUID) -> Inventory? {
-        guard credential?.id == scope, !blocked, let lastInventory, lastInventory.isCurrent(at: .now)
+        guard credential?.id == scope, !blocked else { return nil }
+        if lastInventory == nil && remembered { lastInventory = cache.read(scope: scope) }
+        guard let lastInventory, lastInventory.isCurrent(at: .now)
         else { return nil }
         return lastInventory.inventory()
     }

@@ -90,9 +90,7 @@ private struct WindowRoot: View {
     var body: some View {
         @Bindable var router = router
         Group {
-            if monitor.isRestoring {
-                ProgressView("Checking session")
-            } else if monitor.session != nil && monitor.accessDenied {
+            if monitor.session != nil && monitor.accessDenied {
                 ContentUnavailableView {
                     Label("Access denied", systemImage: "lock")
                 } description: {
@@ -119,6 +117,7 @@ private struct WindowRoot: View {
             }
         }
         .environment(router)
+        .task { await monitor.bootstrapIfNeeded() }
         .overlay { PrivacyCover() }
         .onAppear { router.selection = CollectionTab(rawValue: restoredTab) ?? .fleet }
         .onChange(of: router.selection) { _, tab in restoredTab = tab.rawValue }
@@ -133,8 +132,8 @@ private struct WindowRoot: View {
             monitor.scene(windowID, active: phase == .active, needsList: needsList)
             acceptReminder()
         }
-        .task(id: phase) {
-            if phase == .active, !ProcessInfo.processInfo.arguments.contains("-guanlan-ui-testing") {
+        .task(id: phase == .active && monitor.bootstrap == .ready) {
+            if phase == .active, monitor.bootstrap == .ready, !ProcessInfo.processInfo.arguments.contains("-guanlan-ui-testing") {
                 await updater.check(manual: false)
             }
         }
@@ -143,7 +142,7 @@ private struct WindowRoot: View {
         }
         .onDisappear { monitor.scene(windowID, active: false, needsList: false) }
         .onChange(of: monitor.reminderRequest) { _, _ in acceptReminder() }
-        .onChange(of: monitor.isRestoring) { _, _ in acceptReminder() }
+        .onChange(of: monitor.bootstrap) { _, _ in acceptReminder() }
         .onOpenURL { url in
             if let route = WidgetRoute(url: url) { pending = route }
         }

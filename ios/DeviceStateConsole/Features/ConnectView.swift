@@ -62,6 +62,17 @@ struct ConnectView: View {
                 }
                 .disabled(monitor.connecting)
 
+                if monitor.bootstrap == .checking || monitor.bootstrap == .pending {
+                    ProgressView("Checking session")
+                } else if monitor.bootstrap == .delayed {
+                    Label("Storage is taking longer than expected. You can keep editing.", systemImage: "clock")
+                    if monitor.retryQueued {
+                        Text("Retry queued")
+                    } else {
+                        Button("Retry session check") { Task { await monitor.bootstrapIfNeeded(retry: true) } }
+                    }
+                }
+
                 if let problem = monitor.problem {
                     Section {
                         DesignStatusBanner(message: problem.message, tone: .error)
@@ -72,8 +83,13 @@ struct ConnectView: View {
                 }
 
                 Section {
-                    if monitor.problem == .protectedData {
-                        Button("Unlock and Retry") { Task { await monitor.restore() } }
+                    if monitor.bootstrap == .retry {
+                        Button {
+                            Task { await monitor.bootstrapIfNeeded(retry: true) }
+                        } label: {
+                            if monitor.problem == .protectedData { Text("Unlock and Retry") }
+                            else { Text("Retry session check") }
+                        }
                             .frame(maxWidth: .infinity)
                             .controlSize(.large)
                             .designPrimaryAction()
@@ -116,12 +132,12 @@ struct ConnectView: View {
         }
         .controlSize(.large)
         .designPrimaryAction()
-        .disabled(destination == nil || accessKey.isEmpty || monitor.connecting)
+        .disabled(destination == nil || accessKey.isEmpty || monitor.connecting || !monitor.bootstrap.canSubmit)
         .accessibilityIdentifier("login.connect")
     }
 
     private func connect() {
-        guard let destination, !accessKey.isEmpty, !monitor.connecting, monitor.problem != .protectedData,
+        guard monitor.bootstrap.canSubmit, let destination, !accessKey.isEmpty, !monitor.connecting, monitor.problem != .protectedData,
               (monitor.loginRetry ?? .distantPast) <= .now else { return }
         focus = nil
         let key = accessKey
