@@ -40,7 +40,7 @@ struct ConnectView: View {
                                 .textSelection(.enabled)
                         } icon: {
                             Image(systemName: "lock.shield.fill")
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BrandColors.online)
                         }
                     } else if !address.isEmpty {
                         DesignStatusBanner(message: HubError.invalidAddress.message, tone: .error)

@@ -6,9 +6,12 @@ enum DesignAccent: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    var color: Color? {
+    // Keep the legacy "system" raw value so existing choices survive upgrades.
+    static func resolve(_ raw: String) -> Self { Self(rawValue: raw) ?? .system }
+
+    var color: Color {
         switch self {
-        case .system: nil
+        case .system: BrandColors.accent
         case .blue: .blue
         case .green: .green
         case .purple: .purple
@@ -20,7 +23,7 @@ enum DesignAccent: String, CaseIterable, Identifiable, Sendable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .system: "System"
+        case .system: "Guanlan"
         case .blue: "Blue"
         case .green: "Green"
         case .purple: "Purple"
@@ -82,9 +85,9 @@ enum DesignBannerTone: Sendable {
 
     var color: Color {
         switch self {
-        case .error: .red
-        case .warning: .orange
-        case .success: .green
+        case .error: BrandColors.critical
+        case .warning: BrandColors.warning
+        case .success: BrandColors.online
         }
     }
 
@@ -127,7 +130,7 @@ struct ConnectBrandHeader: View {
                 .foregroundStyle(.tint)
                 .frame(width: 64, height: 64)
                 .background(
-                    Color.accentColor.opacity(0.12),
+                    TintShapeStyle().opacity(0.12),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
                 .accessibilityHidden(true)
@@ -213,13 +216,12 @@ struct DesignStatusBanner: View {
 }
 
 struct DesignExperienceControls: View {
-    var accentSelection: Binding<String>? = nil
     @AppStorage("design.accent") private var storedAccent = DesignAccent.system.rawValue
     @AppStorage("design.motion") private var motion = DesignMotion.system.rawValue
     @AppStorage("design.haptics") private var haptics = DesignHaptics.standard.rawValue
 
     private var activeAccent: Binding<String> {
-        accentSelection ?? $storedAccent
+        Binding(get: { DesignAccent.resolve(storedAccent).rawValue }, set: { storedAccent = $0 })
     }
 
     var body: some View {
@@ -242,20 +244,9 @@ struct DesignExperienceControls: View {
 }
 
 private struct DesignEnvironmentModifier: ViewModifier {
-    let defaultAccent: DesignAccent
-    let overrideAccentRaw: String?
     @AppStorage("design.accent") private var storedAccent = DesignAccent.system.rawValue
     @AppStorage("design.motion") private var motionRaw = DesignMotion.system.rawValue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-
-    private var resolvedTint: Color? {
-        let raw = overrideAccentRaw ?? storedAccent
-        let accent = DesignAccent(rawValue: raw) ?? .system
-        if accent == .system {
-            return defaultAccent.color
-        }
-        return accent.color
-    }
 
     private var disableMotion: Bool {
         let mode = DesignMotion(rawValue: motionRaw) ?? .system
@@ -268,7 +259,7 @@ private struct DesignEnvironmentModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .tint(resolvedTint)
+            .tint(DesignAccent.resolve(storedAccent).color)
             .transaction { transaction in
                 if disableMotion {
                     transaction.disablesAnimations = true
@@ -303,26 +294,35 @@ private struct DesignHapticModifier<T: Equatable>: ViewModifier {
     }
 }
 
+private struct PrimaryActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @AppStorage("design.accent") private var storedAccent = DesignAccent.system.rawValue
+
+    func makeBody(configuration: Configuration) -> some View {
+        let accent = DesignAccent.resolve(storedAccent)
+        let brand = accent == .system
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(brand ? BrandColors.actionLabel : Color.primary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 50)
+            .background(brand ? BrandColors.actionFill : accent.color.opacity(0.18), in: Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
+            .contentShape(Capsule())
+    }
+}
+
 extension View {
-    func designEnvironment(defaultAccent: DesignAccent = .system, overrideAccentRaw: String? = nil) -> some View {
-        modifier(DesignEnvironmentModifier(defaultAccent: defaultAccent, overrideAccentRaw: overrideAccentRaw))
+    func designEnvironment() -> some View {
+        modifier(DesignEnvironmentModifier())
     }
 
     func designHaptic<T: Equatable>(_ kind: DesignFeedback, trigger: T) -> some View {
         modifier(DesignHapticModifier(kind: kind, trigger: trigger))
     }
 
-    @ViewBuilder
     func designPrimaryAction() -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            self.buttonStyle(.glassProminent)
-        } else {
-            self.buttonStyle(.borderedProminent)
-        }
-        #else
-        self.buttonStyle(.borderedProminent)
-        #endif
+        buttonStyle(PrimaryActionStyle())
     }
 
     @ViewBuilder

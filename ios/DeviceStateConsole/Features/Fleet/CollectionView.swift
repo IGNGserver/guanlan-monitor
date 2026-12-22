@@ -220,7 +220,8 @@ private struct IssueButton: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             } icon: {
                 Image(systemName: issue.symbol)
-                    .foregroundStyle(issue.severity == .critical ? Color.red : Color.orange)
+                    .foregroundStyle(issue.resource == nil ? BrandColors.offline :
+                                     (issue.severity == .critical ? BrandColors.critical : BrandColors.warning))
             }
         }
         .accessibilityIdentifier("issue.\(device.deviceId).\(issue.id)")
