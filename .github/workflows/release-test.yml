@@ -780,8 +780,9 @@ jobs:
           path: release/android/guanlan-android-v*.apk
           if-no-files-found: error
 
-  ios:
-    name: Build unsigned iOS IPAs
+  ios_official:
+    name: Build unsigned iOS IPAs (official)
+    if: ${{ vars.FORCE_SELF_HOSTED_IOS != 'true' }}
     runs-on: xcode-27
     needs: verify
     timeout-minutes: 25
@@ -831,6 +832,60 @@ jobs:
           path: dist-ios/guanlan-ios-v*.ipa
           if-no-files-found: error
 
+  ios_self_hosted:
+    name: Build unsigned iOS IPAs (self-hosted macos26-dev fallback)
+    needs: [verify, ios_official]
+    if: ${{ always() && !cancelled() && needs.verify.result == 'success' && (vars.FORCE_SELF_HOSTED_IOS == 'true' || (needs.ios_official.result != 'success' && needs.ios_official.result != 'skipped')) }}
+    runs-on: [self-hosted, macOS, X64, ios27-sdk]
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode-26.6-iOS27.app/Contents/Developer
+      TOOLCHAINS: org.swift.644202612011a
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify patched Xcode and iOS 27 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR" || { echo "Patched Xcode with iOS 27 SDK required"; exit 1; }
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iphoneos SDK: ${sdk_version}"
+          [[ "$sdk_version" == 27.* ]] || { echo "Expected iOS 27.x SDK, got ${sdk_version}"; exit 1; }
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.33.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Prepare versioned resources and verify target boundaries
+        run: |
+          python3 ios/scripts/prepare.py
+          python3 ios/scripts/verify.py
+          node scripts/verify-version.mjs
+          plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
+          xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
+
+      - name: Archive and inspect iOS IPA
+        run: bash ios/scripts/archive.sh
+
+      - name: Upload iOS assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-release-assets
+          path: dist-ios/guanlan-ios-v*.ipa
+          overwrite: true
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
     runs-on: ubuntu-latest
@@ -841,8 +896,9 @@ jobs:
       - linux-gui
       - headless-linux
       - android
-      - ios
-    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' }}
+      - ios_official
+      - ios_self_hosted
+    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' && (needs.ios_official.result == 'success' || needs.ios_self_hosted.result == 'success') }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
