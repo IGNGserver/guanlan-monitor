@@ -17,6 +17,7 @@ struct LivePreferences {
     var topic: LiveTopic = .metrics
     var interval = 1
     var paused = false
+    var cursor: Date?
 }
 
 /// Belongs to one window, above the split/stack layout transition.
@@ -26,6 +27,7 @@ final class Investigation {
     var history: [Destination: HistorySelection] = [:]
     var traffic: [DeviceKey: TrafficQuery] = [:]
     var live: [DeviceKey: LivePreferences] = [:]
+    var processTables: [DeviceKey: ProcessTableState] = [:]
     let overview = ReadPage<OverviewMetricsResponse>()
     var overviewWindow = HistoryWindow.fiveMinutes {
         didSet { if overviewWindow != oldValue { fleetCursor = nil } }

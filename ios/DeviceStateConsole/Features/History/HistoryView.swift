@@ -11,6 +11,8 @@ struct HistoryView: View {
     @State private var retry = 0
     @State private var traces: [Trace] = []
 
+    @State private var choosingRange = false
+
     private var destination: Destination { .history(key, resource) }
     private var selection: HistorySelection {
         get { router.investigation.history[destination] ?? HistorySelection() }
@@ -41,6 +43,7 @@ struct HistoryView: View {
                     }
                 }
                 .accessibilityIdentifier("history.range")
+                .accessibilityValue(Text(verbatim: selection.window.rawValue))
             }
             ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
             if let response = page.value, DeviceKey(response.device.deviceId) == key,
@@ -48,7 +51,40 @@ struct HistoryView: View {
                 content(response)
             }
         }
+        .readablePanel(DesignMetrics.wideMaxWidth)
         .navigationTitle(resource.title)
+        .toolbar {
+            if router.layout.split {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { choosingRange = true } label: {
+                        Label(tr("Time range"), systemImage: "calendar.badge.clock")
+                    }
+                    .accessibilityIdentifier("history.chooseRange")
+                    .popover(isPresented: $choosingRange) {
+                        ScrollView {
+                            VStack(alignment: .leading) {
+                                ForEach(HistoryWindow.allCases, id: \.self) { window in
+                                    Button {
+                                        selection.window = window
+                                        selection.cursor = nil
+                                        choosingRange = false
+                                    } label: {
+                                        HStack {
+                                            Text(window.rawValue)
+                                            Spacer()
+                                            if selection.window == window { Image(systemName: "checkmark") }
+                                        }.frame(minHeight: 44).contentShape(Rectangle())
+                                    }
+                                    .accessibilityIdentifier("history.choose." + window.rawValue)
+                                }
+                            }.padding()
+                        }
+                        .frame(idealWidth: 260, idealHeight: 380)
+                        .presentationCompactAdaptation(.sheet)
+                    }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { retry += 1 }
         .readMetrics(page, monitor: monitor, device: key, window: selection.window, active: active, retry: retry)
@@ -149,6 +185,7 @@ struct FleetTrendView: View {
     private var page: ReadPage<OverviewMetricsResponse> { state.overview }
     @State private var traces: [Trace] = []
 
+    @State private var choosingDevices = false
     private var state: Investigation { router.investigation }
     var body: some View {
         @Bindable var state = self.state
@@ -181,23 +218,44 @@ struct FleetTrendView: View {
                             }.value
                             if !Task.isCancelled { traces = prepared }
                         }
-                    Menu(tr("Compare devices")) {
-                        ForEach(devices, id: \.key) { row in
-                            let included = selected.contains(row.key)
-                            Button {
-                                state.comparison = included ? selected.filter { $0 != row.key } : selected + [row.key]
-                                state.fleetCursor = nil
-                            } label: {
-                                let name = monitor.fleet[row.key].map { monitor.fleet.name(of: $0) } ?? row.hostname
-                                if included { Label(name, systemImage: "checkmark") } else { Text(name) }
-                            }
-                            .disabled(included ? selected.count == 1 : selected.count >= 3)
-                        }
+                    if !router.layout.split {
+                        Menu(tr("Compare devices")) { deviceChoices(devices, selected: selected) }
                     }
                 }
             }
         } header: { Text(state.overviewWindow.rawValue) }
         .onChange(of: state.overviewWindow) { traces = [] }
+        .toolbar {
+            if router.layout.split, let value = page.value, value.window == state.overviewWindow.rawValue {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { choosingDevices = true } label: {
+                        Label(tr("Compare devices"), systemImage: "rectangle.on.rectangle")
+                    }
+                    .accessibilityIdentifier("overview.compare")
+                    .popover(isPresented: $choosingDevices) {
+                        let devices = value.instances.filter { monitor.fleet[DeviceKey($0.deviceId)] != nil }
+                        let selected = selection(in: devices, preferred: monitor.preferences.pins.map(\.key))
+                        List { deviceChoices(devices, selected: selected) }
+                            .frame(idealWidth: 340, idealHeight: 420)
+                            .presentationCompactAdaptation(.sheet)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func deviceChoices(_ devices: [OverviewInstanceSeries], selected: [DeviceKey]) -> some View {
+        ForEach(devices, id: \.key) { row in
+            let included = selected.contains(row.key)
+            Button {
+                state.comparison = included ? selected.filter { $0 != row.key } : selected + [row.key]
+                state.fleetCursor = nil
+            } label: {
+                let name = monitor.fleet[row.key].map { monitor.fleet.name(of: $0) } ?? row.hostname
+                if included { Label(name, systemImage: "checkmark") } else { Text(name) }
+            }
+            .disabled(included ? selected.count == 1 : selected.count >= 3)
+        }
     }
 
     private func selection(in rows: [OverviewInstanceSeries], preferred: [DeviceKey]) -> [DeviceKey] {

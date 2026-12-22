@@ -1,5 +1,19 @@
 import SwiftUI
 
+struct SettingsIndex: View {
+    @Environment(WindowRouter.self) private var router
+    var body: some View {
+        List {
+            Button("Settings") { router.openSettings() }
+            Button("Pinned Devices") { router.openSettings(.pins) }
+            Button("Attention Thresholds") { router.openSettings(.thresholds) }
+            Button("Widget Sharing") { router.openSettings(.widgets) }
+            Button("Daily Reminder") { router.openSettings(.reminders) }
+        }
+        .navigationTitle("On This Device")
+    }
+}
+
 struct SettingsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
@@ -12,8 +26,11 @@ struct SettingsView: View {
     @State private var versionFailure: HubError?
 
     var body: some View {
-        @Bindable var router = router
-        NavigationStack(path: localOnly ? $localPath : $router.settingsPath) {
+        let revision = router.layoutRevision
+        let path = Binding(get: { router.settingsPath }, set: {
+            if router.layoutRevision == revision, router.showingSettings { router.settingsPath = $0 }
+        })
+        NavigationStack(path: localOnly ? $localPath : path) {
             Form {
                 if localOnly {
                     Section("On This Device") {
@@ -122,14 +139,18 @@ struct SettingsView: View {
                     }
                 }
             }
+            .readablePanel(DesignMetrics.formMaxWidth)
             .navigationTitle("Settings")
             .navigationDestination(for: SettingsPage.self) { page in
-                switch page {
-                case .widgets: WidgetSettings()
-                case .pins: PinSettings()
-                case .thresholds: RuleSettings()
-                case .reminders: ReminderSettings()
+                Group {
+                    switch page {
+                    case .widgets: WidgetSettings()
+                    case .pins: PinSettings()
+                    case .thresholds: RuleSettings()
+                    case .reminders: ReminderSettings()
+                    }
                 }
+                .readablePanel(DesignMetrics.formMaxWidth)
             }
             .confirmationDialog("Sign out of this Hub?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { Task { await monitor.disconnect() } }

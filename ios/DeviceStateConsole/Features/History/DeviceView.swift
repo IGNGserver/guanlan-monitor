@@ -9,6 +9,11 @@ struct DeviceView: View {
     @State private var page = ReadPage<MetricsResponse>()
     @Environment(\.dynamicTypeSize) private var type
     @State private var retry = 0
+    @State private var paneWidth: CGFloat = 0
+
+    private var columns: Int {
+        WorkspaceLayout.summaryColumns(width: paneWidth, accessibility: type.isAccessibilitySize)
+    }
 
     private var active: Bool {
         phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .device(key)
@@ -60,6 +65,8 @@ struct DeviceView: View {
                 ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
+        .readablePanel(DesignMetrics.readingMaxWidth)
         .navigationTitle(monitor.fleet[key]?.displayName ?? tr("Device"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -85,15 +92,23 @@ struct DeviceView: View {
 
     private func historyLinks(_ device: DeviceSummary) -> some View {
         Section {
-            ForEach(Resource.allCases, id: \.self) { resource in
-                NavigationLink(value: Destination.history(key, resource)) {
-                    LabeledContent {
-                        if device.state == .online, let reading = device.percentage(resource) {
-                            Text(ReadingUnit.percent.format(reading)).monospacedDigit()
+            if columns == 2 {
+                let resources = Array(Resource.allCases)
+                Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                    ForEach(Array(stride(from: 0, to: resources.count, by: 2)), id: \.self) { index in
+                        GridRow {
+                            historyLink(resources[index], device: device)
+                            if index + 1 < resources.count {
+                                historyLink(resources[index + 1], device: device)
+                            }
                         }
-                    } label: { Label(resource.title, systemImage: resource.symbol) }
+                    }
                 }
-                .accessibilityIdentifier("history." + resource.rawValue)
+                .buttonStyle(.borderless)
+            } else {
+                ForEach(Resource.allCases, id: \.self) { resource in
+                    historyLink(resource, device: device)
+                }
             }
         } header: { Text(tr("Reported history")) }
           footer: {
@@ -101,6 +116,21 @@ struct DeviceView: View {
                 Text(tr("Readings reflect the last report and may be out of date."))
             }
         }
+    }
+
+    private func historyLink(_ resource: Resource, device: DeviceSummary) -> some View {
+        NavigationLink(value: Destination.history(key, resource)) {
+            LabeledContent {
+                if device.state == .online, let reading = device.percentage(resource) {
+                    Text(ReadingUnit.percent.format(reading)).monospacedDigit()
+                }
+            } label: { Label(resource.title, systemImage: resource.symbol) }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, columns == 2 ? 12 : 0)
+            .background(columns == 2 ? BrandColors.group : Color.clear,
+                        in: RoundedRectangle(cornerRadius: DesignMetrics.insetRadius))
+        }
+        .accessibilityIdentifier("history." + resource.rawValue)
     }
 
     @ViewBuilder private func host(_ report: MetricsResponse) -> some View {

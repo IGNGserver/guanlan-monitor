@@ -89,6 +89,7 @@ struct ConnectView: View {
                     .padding(.vertical, 8)
                     .background(.bar)
             }
+            .frame(maxWidth: 600)
             .designFormContainer()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Connect to Hub")
@@ -108,6 +109,7 @@ struct ConnectView: View {
                 .frame(maxWidth: .infinity)
                 .controlSize(.large)
                 .designPrimaryAction()
+                .accessibilityIdentifier("login.retry")
         } else if let retry = monitor.loginRetry {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if context.date < retry {

@@ -7,25 +7,29 @@ private extension LiveProcess {
     var memoryOrder: Double { memoryBytes ?? -.infinity }
 }
 
+struct ProcessTableState {
+    var sort = [KeyPathComparator(\LiveProcess.cpuOrder, order: .reverse)]
+    var selection: String?
+}
+
 struct ProcessList: View {
+    @Binding var table: ProcessTableState
     let processes: LiveProcesses
     let wide: Bool
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var sort = [KeyPathComparator(\LiveProcess.cpuOrder, order: .reverse)]
-    @State private var selection: String?
 
     var body: some View {
-        let ordered = processes.items.sorted(using: sort)
+        let ordered = processes.items.sorted(using: table.sort)
         Section {
             if wide && !textSize.isAccessibilitySize {
-                Table(ordered, selection: $selection, sortOrder: $sort) {
+                Table(ordered, selection: $table.selection, sortOrder: $table.sort) {
                     TableColumn(tr("Name"), value: \.name)
                     TableColumn("PID", value: \.pid) { Text($0.pid.formatted()) }.width(68)
                     TableColumn("CPU", value: \.cpuOrder) { Text(ReadingUnit.percent.format($0.cpuPercent)) }
                     TableColumn("RSS", value: \.memoryOrder) { Text(ReadingUnit.bytes.format($0.memoryBytes)) }
                 }
                 .frame(minHeight: 320)
-                if let item = ordered.first(where: { $0.id == selection }) { details(item) }
+                if let item = ordered.first(where: { $0.id == table.selection }) { details(item) }
             } else {
                 ForEach(ordered) { item in
                     DisclosureGroup {

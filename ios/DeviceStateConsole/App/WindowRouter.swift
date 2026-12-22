@@ -80,7 +80,63 @@ final class WindowRouter {
         else { selection = CollectionTab(rawValue: raw) ?? .fleet }
     }
     var paths: [CollectionTab: [Destination]] = [:]
+    private(set) var layout = WorkspaceLayout.compact
+    private(set) var layoutRevision = 0
     var columns = NavigationSplitViewVisibility.all
+    @ObservationIgnored var scrollAnchors: [CollectionTab: DeviceKey] = [:]
+    private var preferredColumns: NavigationSplitViewVisibility?
+
+    func resize(to next: WorkspaceLayout) {
+        guard next != layout else { return }
+        layoutRevision += 1
+        layout = next
+        if next.split {
+            if preferredColumns == .detailOnly, currentDestination != nil {
+                columns = .detailOnly
+            } else {
+                columns = next == .double ? .doubleColumn : preferredColumns ?? next.defaultColumns
+                if columns == .detailOnly { columns = next.defaultColumns }
+            }
+        }
+    }
+
+    func setColumns(_ value: NavigationSplitViewVisibility, revision: Int) {
+        guard revision == layoutRevision, layout.split, value != columns else { return }
+        columns = value
+        preferredColumns = value
+    }
+
+    func toggleSidebar() {
+        setColumns(columns == .all ? .doubleColumn : .all, revision: layoutRevision)
+    }
+
+    func revealMaster() {
+        if layout.split && columns == .detailOnly {
+            setColumns(.doubleColumn, revision: layoutRevision)
+        }
+    }
+
+    func navigate(to next: WorkspaceArea) {
+        area = next
+        revealMaster()
+    }
+
+    func selectDevice(_ key: DeviceKey?, in tab: CollectionTab, revision: Int) {
+        guard let key, revision == layoutRevision, layout.split, !showingSettings,
+              selection == tab, currentDestination?.deviceKey != key else { return }
+        show(.device(key))
+    }
+
+    func updatePath(_ path: [Destination], tab: CollectionTab, revision: Int, root: Destination? = nil) {
+        guard revision == layoutRevision, !showingSettings, selection == tab else { return }
+        if layout.split {
+            guard let root, paths[tab]?.first == root else { return }
+            paths[tab] = [root] + path
+        } else {
+            paths[tab] = path
+        }
+    }
+
     var search = ""
     var searching = false
     var filter = DirectoryFilter.all
@@ -114,10 +170,13 @@ final class WindowRouter {
     func setDirectory(_ filter: DirectoryFilter) {
         selection = .devices
         self.filter = filter
+        scrollAnchors[.devices] = nil
+        revealMaster()
         paths[.devices] = []
     }
 
     func find() {
+        revealMaster()
         selection = .devices
         paths[.devices] = []
         searching = true
@@ -132,7 +191,7 @@ final class WindowRouter {
 
     func openSettings(_ page: SettingsPage? = nil) {
         settingsPath = page.map { [$0] } ?? []
-        area = .settings
+        navigate(to: .settings)
     }
 
     func show(_ destination: Destination) {
@@ -148,7 +207,7 @@ final class WindowRouter {
         case .fleet, .attention:
             selection = route == .fleet ? .fleet : .attention
             paths[selection] = []
-            if columns == .detailOnly { columns = .doubleColumn }
+            revealMaster()
         case .settings:
             openSettings(.widgets)
         case .device(let reference, let panel):

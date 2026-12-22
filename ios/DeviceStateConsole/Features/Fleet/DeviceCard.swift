@@ -114,3 +114,53 @@ struct DeviceCard: View {
         }
     }
 }
+
+/// The unselected detail column can use more space than the master list.
+struct FleetDashboard: View {
+    @Environment(Monitor.self) private var monitor
+    @Environment(WindowRouter.self) private var router
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let count = WorkspaceLayout.tiles(width: width, accessibility: type.isAccessibilitySize)
+        let fleet = monitor.fleet
+        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+            if count == 2 {
+                GridRow {
+                    tile(.online, count: fleet.online)
+                    tile(.offline, count: fleet.offline)
+                }
+            } else {
+                GridRow { tile(.online, count: fleet.online) }
+                GridRow { tile(.offline, count: fleet.offline) }
+            }
+            if fleet.unknown > 0 {
+                GridRow { tile(.unknown, count: fleet.unknown).gridCellColumns(count) }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .buttonStyle(.borderless)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func tile(_ status: WidgetStatus, count: Int) -> some View {
+        Button {
+            router.resetFilters()
+            router.status = status
+            router.setDirectory(.all)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(status.label, systemImage: status.symbol)
+                    .foregroundStyle(status == .online ? BrandColors.online : BrandColors.offline)
+                Text(count.formatted()).font(.title.bold()).monospacedDigit()
+                if !monitor.confirmed { Text("Last confirmed").font(.caption) }
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(BrandColors.group, in: RoundedRectangle(cornerRadius: DesignMetrics.cardRadius))
+        }
+    }
+}

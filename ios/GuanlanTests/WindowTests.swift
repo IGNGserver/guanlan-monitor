@@ -3,6 +3,77 @@ import XCTest
 
 final class WindowTests: XCTestCase {
     @MainActor
+    func testResizeRejectsStaleBindingsAndPreservesInvestigation() async {
+        let router = WindowRouter()
+        let key = DeviceKey("a")
+        let chart = Destination.history(key, .cpu)
+        router.setDirectory(.pinned)
+        router.scrollAnchors[.devices] = key
+        router.search = "group"
+        router.show(.device(key))
+        router.push(chart)
+        let date = Date()
+        router.investigation.history[chart] = HistorySelection(window: .day, cursor: date)
+        var table = ProcessTableState()
+        table.selection = "row"
+        table.sort = [KeyPathComparator(\LiveProcess.pid)]
+        router.investigation.processTables[key] = table
+        for layout in [WorkspaceLayout.double, .triple, .compact, .double] {
+            let previous = router.layoutRevision
+            router.resize(to: layout)
+            router.updatePath([], tab: .devices, revision: previous)
+            router.selectDevice(key, in: .devices, revision: router.layoutRevision)
+            router.selectDevice(nil, in: .devices, revision: router.layoutRevision)
+            XCTAssertEqual(router.currentDestination, chart)
+            XCTAssertEqual(router.search, "group")
+            XCTAssertEqual(router.filter, .pinned)
+            XCTAssertEqual(router.scrollAnchors[.devices], key)
+            XCTAssertEqual(router.investigation.history[chart]?.cursor, date)
+            XCTAssertEqual(router.investigation.processTables[key]?.selection, "row")
+            XCTAssertEqual(router.investigation.processTables[key]?.sort, table.sort)
+        }
+        router.toggleSidebar()
+        XCTAssertEqual(router.columns, .all)
+        router.navigate(to: .settings)
+        XCTAssertNil(router.currentDestination)
+        router.navigate(to: .overview)
+        XCTAssertEqual(router.currentDestination, chart)
+        router.selectDevice(DeviceKey("b"), in: .devices, revision: router.layoutRevision)
+        XCTAssertEqual(router.currentDestination, .device(DeviceKey("b")))
+    }
+
+    @MainActor
+    func testColumnPreferenceAndPausedLiveViewAreWindowLocal() async {
+        let router = WindowRouter()
+        let key = DeviceKey("a")
+        let cursor = Date()
+        router.resize(to: .triple)
+        router.setDirectory(.group("Studio"))
+        router.show(.live(key))
+        router.investigation.live[key] = LivePreferences(paused: true, cursor: cursor)
+        router.setColumns(.detailOnly, revision: router.layoutRevision)
+        router.resize(to: .compact)
+        router.resize(to: .double)
+        XCTAssertEqual(router.columns, .detailOnly)
+        XCTAssertEqual(router.currentDestination, .live(key))
+        XCTAssertEqual(router.investigation.live[key]?.paused, true)
+        XCTAssertEqual(router.investigation.live[key]?.cursor, cursor)
+        router.openSettings(.widgets)
+        XCTAssertEqual(router.columns, .doubleColumn)
+        router.resize(to: .triple)
+        XCTAssertEqual(router.settingsPath, [.widgets])
+        router.navigate(to: .overview)
+        XCTAssertEqual(router.filter, .group("Studio"))
+        XCTAssertEqual(router.currentDestination, .live(key))
+        router.setColumns(.detailOnly, revision: router.layoutRevision)
+        router.find()
+        XCTAssertTrue(router.searching)
+        XCTAssertEqual(router.columns, .doubleColumn)
+        XCTAssertTrue(router.paths[.devices]?.isEmpty == true)
+        XCTAssertNil(WindowRouter().investigation.live[key])
+    }
+
+    @MainActor
     func testOverviewModesAndSettingsKeepPathsSeparate() async {
         let router = WindowRouter()
         router.restoreArea("devices")

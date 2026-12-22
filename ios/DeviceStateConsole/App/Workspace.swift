@@ -13,6 +13,7 @@ extension EnvironmentValues {
 
 struct Workspace: View {
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
@@ -25,7 +26,21 @@ struct Workspace: View {
         let active = phase == .active && router.area == .overview && router.currentDestination == nil
             && (router.selection == .fleet || router.trendCards) && monitor.confirmed
             && !monitor.fleet.devices.isEmpty && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview)
-        shell.task(id: QueryTask(key: query, active: active, retry: state.overviewRetry)) {
+        shell.background {
+            // The keyboard may cover the list, but must not replace the search field's stack.
+            GeometryReader { proxy in
+                let layout = WorkspaceLayout(width: proxy.size.width, height: proxy.size.height,
+                                             regular: sizeClass == .regular, accessibility: type.isAccessibilitySize)
+                Color.clear.onChange(of: layout, initial: true) { _, value in router.resize(to: value) }
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+        .onChange(of: monitor.fleet.devices.map(\.key)) { _, keys in
+            if monitor.confirmed, let key = router.currentDestination?.deviceKey, !keys.contains(key) {
+                router.revealMaster()
+            }
+        }
+        .task(id: QueryTask(key: query, active: active, retry: state.overviewRetry)) {
             guard active else { return }
             await state.overview.load(query, monitor: monitor, repeatEvery: window.pollSeconds) { hub, scope in
                 try await hub.overview(scope: scope, window: window.rawValue, pointBudget: budget)
@@ -35,20 +50,35 @@ struct Workspace: View {
 
     @ViewBuilder private var shell: some View {
         @Bindable var router = router
-        if sizeClass == .regular {
-            NavigationSplitView(columnVisibility: $router.columns) {
+        if router.layout.split {
+            let revision = router.layoutRevision
+            NavigationSplitView(columnVisibility: Binding(
+                get: { router.columns },
+                set: { router.setColumns($0, revision: revision) }
+            )) {
                 sidebar
-                    .navigationSplitViewColumnWidth(min: 185, ideal: 225, max: 320)
+                    .navigationSplitViewColumnWidth(min: 210, ideal: 225, max: 250)
             } content: {
-                if router.showingSettings {
-                    SettingsView()
-                } else {
-                    CollectionView(tab: router.selection, split: true)
-                        .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 500)
+                Group {
+                    if router.showingSettings {
+                        SettingsIndex()
+                    } else {
+                        CollectionView(tab: router.selection, split: true)
+                    }
+                }
+                .navigationSplitViewColumnWidth(min: 280, ideal: router.layout == .double ? 290 : 320, max: 360)
+                .toolbar {
+                    if router.columns != .all {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { router.toggleSidebar() } label: {
+                                Label("Toggle Sidebar", systemImage: "sidebar.left")
+                            }.accessibilityIdentifier("sidebar.toggle")
+                        }
+                    }
                 }
             } detail: {
                 if router.showingSettings {
-                    ContentUnavailableView("Settings", systemImage: "gearshape")
+                    SettingsView()
                 } else { splitDetail }
             }
             .navigationSplitViewStyle(.balanced)
@@ -70,8 +100,16 @@ struct Workspace: View {
 
     private var sidebar: some View {
         @Bindable var router = router
+        let revision = router.layoutRevision
+        let sidebarSelection = Binding<SidebarItem?>(
+            get: { router.sidebarItem },
+            set: { value in
+                guard revision == router.layoutRevision, value != router.sidebarItem else { return }
+                router.sidebarItem = value
+            }
+        )
         let groups = monitor.fleet.devices.compactMap(\.group).filter { !$0.isEmpty }
-        return List(selection: $router.sidebarItem) {
+        return List(selection: sidebarSelection) {
             Section {
                 ForEach(CollectionTab.allCases, id: \.self) { tab in
                     Label(tab.label, systemImage: tab.symbol)
@@ -98,9 +136,10 @@ struct Workspace: View {
     }
 
     private func compact(_ tab: CollectionTab) -> some View {
+        let revision = router.layoutRevision
         let path = Binding(
             get: { router.paths[tab] ?? [] },
-            set: { if sizeClass != .regular && router.selection == tab && !router.showingSettings { router.paths[tab] = $0 } }
+            set: { router.updatePath($0, tab: tab, revision: revision) }
         )
         return NavigationStack(path: path) {
             CollectionView(tab: tab, split: false)
@@ -114,21 +153,23 @@ struct Workspace: View {
 
     private var splitDetail: some View {
         let tab = router.selection
+        let revision = router.layoutRevision
         let root = router.paths[tab]?.first
         let path = Binding(
             get: { Array((router.paths[tab] ?? []).dropFirst()) },
-            set: { newPath in
-                guard let root, sizeClass == .regular, router.paths[tab]?.first == root else { return }
-                router.paths[tab] = [root] + newPath
-            }
+            set: { router.updatePath($0, tab: tab, revision: revision, root: root) }
         )
         return NavigationStack(path: path) {
             Group {
                 if let root {
                     DestinationView(destination: root)
                 } else if tab == .fleet, !monitor.fleet.devices.isEmpty {
-                    List { FleetTrendView() }
-                        .navigationTitle("Trends")
+                    List {
+                        FleetDashboard()
+                        FleetTrendView()
+                    }
+                    .readablePanel(DesignMetrics.wideMaxWidth)
+                    .navigationTitle("Trends")
                 } else {
                     ContentUnavailableView("Select a device", systemImage: "desktopcomputer",
                                            description: Text("Choose a device or a reading to inspect it here."))

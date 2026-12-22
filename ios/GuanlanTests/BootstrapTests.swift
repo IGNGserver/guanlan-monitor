@@ -6,19 +6,19 @@ private final class StartupVault: HubVault, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var reads: Int { lock.withLock { count } }
-    let delay: TimeInterval
+    let gate: DispatchSemaphore?
     let failure: HubError?
 
-    init(delay: TimeInterval = 0, failure: HubError? = nil) {
-        self.delay = delay
+    init(gate: DispatchSemaphore? = nil, failure: HubError? = nil) {
+        self.gate = gate
         self.failure = failure
     }
 
     func read() throws -> HubCredential? {
         let first = lock.withLock { count += 1; return count == 1 }
         if first, let failure { throw failure }
-        if first && delay > 0 {
-            Thread.sleep(forTimeInterval: delay)
+        if first, let gate {
+            guard gate.wait(timeout: .now() + 10) == .success else { throw HubError.storage }
             return HubCredential(id: UUID(), base: "https://example.invalid", issuedAt: .now,
                                  cookie: HubCookie(value: UUID().uuidString, expires: .now.addingTimeInterval(60)),
                                  backgroundAccess: false)
@@ -64,10 +64,17 @@ final class BootstrapTests: XCTestCase {
     }
 
     @MainActor func testLateResultCannotInstallCredentials() async throws {
-        let monitor = makeMonitor(StartupVault(delay: 0.35), timeout: .milliseconds(30))
+        // Keep the read pending until we observe the independent deadline,
+        // even when a busy simulator suspends the test for several frames.
+        let gate = DispatchSemaphore(value: 0)
+        let monitor = makeMonitor(StartupVault(gate: gate), timeout: .milliseconds(30))
         let lookup = Task { await monitor.bootstrapIfNeeded() }
-        try await Task.sleep(for: .milliseconds(120))
+        let limit = ContinuousClock.now.advanced(by: .seconds(5))
+        while monitor.bootstrap != .delayed, ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(monitor.bootstrap, .delayed)
+        gate.signal()
         await lookup.value
         let current = await monitor.hub.currentSession()
         XCTAssertNil(current)
