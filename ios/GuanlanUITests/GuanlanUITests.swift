@@ -22,6 +22,19 @@ final class GuanlanUITests: XCTestCase {
     }
 
     @MainActor
+    func testLocalSettingsBeforeLogin() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-guanlan-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["settings.logout"].exists)
+        XCTAssertFalse(app.buttons["Check Hub Version"].exists)
+    }
+
+    @MainActor
     func testReadOnlyJourney() throws {
         guard let file = Bundle(for: Self.self).url(forResource: "Loopback", withExtension: "json") else {
             throw XCTSkip("Start the isolated Hub with ios/scripts/test.sh")
@@ -48,7 +61,9 @@ final class GuanlanUITests: XCTestCase {
         key.tap()
         key.typeText(fixture.accessKey + "\n")
 
-        find("fleet.attention", timeout: 30).tap()
+        let summary = find("fleet.attention", timeout: 30)
+        _ = find("overview.range")
+        summary.tap()
         find("issue.\(fixture.deviceID).cpu").tap()
         _ = find("history.range")
         _ = find("history.metric")
@@ -60,7 +75,9 @@ final class GuanlanUITests: XCTestCase {
         _ = find("traffic.received")
 
         app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
-        find("settings.open").tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
         find("settings.logout").tap()
         // SwiftUI's confirmation dialog can expose the same action through
         // multiple accessibility nodes while its presentation is settling.

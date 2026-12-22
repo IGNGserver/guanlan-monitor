@@ -203,3 +203,17 @@
 "Retry session check" = "重新核对登录状态";
 "Storage is taking longer than expected. You can keep editing." = "读取本机存储时间较长，你可以继续填写。";
 "Retry queued" = "将在当前读取结束后重试";
+"Use the HTTPS address provided by your Hub administrator." = "请使用中枢管理员提供的 HTTPS 地址。";
+"Overview" = "总览";
+"Summary" = "摘要";
+"Compact" = "紧凑";
+"Trend cards" = "趋势卡片";
+"Density" = "显示密度";
+"Offline devices" = "离线设备";
+"All groups" = "所有分组";
+"Overview range" = "总览范围";
+"Hardware" = "硬件";
+"Live" = "实时";
+"Last known readings" = "上次读数";
+"%lld devices" = "%lld 台设备";
+"Device" = "设备";

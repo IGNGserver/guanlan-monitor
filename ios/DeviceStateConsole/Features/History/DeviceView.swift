@@ -4,12 +4,14 @@ struct DeviceView: View {
     let key: DeviceKey
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
+    @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
     @State private var page = ReadPage<MetricsResponse>()
+    @Environment(\.dynamicTypeSize) private var type
     @State private var retry = 0
 
     private var active: Bool {
-        phase == .active && !router.showingSettings && router.currentDestination == .device(key)
+        phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .device(key)
     }
 
     var body: some View {
@@ -26,36 +28,33 @@ struct DeviceView: View {
                         Label(issue.label, systemImage: issue.symbol)
                     }
                 }
-                Section {
-                    NavigationLink(value: Destination.live(key)) {
-                        Label(tr("Live inspection"), systemImage: "waveform.path.ecg")
+                Picker("Device", selection: Binding(
+                    get: { router.investigation.panels[key] ?? .overview },
+                    set: { panel in
+                        if panel == .live { router.push(.live(key)) }
+                        else { router.investigation.panels[key] = panel }
                     }
-                    .accessibilityIdentifier("device.live")
+                )) {
+                    Text("Overview").tag(DevicePanel.overview)
+                    Text("Hardware").tag(DevicePanel.hardware)
+                    Text("Live").tag(DevicePanel.live)
+                }
+                .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
+                .accessibilityIdentifier("device.panel")
+                if router.investigation.panels[key] == .hardware {
+                    ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
+                    if let report = page.value, DeviceKey(report.device.deviceId) == key {
+                        host(report)
+                        ForEach(Resource.allCases, id: \.self) { resource in
+                            HardwareDetails(response: report, resource: resource)
+                        }
+                    }
+                } else {
                     NavigationLink(value: Destination.traffic(key)) {
                         Label(tr("Traffic calendar"), systemImage: "calendar")
                     }
                     .accessibilityIdentifier("device.traffic")
-                }
-                Section {
-                    ForEach(Resource.allCases, id: \.self) { resource in
-                        NavigationLink(value: Destination.history(key, resource)) {
-                            LabeledContent {
-                                if device.state == .online, let reading = device.percentage(resource) {
-                                    Text(ReadingUnit.percent.format(reading)).monospacedDigit()
-                                }
-                            } label: { Label(resource.title, systemImage: resource.symbol) }
-                        }
-                        .accessibilityIdentifier("history." + resource.rawValue)
-                    }
-                } header: { Text(tr("Reported history")) }
-                  footer: {
-                    if !device.hasRecentReport(at: .now) {
-                        Text(tr("Readings reflect the last report and may be out of date."))
-                    }
-                }
-                ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
-                if let report = page.value, DeviceKey(report.device.deviceId) == key {
-                    host(report)
+                    historyLinks(device)
                 }
             } else {
                 ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
@@ -81,7 +80,27 @@ struct DeviceView: View {
             retry += 1
         }
         .readMetrics(page, monitor: monitor, device: key, window: .fiveMinutes,
-                     active: active && monitor.fleet[key] != nil, retry: retry)
+                     active: active && router.investigation.panels[key] == .hardware && monitor.fleet[key] != nil, retry: retry)
+    }
+
+    private func historyLinks(_ device: DeviceSummary) -> some View {
+        Section {
+            ForEach(Resource.allCases, id: \.self) { resource in
+                NavigationLink(value: Destination.history(key, resource)) {
+                    LabeledContent {
+                        if device.state == .online, let reading = device.percentage(resource) {
+                            Text(ReadingUnit.percent.format(reading)).monospacedDigit()
+                        }
+                    } label: { Label(resource.title, systemImage: resource.symbol) }
+                }
+                .accessibilityIdentifier("history." + resource.rawValue)
+            }
+        } header: { Text(tr("Reported history")) }
+          footer: {
+            if !device.hasRecentReport(at: .now) {
+                Text(tr("Readings reflect the last report and may be out of date."))
+            }
+        }
     }
 
     @ViewBuilder private func host(_ report: MetricsResponse) -> some View {

@@ -4,6 +4,7 @@ struct TrafficView: View {
     let key: DeviceKey
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
+    @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
     @State private var page = ReadPage<TrafficCalendarResponse>()
@@ -15,7 +16,7 @@ struct TrafficView: View {
     }
 
     private var task: QueryTask {
-        let active = phase == .active && !router.showingSettings && router.currentDestination == .traffic(key)
+        let active = phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .traffic(key)
         return QueryTask(key: .traffic(key, query), active: active, retry: retry)
     }
 
@@ -109,24 +110,21 @@ struct TrafficView: View {
     private func calendar(_ report: TrafficCalendarResponse, grid: Bool) -> some View {
         Section(tr("Select period")) {
             if grid {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0), count: 7)) {
-                    ForEach(Array(report.cells.prefix(7))) { cell in
-                        Text(cell.rangeStart, format: format.weekday(.narrow)).font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(report.cells) { cell in
-                        Button { query.selectedStart = cell.rangeStart } label: {
-                            VStack(spacing: 1) {
-                                Text(cell.rangeStart, format: format.day())
-                                    .fontWeight(cell.isCurrentPeriod ? .bold : .regular)
-                                if cell.isSelected { Image(systemName: "checkmark").font(.caption) }
-                            }.frame(minWidth: 44, minHeight: 44)
+                // A month is bounded. An eager grid lets List measure the whole row
+                // without the lazy grid repeatedly invalidating its own height.
+                Grid(horizontalSpacing: 0, verticalSpacing: 4) {
+                    GridRow {
+                        ForEach(Array(report.cells.prefix(7))) { cell in
+                            Text(cell.rangeStart, format: format.weekday(.narrow))
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        .foregroundStyle(cell.isInPrimaryScope ? Color.primary : Color.secondary)
-                        .accessibilityLabel(label(cell.rangeStart, cell.rangeEnd))
-                        .accessibilityValue(ReadingUnit.bytes.format(cell.totalRxBytes + cell.totalTxBytes))
-                        .accessibilityAddTraits(cell.isSelected ? .isSelected : [])
-                        .disabled(cell.rangeStart > .now)
+                    }
+                    ForEach(Array(stride(from: 0, to: report.cells.count, by: 7)), id: \.self) { start in
+                        GridRow {
+                            ForEach(Array(report.cells.dropFirst(start).prefix(7))) { cell in
+                                dayCell(cell)
+                            }
+                        }
                     }
                 }
                 .buttonStyle(.borderless)
@@ -144,6 +142,21 @@ struct TrafficView: View {
                 }
             }
         }
+    }
+
+    private func dayCell(_ cell: TrafficCalendarCell) -> some View {
+        Button { query.selectedStart = cell.rangeStart } label: {
+            VStack(spacing: 1) {
+                Text(cell.rangeStart, format: format.day())
+                    .fontWeight(cell.isCurrentPeriod ? .bold : .regular)
+                if cell.isSelected { Image(systemName: "checkmark").font(.caption) }
+            }.frame(minWidth: 44, minHeight: 44)
+        }
+        .foregroundStyle(cell.isInPrimaryScope ? Color.primary : Color.secondary)
+        .accessibilityLabel(label(cell.rangeStart, cell.rangeEnd))
+        .accessibilityValue(ReadingUnit.bytes.format(cell.totalRxBytes + cell.totalTxBytes))
+        .accessibilityAddTraits(cell.isSelected ? .isSelected : [])
+        .disabled(cell.rangeStart > .now)
     }
 
     private func records(_ report: TrafficCalendarResponse) -> some View {

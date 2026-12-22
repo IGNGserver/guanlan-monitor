@@ -13,6 +13,8 @@ enum Destination: Hashable {
     }
 }
 
+enum WorkspaceArea: Hashable { case overview, attention, settings }
+
 enum CollectionTab: String, CaseIterable {
     case fleet, devices, attention
 
@@ -59,7 +61,24 @@ enum SettingsPage: Hashable { case widgets, pins, thresholds, reminders }
 @MainActor @Observable
 final class WindowRouter {
     let investigation = Investigation()
-    var selection = CollectionTab.fleet
+    var area = WorkspaceArea.overview
+    private(set) var overviewMode = CollectionTab.fleet
+    var selection: CollectionTab {
+        get { area == .attention ? .attention : overviewMode }
+        set {
+            if newValue != .attention { overviewMode = newValue }
+            area = newValue == .attention ? .attention : .overview
+        }
+    }
+    var collapsedGroups = Set<String>()
+    var trendCards = false
+    var attentionGroup: String?
+    var restoredArea: String { showingSettings ? "settings" : selection.rawValue }
+
+    func restoreArea(_ raw: String) {
+        if raw == "settings" { area = .settings }
+        else { selection = CollectionTab(rawValue: raw) ?? .fleet }
+    }
     var paths: [CollectionTab: [Destination]] = [:]
     var columns = NavigationSplitViewVisibility.all
     var search = ""
@@ -68,15 +87,16 @@ final class WindowRouter {
     var status: WidgetStatus?
     var resource: Resource?
     var order = DirectoryOrder.hub
-    var showingSettings = false
+    var showingSettings: Bool { area == .settings }
     var settingsPath = [SettingsPage]()
     var missingDevice = false
     var groupsExpanded = true
 
-    var currentDestination: Destination? { paths[selection]?.last }
+    var currentDestination: Destination? { showingSettings ? nil : paths[selection]?.last }
 
     var sidebarItem: SidebarItem? {
         get {
+            if showingSettings { return nil }
             if selection == .devices, filter != .all { return .directory(filter) }
             return .tab(selection)
         }
@@ -112,7 +132,7 @@ final class WindowRouter {
 
     func openSettings(_ page: SettingsPage? = nil) {
         settingsPath = page.map { [$0] } ?? []
-        showingSettings = true
+        area = .settings
     }
 
     func show(_ destination: Destination) {

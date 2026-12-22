@@ -14,6 +14,10 @@ struct DirectoryMenu: View {
                     Text(name).tag(DirectoryFilter.group(name))
                 }
             }
+            Picker("Density", selection: $router.trendCards) {
+                Text("Compact").tag(false)
+                Text("Trend cards").tag(true)
+            }
             Picker("Status", selection: $router.status) {
                 Text("Any Status").tag(nil as WidgetStatus?)
                 ForEach(WidgetStatus.allCases, id: \.self) { state in
@@ -100,9 +104,21 @@ struct DirectorySections: View {
             }
         } else {
             ForEach(filtered) { group in
-                Section(group.id.isEmpty ? String(localized: "Ungrouped") : group.id) {
-                    ForEach(group.devices, id: \.key) { device in
-                        DeviceButton(device: device)
+                Section {
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { !router.collapsedGroups.contains(group.id) || !router.search.isEmpty },
+                        set: { expanded in
+                            if expanded { router.collapsedGroups.remove(group.id) }
+                            else { router.collapsedGroups.insert(group.id) }
+                        }
+                    )) {
+                        ForEach(group.devices, id: \.key) { device in
+                            DeviceButton(device: device)
+                        }
+                    } label: {
+                        Text(group.id.isEmpty ? String(localized: "Ungrouped") : group.id)
+                        Spacer()
+                        Text(group.devices.count.formatted()).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -117,40 +133,12 @@ struct DeviceButton: View {
     @Environment(WindowRouter.self) private var router
 
     private var pinned: Bool { monitor.preferences.isPinned(device.key) }
-    private var issue: HealthIssue? { monitor.fleet.concern(device.key)?.leading }
 
     var body: some View {
         Button {
             router.show(.device(device.key))
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(monitor.fleet.name(of: device))
-                        .font(.headline)
-                    if pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack { statusAndTime }
-                    VStack(alignment: .leading, spacing: 3) { statusAndTime }
-                }
-                if showReading && device.state == .online {
-                    if let issue {
-                        Label(issue.label, systemImage: issue.symbol)
-                            .font(.callout)
-                    } else if let metric = router.resource ?? Resource.monitored.first(where: {
-                        device.percentage($0) != nil
-                    }), let reading = device.percentage(metric) {
-                        Text("\(metric.title) \((reading / 100).formatted(.percent.precision(.fractionLength(0...2))))")
-                            .font(.callout)
-                            .monospacedDigit()
-                    } else {
-                        Text("No usable readings").font(.caption)
-                    }
-                }
-            }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            DeviceCard(device: device, showReading: showReading, pinned: pinned)
         }
         .accessibilityIdentifier("device.\(device.deviceId)")
         .tag(device.key)
@@ -158,11 +146,6 @@ struct DeviceButton: View {
         .contextMenu { pinButton }
         .swipeActions(edge: .leading) { pinButton }
         .accessibilityAction(named: Text(pinAction)) { togglePin() }
-    }
-
-    @ViewBuilder private var statusAndTime: some View {
-        Label(device.state.label, systemImage: device.state.symbol).font(.subheadline)
-        ReportAge(device: device)
     }
 
     private var pinAction: String { pinned ? String(localized: "Unpin") : String(localized: "Pin") }

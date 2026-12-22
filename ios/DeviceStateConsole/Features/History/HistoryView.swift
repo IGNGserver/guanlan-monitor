@@ -5,6 +5,7 @@ struct HistoryView: View {
     let resource: Resource
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
+    @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
     @State private var page = ReadPage<MetricsResponse>()
     @State private var retry = 0
@@ -16,7 +17,7 @@ struct HistoryView: View {
         nonmutating set { router.investigation.history[destination] = newValue }
     }
     private var active: Bool {
-        phase == .active && !router.showingSettings && router.currentDestination == destination
+        phase == .active && visibleStack && !router.showingSettings && router.currentDestination == destination
     }
 
     var body: some View {
@@ -145,18 +146,10 @@ struct HistoryView: View {
 struct FleetTrendView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
-    @Environment(\.scenePhase) private var phase
-    @State private var page = ReadPage<OverviewMetricsResponse>()
-    @State private var retry = 0
+    private var page: ReadPage<OverviewMetricsResponse> { state.overview }
     @State private var traces: [Trace] = []
 
     private var state: Investigation { router.investigation }
-    private var active: Bool {
-        phase == .active && !router.showingSettings && router.selection == .fleet
-            && router.currentDestination == nil && monitor.confirmed && !monitor.fleet.devices.isEmpty
-            && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview)
-    }
-
     var body: some View {
         @Bindable var state = self.state
         Section {
@@ -170,8 +163,7 @@ struct FleetTrendView: View {
                     traces = []
                     state.fleetCursor = nil
                 }
-                ReadStatus(failure: page.failure, waiting: page.value == nil && active) { retry += 1 }
-                if let value = page.value {
+                if let value = page.value, value.window == state.overviewWindow.rawValue {
                     let devices = value.instances.filter { monitor.fleet[DeviceKey($0.deviceId)] != nil }
                     let preferred = monitor.preferences.pins.map(\.key)
                     let selected = selection(in: devices, preferred: preferred)
@@ -204,13 +196,8 @@ struct FleetTrendView: View {
                     }
                 }
             }
-        } header: { Text(tr("Last five minutes")) }
-        .task(id: QueryTask(key: .overview, active: active, retry: retry)) {
-            guard active else { return }
-            await page.load(.overview, monitor: monitor, repeatEvery: 15) { hub, scope in
-                try await hub.overview(scope: scope, window: "5m", pointBudget: 120)
-            }
-        }
+        } header: { Text(state.overviewWindow.rawValue) }
+        .onChange(of: state.overviewWindow) { traces = [] }
     }
 
     private func selection(in rows: [OverviewInstanceSeries], preferred: [DeviceKey]) -> [DeviceKey] {

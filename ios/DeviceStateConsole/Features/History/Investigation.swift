@@ -4,6 +4,8 @@ func tr(_ key: String) -> String {
     NSLocalizedString(key, tableName: "History", comment: "")
 }
 
+enum DevicePanel: Hashable { case overview, hardware, live }
+
 struct HistorySelection {
     var window: HistoryWindow = .hour
     var metric: String?
@@ -20,9 +22,15 @@ struct LivePreferences {
 /// Belongs to one window, above the split/stack layout transition.
 @MainActor @Observable
 final class Investigation {
+    var panels: [DeviceKey: DevicePanel] = [:]
     var history: [Destination: HistorySelection] = [:]
     var traffic: [DeviceKey: TrafficQuery] = [:]
     var live: [DeviceKey: LivePreferences] = [:]
+    let overview = ReadPage<OverviewMetricsResponse>()
+    var overviewWindow = HistoryWindow.fiveMinutes {
+        didSet { if overviewWindow != oldValue { fleetCursor = nil } }
+    }
+    var overviewRetry = 0
     var comparison: [DeviceKey] = []
     var fleetMetric: FleetMetric = .cpu
     var fleetCursor: Date?
