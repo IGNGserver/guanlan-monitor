@@ -21,6 +21,10 @@ permissions:
 env:
   DSC_RELEASE_CHANNEL: ${{ github.event.inputs.channel || (contains(github.ref_name, '-') && 'test' || 'stable') }}
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify:
     name: Verify source
@@ -837,7 +841,7 @@ jobs:
     needs: [verify, ios_official]
     if: ${{ always() && !cancelled() && needs.verify.result == 'success' && (vars.FORCE_SELF_HOSTED_IOS == 'true' || (needs.ios_official.result != 'success' && needs.ios_official.result != 'skipped')) }}
     runs-on: [self-hosted, macOS, X64, ios27-sdk]
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode-26.6-iOS27.app/Contents/Developer
       TOOLCHAINS: org.swift.644202612011a

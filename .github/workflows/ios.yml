@@ -29,7 +29,7 @@ jobs:
     if: ${{ vars.FORCE_SELF_HOSTED_IOS != 'true' }}
     runs-on: xcode-27
     # Two serial cold boots can each take more than ten minutes on hosted Macs.
-    timeout-minutes: 50
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -91,7 +91,7 @@ jobs:
     needs: ios_official
     if: ${{ always() && !cancelled() && (vars.FORCE_SELF_HOSTED_IOS == 'true' || (needs.ios_official.result != 'success' && needs.ios_official.result != 'skipped')) }}
     runs-on: [self-hosted, macOS, X64, ios27-sdk]
-    timeout-minutes: 50
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode-26.6-iOS27.app/Contents/Developer
       TOOLCHAINS: org.swift.644202612011a
