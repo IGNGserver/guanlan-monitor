@@ -13,6 +13,63 @@ CONFIG = IOS / "Config"
 CATALOG = IOS / "DeviceStateConsole/Assets.xcassets"
 
 
+# sRGB pairs in light/dark order. Keep in sync with Android OneUiColor.kt.
+COLORS = {
+    "AccentColor": ("1B76FD", "4D9BF7"),
+    "LaunchBackground": ("F2F3F6", "000000"),
+    "BrandAccent": ("1B76FD", "4D9BF7"),
+    "AccentPressed": ("1560D4", "74B4FA"),
+    "AccentSoft": ("E6F0FE", "17304C"),
+    "AccentSoftContent": ("1258B8", "A9CDFB"),
+    "AccentOutline": ("A9CBF7", "2F5788"),
+    "FocusRing": ("1B76FD", "74B4FA"),
+    "Canvas": ("F2F3F6", "000000"),
+    "GroupSurface": ("FFFFFF", "1B1C1F"),
+    "Raised": ("FFFFFF", "24262B"),
+    "Sunken": ("EBEDF1", "131417"),
+    "Hairline": ("E4E6EA", "2C2E33"),
+    "Outline": ("D3D7DD", "3B3E45"),
+    "TextPrimary": ("191B1F", "EDEFF2"),
+    "TextSecondary": ("5B6069", "A7ACB5"),
+    "TextTertiary": ("838993", "7F858F"),
+    "TextDisabled": ("A6ACB5", "5C626B"),
+    "TextOnAccent": ("FFFFFF", "FFFFFF"),
+    "ActionFill": ("1560D4", "4D9BF7"),
+    "ActionLabel": ("FFFFFF", "191B1F"),
+    "Online": ("1AA35A", "37D07A"),
+    "OnlineSoft": ("E3F6EA", "11311F"),
+    "OnlineContent": ("0E7239", "7EE3AA"),
+    "Offline": ("838993", "868C96"),
+    "OfflineSoft": ("EBEDF1", "232529"),
+    "OfflineContent": ("5B6069", "B0B5BD"),
+    "Warning": ("C87100", "F0A73C"),
+    "WarningSoft": ("FBEEDC", "362712"),
+    "WarningContent": ("8C4E00", "F8CB82"),
+    "Critical": ("D93B3B", "F56B66"),
+    "CriticalSoft": ("FBE7E6", "3A1E1F"),
+    "CriticalContent": ("A62A28", "FBB2AE"),
+    "ChartGrid": ("E4E6EA", "2C2E33"),
+    "ChartTrack": ("F2F3F6", "17181B"),
+    "ChartCrosshair": ("B5BAC3", "5C626B"),
+    "Series0": ("1B76FD", "4D9BF7"),
+    "Series1": ("7B4DDB", "A98BF5"),
+    "Series2": ("0FA3A3", "35C8C8"),
+    "Series3": ("C87100", "F0A73C"),
+    "Series4": ("D93B3B", "F56B66"),
+    "Series5": ("1AA35A", "37D07A"),
+}
+
+
+def variant(rgb, dark):
+    components = {name: "0x" + rgb[offset:offset + 2]
+                  for name, offset in zip(("red", "green", "blue"), (0, 2, 4))}
+    components["alpha"] = "1.000"
+    entry = {"idiom": "universal", "color": {"color-space": "srgb", "components": components}}
+    if dark:
+        entry["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+    return entry
+
+
 def asset(directory, **contents):
     directory.mkdir(parents=True, exist_ok=True)
     contents["info"] = {"author": "xcode", "version": 1}
@@ -47,9 +104,8 @@ def prepare():
         {"filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}
     ])
     shutil.copyfile(icon, CATALOG / "AppIcon.appiconset/icon.png")
-    asset(CATALOG / "LaunchBackground.colorset", colors=[
-        {"idiom": "universal", "color": {"platform": "ios", "reference": "systemGroupedBackgroundColor"}}
-    ])
+    for name, (light, dark) in COLORS.items():
+        asset(CATALOG / f"{name}.colorset", colors=[variant(light, False), variant(dark, True)])
 
 
 if __name__ == "__main__":

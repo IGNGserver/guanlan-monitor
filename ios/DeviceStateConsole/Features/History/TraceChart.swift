@@ -83,7 +83,7 @@ struct TraceChart: View {
         } ?? 0
     }
 
-    private func color(_ index: Int) -> Color { [.blue, .orange, .purple][index % 3] }
+    private func color(_ index: Int) -> Color { BrandColors.series(index) }
     private func symbol(_ index: Int) -> String { ["circle.fill", "square.fill", "triangle.fill"][index % 3] }
 
     private func chart(selected: Date?) -> some View {
@@ -106,16 +106,16 @@ struct TraceChart: View {
             }
             if let thresholds {
                 RuleMark(y: .value(tr("Warning"), Double(thresholds.warning)))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(BrandColors.warning)
                     .lineStyle(StrokeStyle(dash: [5, 4]))
                     .annotation(position: .bottom, alignment: .leading) { Text(tr("Warning")).font(.caption2) }
                 RuleMark(y: .value(tr("Critical"), Double(thresholds.critical)))
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(BrandColors.critical)
                     .lineStyle(StrokeStyle(dash: [2, 3]))
                     .annotation(position: .top, alignment: .trailing) { Text(tr("Critical")).font(.caption2) }
             }
             if let selected {
-                RuleMark(x: .value(tr("Time"), selected)).foregroundStyle(.secondary)
+                RuleMark(x: .value(tr("Time"), selected)).foregroundStyle(BrandColors.crosshair)
             }
         }
     }

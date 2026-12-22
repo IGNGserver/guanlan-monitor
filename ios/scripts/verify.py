@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
+from prepare import CATALOG, COLORS
+
 IOS = Path(__file__).resolve().parents[1]
 CONFIG = IOS / "Config"
 PROJECT = IOS / "DeviceStateConsole.xcodeproj"
@@ -33,6 +35,22 @@ def verify_project():
     require(f"MARKETING_VERSION = {VERSION}\nCURRENT_PROJECT_VERSION = {BUILD}\n" == versions,
             "run python3 ios/scripts/prepare.py after updating VERSION")
     project = (PROJECT / "project.pbxproj").read_text()
+    setting = "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME"
+    blocks = re.findall(r"buildSettings = \{(.*?)\n\s*\};", project, re.S)
+    hosts = [block for block in blocks if "ASSETCATALOG_COMPILER_APPICON_NAME" in block]
+    require(setting not in config and project.count(setting) == len(hosts) == 4 and
+            all(f"{setting} = AccentColor;" in block for block in hosts), "accent in both app targets only")
+    require(COLORS["AccentColor"] == COLORS["BrandAccent"] == ("1B76FD", "4D9BF7"), "brand default")
+    for name, expected in COLORS.items():
+        entries = json.loads((CATALOG / f"{name}.colorset/Contents.json").read_text())["colors"]
+        require(len(entries) == 2, name)
+        for index, entry in enumerate(entries):
+            appearance = [{"appearance": "luminosity", "value": "dark"}] if index else []
+            color = entry["color"]
+            components = color["components"]
+            rgb = "".join(f"{int(components[c], 16):02X}" for c in ("red", "green", "blue"))
+            require(entry.get("appearances", []) == appearance and color["color-space"] == "srgb"
+                    and float(components["alpha"]) == 1 and rgb == expected[index], name)
     for key in ["IPHONEOS_DEPLOYMENT_TARGET = 17.0", "TARGETED_DEVICE_FAMILY = 1,2",
                 "SWIFT_VERSION = 6.0", "SWIFT_STRICT_CONCURRENCY = complete", "CODE_SIGN_STYLE = Automatic"]:
         require(key in config, key)

@@ -40,6 +40,7 @@ struct SettingsView: View {
                             Text("Dark").tag(Appearance.dark)
                         }
                         DesignExperienceControls()
+                            .accessibilityIdentifier("settings.experience")
                         NavigationLink(value: SettingsPage.pins) {
                             Label("Pinned Devices", systemImage: "pin")
                         }
