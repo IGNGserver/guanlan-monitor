@@ -9,6 +9,7 @@ struct TrafficView: View {
     @Environment(\.dynamicTypeSize) private var type
     @State private var page = ReadPage<TrafficCalendarResponse>()
     @State private var retry = 0
+    @State private var choosingDate = false
 
     private var query: TrafficQuery {
         get { router.investigation.traffic[key] ?? .init() }
@@ -22,8 +23,10 @@ struct TrafficView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let twoColumns = proxy.size.width > 800 && !type.isAccessibilitySize
-            let grid = proxy.size.width >= 390 && type <= .xLarge && query.mode == .day
+            let width = proxy.size.width
+            let twoColumns = WorkspaceLayout.trafficSplit(width: width, accessibility: type.isAccessibilitySize)
+            let pane = WorkspaceLayout.calendarWidth(width, split: twoColumns)
+            let grid = WorkspaceLayout.calendarGrid(width: pane, type: type) && query.mode == .day
             HStack(spacing: 0) {
                 List {
                     controls
@@ -45,8 +48,34 @@ struct TrafficView: View {
                 }
             }
         }
+        .readablePanel(DesignMetrics.wideMaxWidth)
         .navigationTitle(tr("Traffic calendar"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if router.layout.split {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { choosingDate = true } label: {
+                        Label(tr("Select period"), systemImage: "calendar")
+                    }
+                    .accessibilityIdentifier("traffic.date")
+                    .popover(isPresented: $choosingDate) {
+                        DatePicker(tr("Select period"), selection: Binding(
+                            get: { query.selectedStart ?? query.anchor },
+                            set: { date in
+                                query = TrafficQuery(mode: query.mode, anchor: date)
+                                choosingDate = false
+                            }
+                        ), in: ...Date.now, displayedComponents: .date)
+                        .environment(\.calendar, TrafficQuery.calendar)
+                        .environment(\.timeZone, TrafficQuery.calendar.timeZone)
+                        .datePickerStyle(.graphical)
+                        .padding()
+                        .frame(idealWidth: 360)
+                        .presentationCompactAdaptation(.sheet)
+                    }
+                }
+            }
+        }
         .task(id: task) {
             let input = query
             guard task.active else { return }

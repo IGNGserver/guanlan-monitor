@@ -1,5 +1,12 @@
 import SwiftUI
 
+struct DeviceOffsets: PreferenceKey {
+    static let defaultValue: [DeviceKey: CGFloat] = [:]
+    static func reduce(value: inout [DeviceKey: CGFloat], nextValue: () -> [DeviceKey: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: min)
+    }
+}
+
 struct CollectionView: View {
     let tab: CollectionTab
     let split: Bool
@@ -31,9 +38,13 @@ struct CollectionView: View {
     }
 
     private var list: some View {
+        let revision = router.layoutRevision
         let selected = Binding<DeviceKey?>(
             get: { split ? router.currentDestination?.deviceKey : nil },
-            set: { _ in } // The selected route can be a device, resource, traffic or live panel.
+            set: { value in
+                guard split, let value, monitor.fleet[value] != nil else { return }
+                router.selectDevice(value, in: tab, revision: revision)
+            }
         )
         return ScrollViewReader { proxy in
             List(selection: selected) {
@@ -53,11 +64,21 @@ struct CollectionView: View {
                     }
                 }
             }
+            .coordinateSpace(name: "directory-scroll")
+            .onPreferenceChange(DeviceOffsets.self) { offsets in
+                guard revision == router.layoutRevision, tab == router.selection, !router.showingSettings else { return }
+                let top = offsets.filter { $0.value >= -20 }.min { $0.value < $1.value }
+                // Do not jump past the summary if the first device is still far below the title.
+                if let top { router.scrollAnchors[tab] = top.value < 140 ? top.key : nil }
+            }
             .listStyle(.insetGrouped)
             .listSectionSpacing(20)
             .refreshable { await monitor.refresh() }
             .onAppear {
-                if router.selection == tab, let key = router.currentDestination?.deviceKey {
+                guard router.selection == tab else { return }
+                if let top = router.scrollAnchors[tab], monitor.fleet[top] != nil {
+                    proxy.scrollTo(top, anchor: .top)
+                } else if let key = router.currentDestination?.deviceKey {
                     proxy.scrollTo(key, anchor: .center)
                 }
             }
@@ -78,7 +99,9 @@ private struct OverviewControls: View {
         @Bindable var router = router
         @Bindable var state = router.investigation
         Section {
-            Picker("Overview", selection: $router.selection) {
+            Picker("Overview", selection: Binding(
+                get: { router.overviewMode }, set: { router.selection = $0 }
+            )) {
                 Text("Summary").tag(CollectionTab.fleet)
                 Text("Devices").tag(CollectionTab.devices)
             }

@@ -22,7 +22,6 @@ struct LiveView: View {
     @State private var error: HubError?
     @State private var retry = 0
     @State private var revision = UUID()
-    @State private var cursor: Date?
 
     private var settings: LivePreferences {
         get { router.investigation.live[key] ?? .init() }
@@ -52,13 +51,23 @@ struct LiveView: View {
                 }
                 if let response = buffer.last, response.topic == settings.topic {
                     switch response.data {
-                    case .metrics(let metrics): metricsSection(metrics)
-                    case .processes(let processes): ProcessList(processes: processes, wide: proxy.size.width >= 620)
+                    case .metrics(let metrics):
+                        metricsSection(metrics, columns: WorkspaceLayout.summaryColumns(
+                            width: proxy.size.width, accessibility: textSize.isAccessibilitySize
+                        ))
+                    case .processes(let processes):
+                        ProcessList(table: Binding(
+                            get: { router.investigation.processTables[key] ?? ProcessTableState() },
+                            set: { router.investigation.processTables[key] = $0 }
+                        ), processes: processes, wide: WorkspaceLayout.processTable(
+                            width: proxy.size.width, accessibility: textSize.isAccessibilitySize
+                        ))
                     case .docker(let docker): ContainerList(docker: docker, rates: buffer.rates)
                     }
                 }
             }
         }
+        .readablePanel(DesignMetrics.wideMaxWidth)
         .navigationTitle(tr("Live inspection"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -141,22 +150,31 @@ struct LiveView: View {
         .font(.subheadline)
     }
 
-    @ViewBuilder private func metricsSection(_ metrics: LiveMetrics) -> some View {
+    @ViewBuilder private func metricsSection(_ metrics: LiveMetrics, columns: Int) -> some View {
         Section {
-            ReadingRow("CPU", ReadingUnit.percent.format(metrics.cpuPercent))
-            ReadingRow(tr("Memory used"), ReadingUnit.bytes.format(metrics.memoryUsedBytes))
-            ReadingRow(tr("Capacity"), ReadingUnit.bytes.format(metrics.memoryTotalBytes))
-            ReadingRow(tr("Disk read"), ReadingUnit.rate.format(metrics.diskReadBytesPerSec))
-            ReadingRow(tr("Disk write"), ReadingUnit.rate.format(metrics.diskWriteBytesPerSec))
-            ReadingRow(tr("Received"), ReadingUnit.rate.format(metrics.networkRxBytesPerSec))
-            ReadingRow(tr("Sent"), ReadingUnit.rate.format(metrics.networkTxBytesPerSec))
+            let layout = columns == 2 ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                                      : AnyLayout(VStackLayout(spacing: 12))
+            layout {
+                VStack(spacing: 12) {
+                    ReadingRow("CPU", ReadingUnit.percent.format(metrics.cpuPercent))
+                    ReadingRow(tr("Memory used"), ReadingUnit.bytes.format(metrics.memoryUsedBytes))
+                    ReadingRow(tr("Capacity"), ReadingUnit.bytes.format(metrics.memoryTotalBytes))
+                }
+                VStack(spacing: 12) {
+                    ReadingRow(tr("Disk read"), ReadingUnit.rate.format(metrics.diskReadBytesPerSec))
+                    ReadingRow(tr("Disk write"), ReadingUnit.rate.format(metrics.diskWriteBytesPerSec))
+                    ReadingRow(tr("Received"), ReadingUnit.rate.format(metrics.networkRxBytesPerSec))
+                    ReadingRow(tr("Sent"), ReadingUnit.rate.format(metrics.networkTxBytesPerSec))
+                }
+            }
         }
         Section("CPU") {
             let cpu = buffer.history.compactMap { sample in
                 sample.cpuPercent.map { SamplePoint(timestamp: sample.observedAt, value: $0) }
             }
             TraceChart(traces: [Trace(id: "cpu", name: "CPU", points: cpu)], unit: .percent,
-                       thresholds: monitor.preferences.thresholds[.cpu], cursor: $cursor)
+                       thresholds: monitor.preferences.thresholds[.cpu],
+                       cursor: Binding(get: { settings.cursor }, set: { settings.cursor = $0 }))
         }
     }
 
@@ -169,7 +187,6 @@ struct LiveView: View {
         }
         // Resuming starts a fresh delta baseline, including after a pause.
         buffer = LiveBuffer()
-        cursor = nil
         connection = nil
         error = nil
         let hub = monitor.hub

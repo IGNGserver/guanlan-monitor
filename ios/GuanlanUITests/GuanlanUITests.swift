@@ -7,6 +7,15 @@ final class GuanlanUITests: XCTestCase {
         let accessKey: String
     }
 
+    // A cold simulator can reach the same local storage deadline as a locked device.
+    // Exercise the real recovery action and require the original form to survive.
+    @MainActor
+    private func settleSessionCheck(_ app: XCUIApplication) {
+        let retry = app.buttons["login.retry"]
+        if retry.exists { retry.tap() }
+        XCTAssertTrue(app.buttons["login.connect"].waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testFreshInstallShowsHubForm() {
         // Deliberately use the production launch path with no fixture or testing flag.
@@ -17,6 +26,7 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(address.isHittable && address.isEnabled)
         address.tap()
         address.typeText("example.invalid")
+        settleSessionCheck(app)
         XCTAssertTrue((address.value as? String)?.contains("example.invalid") == true)
         XCTAssertFalse(app.buttons["login.connect"].isEnabled)
     }
@@ -56,6 +66,7 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 25))
         address.tap()
         address.typeText(fixture.baseURL)
+        settleSessionCheck(app)
         let key = app.secureTextFields["login.key"]
         XCTAssertTrue(key.waitForExistence(timeout: 10))
         key.tap()
@@ -67,6 +78,21 @@ final class GuanlanUITests: XCTestCase {
         find("issue.\(fixture.deviceID).cpu").tap()
         _ = find("history.range")
         _ = find("history.metric")
+        let device = XCUIDevice.shared
+        let previous = device.orientation
+        defer { if previous.isLandscape { device.orientation = previous } }
+        let wide = app.windows.firstMatch.frame.width >= 740 && app.windows.firstMatch.frame.height >= 480
+        if wide {
+            find("history.chooseRange").tap()
+            find("history.choose.5m").tap()
+        }
+        let range = wide ? "5m" : "1h"
+        XCTAssertEqual(find("history.range").value as? String, range)
+        device.orientation = .landscapeLeft
+        XCTAssertEqual(find("history.range").value as? String, range)
+        device.orientation = .portrait
+        _ = find("history.metric")
+        XCTAssertEqual(find("history.range").value as? String, range)
 
         app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
         find("device.\(fixture.deviceID)").tap()
@@ -75,6 +101,9 @@ final class GuanlanUITests: XCTestCase {
         _ = find("traffic.received")
 
         app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
+        _ = find("fleet.attention")
+        let toggle = app.buttons["sidebar.toggle"]
+        if toggle.exists && toggle.isHittable { toggle.tap() }
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()

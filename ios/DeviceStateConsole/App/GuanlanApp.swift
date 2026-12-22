@@ -50,9 +50,18 @@ private struct MonitorCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Monitoring") {
+            Button("Overview") { router?.navigate(to: .overview) }
+                .keyboardShortcut("1").disabled(router == nil)
+            Button("Attention") { router?.navigate(to: .attention) }
+                .keyboardShortcut("2").disabled(router == nil)
+            Button("Settings") { router?.navigate(to: .settings) }
+                .keyboardShortcut("3").disabled(router == nil)
+            Button("Toggle Sidebar") { router?.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .disabled(router?.layout.split != true)
             Button("Find Device") { router?.find() }
                 .keyboardShortcut("f")
-                .disabled(router == nil || router?.showingSettings == true)
+                .disabled(router == nil)
             Button("Refresh Fleet") { Task { await monitor?.refresh() } }
                 .keyboardShortcut("r")
                 .disabled(monitor == nil || monitor?.accessDenied == true)
@@ -73,7 +82,6 @@ private struct WindowRoot: View {
     @Environment(Monitor.self) private var monitor
     @Environment(Updater.self) private var updater
     @Environment(\.scenePhase) private var phase
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var router = WindowRouter()
     @State private var windowID = UUID()
     @State private var setupSettings = false
@@ -86,7 +94,8 @@ private struct WindowRoot: View {
     }
 
     private var needsList: Bool {
-        (sizeClass == .regular && router.columns != .detailOnly) || router.currentDestination == nil
+        !router.showingSettings && ((router.layout.split && router.columns != .detailOnly)
+                                    || router.currentDestination == nil)
     }
 
     var body: some View {
