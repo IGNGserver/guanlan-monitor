@@ -121,7 +121,10 @@ import SwiftUI
         guard !loading else { return }
         let now = Date.now.timeIntervalSince1970
         let cache = URL.cachesDirectory.appendingPathComponent(Self.cacheFilename)
-        let cached = try? Data(contentsOf: cache)
+        loading = true
+        defer { loading = false }
+        let cached = await Task.detached(priority: .utility) { try? Data(contentsOf: cache) }.value
+        guard !Task.isCancelled else { return }
         if feed == nil, let cached, let parsed = try? decode(cached) {
             feed = parsed
             select()
@@ -132,8 +135,6 @@ import SwiftUI
         }
         if !manual, feed != nil, now < prefs.double(forKey: "updates.next") { return }
 
-        loading = true
-        defer { loading = false }
         prefs.set(now, forKey: "updates.attempt")
         var retry: TimeInterval = 0
         do {

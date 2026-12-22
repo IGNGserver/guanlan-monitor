@@ -163,6 +163,16 @@ final class WidgetTests: XCTestCase {
         XCTAssertNil(try file.read())
     }
 
+    func testCleanupWithoutGroupDoesNotReloadTimelines() async {
+        for file in [WidgetFile.appOnly, .unavailable] {
+            let publisher = WidgetPublisher(resolve: { file }, reload: { _ in
+                XCTFail("No shared timeline is available")
+            })
+            let status = await publisher.clear(generation: 2)
+            XCTAssertEqual(status, file == .appOnly ? .appOnly : .unavailable)
+        }
+    }
+
     func testInvalidWriteAndAbsentGroupProduceNoReadings() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

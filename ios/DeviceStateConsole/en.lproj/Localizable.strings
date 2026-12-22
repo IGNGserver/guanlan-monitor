@@ -200,3 +200,6 @@
 "Share IPA" = "Share IPA";
 "Update metadata or package verification failed." = "Update metadata or package verification failed.";
 "Update check failed with HTTP %lld." = "Update check failed with HTTP %lld.";
+"Retry session check" = "Retry session check";
+"Storage is taking longer than expected. You can keep editing." = "Storage is taking longer than expected. You can keep editing.";
+"Retry queued" = "Retry queued";

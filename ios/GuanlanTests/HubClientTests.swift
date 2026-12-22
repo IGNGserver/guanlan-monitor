@@ -89,6 +89,18 @@ private actor HubScript: HubTransport {
 }
 
 final class HubClientTests: XCTestCase {
+    func testExpiredAttemptCannotAdmitEvenAnEmptyVault() async throws {
+        let attempt = RestoreAttempt()
+        XCTAssertTrue(attempt.expire())
+        let client = HubClient(vault: HubTestVault())
+        do {
+            _ = try await client.restore(attempt: attempt)
+            XCTFail("The deadline invalidated this generation")
+        } catch is CancellationError {}
+        let current = await client.currentSession()
+        XCTAssertNil(current)
+    }
+
     func testAddressesAndOpaquePathSegments() throws {
         let base = try HubAddress(" Hub.Example.org:4000/proxy/ ")
         XCTAssertEqual(base.normalized, "https://hub.example.org:4000/proxy")

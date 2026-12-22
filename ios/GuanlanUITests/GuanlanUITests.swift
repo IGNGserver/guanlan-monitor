@@ -8,6 +8,20 @@ final class GuanlanUITests: XCTestCase {
     }
 
     @MainActor
+    func testFreshInstallShowsHubForm() {
+        // Deliberately use the production launch path with no fixture or testing flag.
+        let app = XCUIApplication()
+        app.launch()
+        let address = app.textFields["login.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 2))
+        XCTAssertTrue(address.isHittable && address.isEnabled)
+        address.tap()
+        address.typeText("example.invalid")
+        XCTAssertTrue((address.value as? String)?.contains("example.invalid") == true)
+        XCTAssertFalse(app.buttons["login.connect"].isEnabled)
+    }
+
+    @MainActor
     func testReadOnlyJourney() throws {
         guard let file = Bundle(for: Self.self).url(forResource: "Loopback", withExtension: "json") else {
             throw XCTSkip("Start the isolated Hub with ios/scripts/test.sh")
