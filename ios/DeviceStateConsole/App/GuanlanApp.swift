@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct GuanlanApp: App {
     @State private var monitor = Monitor()
+    @State private var updater = Updater()
 
     var body: some Scene {
         WindowGroup {
             WindowRoot()
                 .environment(monitor)
+                .environment(updater)
                 .preferredColorScheme(monitor.preferences.appearance.scheme)
                 .designEnvironment(defaultAccent: .teal)
         }
@@ -68,6 +70,7 @@ private struct RouteRequest: Equatable {
 
 private struct WindowRoot: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(Updater.self) private var updater
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var router = WindowRouter()
@@ -129,6 +132,11 @@ private struct WindowRoot: View {
         .onChange(of: phase, initial: true) { _, phase in
             monitor.scene(windowID, active: phase == .active, needsList: needsList)
             acceptReminder()
+        }
+        .task(id: phase) {
+            if phase == .active, !ProcessInfo.processInfo.arguments.contains("-guanlan-ui-testing") {
+                await updater.check(manual: false)
+            }
         }
         .onChange(of: needsList) { _, value in
             monitor.scene(windowID, active: phase == .active, needsList: value)
