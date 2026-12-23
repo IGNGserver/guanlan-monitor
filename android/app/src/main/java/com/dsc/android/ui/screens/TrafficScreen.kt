@@ -125,8 +125,14 @@ fun TrafficScreen(
   val peerDevices = remember(orderedDevices, currentGroup, existingGroups) {
     if (existingGroups.isEmpty()) emptyList() else orderedDevices.filter { it.normalizedGroup() == currentGroup }
   }
-  val trafficPills = remember(state.dataSource, state.loggingIn, state.refreshing, state.cacheSavedAt, now / 30_000) {
+  val trafficPills = remember(state.dataSource, state.loggingIn, state.refreshing, state.cacheSavedAt, state.trafficError, traffic != null, now / 30_000) {
     buildList {
+      if (state.trafficError != null && traffic != null) {
+        add(OneUiStatusPillItem(
+          key = "traffic-error", label = "流量刷新失败，显示上次数据", value = "重试",
+          tone = OneUiPillTone.Warning, onClick = actions.onRefresh
+        ))
+      }
       if (state.dataSource == RemoteDataSource.Cache && !state.loggingIn && !state.refreshing) {
         add(
           OneUiStatusPillItem(
@@ -233,8 +239,10 @@ fun TrafficScreen(
             verticalArrangement = Arrangement.spacedBy(metrics.groupGap)
           ) {
             if (traffic == null) {
-              val error = state.trafficError
-              if (error == null || state.loadingTraffic) {
+              val error = state.trafficError ?: if (state.dataSource == RemoteDataSource.Cache || !state.authenticated) {
+                "当前离线，尚无此设备的流量缓存"
+              } else "此时间范围内暂无流量数据"
+              if (state.loadingTraffic || state.refreshing || state.loggingIn) {
                 item(key = "traffic-skeleton") {
                   Column(verticalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
                     OneUiSkeleton(height = 108.dp)

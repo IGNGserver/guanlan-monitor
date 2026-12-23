@@ -72,6 +72,8 @@ test.describe('产品事实', () => {
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-x64.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0.exe')).toBe(true);
     expect(patternOf('winSetup').test('DeviceStateConsole-Windows-Setup-v3.1.0-arm64.exe')).toBe(false);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-x64-v3.0.193.exe')).toBe(true);
+    expect(patternOf('winSetup').test('guanlan-windows-setup-arm64-v3.0.193.exe')).toBe(false);
     expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-x64.exe')).toBe(true);
     expect(patternOf('winSetup').test('guanlan-windows-setup-v3.1.0-arm64.exe')).toBe(false);
     expect(patternOf('ios').test('guanlan-ios-v3.1.0.ipa')).toBe(true);

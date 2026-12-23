@@ -15,6 +15,7 @@ IOS = Path(__file__).resolve().parents[1]
 CONFIG = IOS / "Config"
 PROJECT = IOS / "DeviceStateConsole.xcodeproj"
 VERSION = (IOS.parent / "VERSION").read_text().strip()
+CHANNEL = os.environ.get("DSC_RELEASE_CHANNEL", "test")
 BUILD = os.environ.get("GITHUB_RUN_NUMBER", "1")
 FULL, FALLBACK, EXTENSION = "DeviceStateConsole", "GuanlanAppOnly", "GuanlanWidgets"
 POINT = "com.apple.widgetkit-extension"
@@ -118,7 +119,7 @@ def verify_archive(app, ipa):
         require(os.access(path / path.stem, os.X_OK), "missing executable " + path.stem)
         require(metadata["CFBundleShortVersionString"] == VERSION and metadata["CFBundleVersion"] == BUILD,
                 "incorrect version for " + path.name)
-        require(metadata["DSCReleaseChannel"] == "test", "incorrect release channel")
+        require(CHANNEL in ("test", "stable") and metadata["DSCReleaseChannel"] == CHANNEL, "incorrect release channel")
         return metadata
 
     verify_binary(app, bundle)
@@ -152,7 +153,7 @@ def verify_archive(app, ipa):
                     "missing extension in IPA")
     digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
     ipa.with_suffix(".ipa.sha256").write_text(f"{digest}  {ipa.name}\n")
-    manifest = dict(version=VERSION, build=BUILD, channel="test", widget=full, signed=False,
+    manifest = dict(version=VERSION, build=BUILD, channel=CHANNEL, widget=full, signed=False,
                     sdk=info["DTSDKName"], sha256=digest, file=ipa.name)
     ipa.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
     print("Verified", ipa.name, digest)

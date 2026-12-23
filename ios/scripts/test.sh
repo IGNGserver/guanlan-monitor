@@ -5,6 +5,12 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d "$RUNNER_TEMP/guanlan-tests.XXXXXXXX")
 unit=ios/GuanlanTests/Loopback.json
 ui=ios/GuanlanUITests/Loopback.json
+chart=ios/GuanlanTests/ChartFixture.json
+fleet=ios/GuanlanTests/FleetFixture.json
+test ! -e "$chart" && test ! -e "$fleet" || { echo "Existing test fixture, refusing to overwrite"; exit 1; }
+trap 'rm -f "$chart" "$fleet"' EXIT
+cp tests/mobile-contracts/fleet.json "$fleet"
+cp tests/mobile-contracts/charts.json "$chart"
 
 run_tests() (
   set -euo pipefail

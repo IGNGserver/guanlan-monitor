@@ -16,6 +16,40 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(app.buttons["login.connect"].waitForExistence(timeout: 5))
     }
 
+    // Only call on empty forms or synthetic loopback views. Never attach credentials.
+    @MainActor private func capture(_ name: String) {
+        let photo = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        photo.name = "Guanlan-" + name
+        photo.lifetime = .keepAlways
+        add(photo)
+    }
+
+    @MainActor
+    func testEmptyKeyVisibilityAndAddressValidation() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-guanlan-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let address = app.textFields["login.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        settleSessionCheck(app)
+        capture("login")
+        address.tap()
+        address.typeText("http://example.invalid:0")
+        let key = app.secureTextFields["login.key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        key.tap()
+        let error = app.descendants(matching: .any).matching(identifier: "login.address.error").firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        let visibility = app.buttons["login.key.visibility"]
+        XCTAssertTrue(visibility.isHittable)
+        visibility.tap()
+        XCTAssertTrue(app.textFields["login.key"].waitForExistence(timeout: 5))
+        visibility.tap()
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["login.connect"].isEnabled)
+        capture("login-error")
+    }
+
     @MainActor
     func testFreshInstallShowsHubForm() {
         // Deliberately use the production launch path with no fixture or testing flag.
@@ -42,6 +76,9 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["settings.logout"].exists)
         XCTAssertFalse(app.buttons["Check Hub Version"].exists)
+        capture("settings")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["login.address"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -74,8 +111,11 @@ final class GuanlanUITests: XCTestCase {
 
         let summary = find("fleet.attention", timeout: 30)
         _ = find("overview.range")
+        capture("overview")
         summary.tap()
-        find("issue.\(fixture.deviceID).cpu").tap()
+        let cpu = find("issue.\(fixture.deviceID).cpu")
+        capture("attention")
+        cpu.tap()
         _ = find("history.range")
         _ = find("history.metric")
         let device = XCUIDevice.shared
@@ -88,6 +128,9 @@ final class GuanlanUITests: XCTestCase {
         }
         let range = wide ? "5m" : "1h"
         XCTAssertEqual(find("history.range").value as? String, range)
+        let plot = find("chart.plot")
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+        capture("history")
         device.orientation = .landscapeLeft
         XCTAssertEqual(find("history.range").value as? String, range)
         device.orientation = .portrait
@@ -96,9 +139,24 @@ final class GuanlanUITests: XCTestCase {
 
         app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
         find("device.\(fixture.deviceID)").tap()
-        find("device.traffic").tap()
+        let traffic = find("device.traffic")
+        capture("device")
+        traffic.tap()
         _ = find("traffic.mode")
         _ = find("traffic.received")
+        capture("traffic")
+
+        // A KPI scrolls the traffic entry out of the lazy list. Test the calendar first
+        // and reopen the device through the same deep link that a widget would use.
+        if wide {
+            app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
+            find("device.\(fixture.deviceID)").tap()
+            let kpi = find("dashboard.kpi.cpu", timeout: 25)
+            capture("dashboard")
+            kpi.tap()
+            _ = find("dashboard.metric.cpu")
+            capture("charts")
+        }
 
         app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
         _ = find("fleet.attention")

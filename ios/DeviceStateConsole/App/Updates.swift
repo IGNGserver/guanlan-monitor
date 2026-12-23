@@ -18,6 +18,12 @@ import SwiftUI
         let version: String
         let prerelease: Bool
         let assets: [Asset]
+        var body: String?
+
+        var notes: String? {
+            guard let text = body?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return String(text.prefix(16_000))
+        }
     }
 
     struct Asset: Codable, Sendable {
@@ -53,11 +59,16 @@ import SwiftUI
     var file: URL?
     var state = ""
     var loading = false
-    var channel = UserDefaults.standard.string(forKey: "updates.channel") == "preview" ? "preview" : "stable" {
+    var channel = Updater.subscription(UserDefaults.standard.string(forKey: "updates.channel"),
+                                       installed: Bundle.main.object(forInfoDictionaryKey: "DSCReleaseChannel") as? String) {
         didSet {
             prefs.set(channel, forKey: "updates.channel")
             select()
         }
+    }
+
+    nonisolated static func subscription(_ stored: String?, installed: String?) -> String {
+        ["preview", "test", "prerelease"].contains(stored ?? installed ?? "stable") ? "preview" : "stable"
     }
 
     var current: String {
@@ -101,7 +112,7 @@ import SwiftUI
         }
         var best = installed
         for item in feed.releases {
-            guard !item.prerelease || channel == "preview",
+            guard channel == "preview" || (!item.prerelease && !item.version.contains("-")),
                   let key = Self.versionKey(item.version), best.lexicographicallyPrecedes(key),
                   Self.asset(item) != nil else { continue }
             best = key
@@ -223,6 +234,19 @@ struct UpdateCard: View {
                 }
                 Button("Check") {
                     Task { await updater.check(manual: true) }
+                }
+            }
+            if let release = updater.release {
+                if let notes = release.notes {
+                    DisclosureGroup("Release notes") {
+                        Text(verbatim: notes)
+                            .font(.callout)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if let url = URL(string: "https://github.com/\(Updater.repository)/releases/tag/\(release.tag_name)") {
+                    Link("View release on GitHub", destination: url)
                 }
             }
             if let file = updater.file {

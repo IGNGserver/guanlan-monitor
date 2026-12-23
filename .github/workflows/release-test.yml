@@ -6,6 +6,11 @@ on:
       - "v*.*.*"
   workflow_dispatch:
     inputs:
+      deploy_website:
+        description: "Also request a production website refresh"
+        required: false
+        type: boolean
+        default: false
       channel:
         description: "Release channel; test publishes a prerelease, stable publishes a formal release"
         required: true
@@ -243,7 +248,7 @@ jobs:
           pnpm --filter @dsc/desktop exec electron-builder --win nsis dir --publish never "--config.directories.output=$outputDir" --${{ matrix.arch }}
           $unpacked = Join-Path $outputDir "${{ matrix.unpacked }}"
           if (-not (Test-Path -LiteralPath $unpacked -PathType Container)) { throw "Electron unpacked directory missing: $unpacked" }
-          $setup = Join-Path $outputDir "guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $outputDir "guanlan-windows-setup-${{ matrix.arch }}-v${version}.exe"
           if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Windows Setup installer missing: $setup" }
           node scripts/verify-electron-artifact-version.mjs $unpacked $version
           if (-not (Test-Path (Join-Path $unpacked "resources/agent/hardware-sensor-probe/HardwareSensorProbe.dll"))) { throw "Packaged hardware sensor probe missing." }
@@ -287,7 +292,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ matrix.build_artifact }}
-          path: release/windows-desktop/guanlan-windows-setup-v*-${{ matrix.arch }}.exe
+          path: release/windows-desktop/guanlan-windows-setup-${{ matrix.arch }}-v*.exe
           if-no-files-found: error
 
   windows-gui:
@@ -329,7 +334,7 @@ jobs:
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release/windows-desktop/guanlan-windows-setup-${{ matrix.arch }}-v${version}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           $installer = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Windows GUI silent installation failed with exit code $($installer.ExitCode)." }
@@ -417,7 +422,7 @@ jobs:
         shell: powershell
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/guanlan-windows-setup-v${version}-${{ matrix.arch }}.exe"
+          $setup = Join-Path $env:GITHUB_WORKSPACE "release-assets/guanlan-windows-setup-${{ matrix.arch }}-v${version}.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "Windows GUI setup is missing: $setup" }
           # The marker path is derived per step: environment variables set in one
           # step do not reach the next one.
@@ -784,40 +789,32 @@ jobs:
           path: release/android/guanlan-android-v*.apk
           if-no-files-found: error
 
-  ios_official:
-    name: Build unsigned iOS IPAs (official)
-    if: ${{ vars.FORCE_SELF_HOSTED_IOS != 'true' }}
-    runs-on: xcode-27
+  macos_runner:
     needs: verify
-    timeout-minutes: 25
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    permissions:
+      contents: read
+    uses: ./.github/workflows/apple-runner.yml
+
+  ios:
+    name: iOS 27 SDK and full Widget archive
+    needs: [verify, macos_runner]
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(needs.macos_runner.outputs.runner || '"macos-26"') }}
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-
-      - name: Verify Xcode 27.2 and iOS SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d "$DEVELOPER_DIR" || { echo "Xcode 27.2 required"; exit 1; }
-          xcodebuild -version
-          xcodebuild -version | grep -q '^Xcode 27\.2$'
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - name: Validate SDK and toolchain
+        run: bash ios/scripts/select-xcode.sh
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: 10.33.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: pnpm
-
       - name: Prepare versioned resources and verify target boundaries
         run: |
           python3 ios/scripts/prepare.py
@@ -825,70 +822,14 @@ jobs:
           node scripts/verify-version.mjs
           plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
           xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
-
       - name: Archive and inspect iOS IPA
         run: bash ios/scripts/archive.sh
-
-      - name: Upload iOS assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ios-release-assets
           path: dist-ios/guanlan-ios-v*.ipa
           if-no-files-found: error
-
-  ios_self_hosted:
-    name: Build unsigned iOS IPAs (self-hosted macos26-dev fallback)
-    needs: [verify, ios_official]
-    if: ${{ always() && !cancelled() && needs.verify.result == 'success' && (vars.FORCE_SELF_HOSTED_IOS == 'true' || (needs.ios_official.result != 'success' && needs.ios_official.result != 'skipped')) }}
-    runs-on: [self-hosted, macOS, X64, ios27-sdk]
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode-26.6-iOS27.app/Contents/Developer
-      TOOLCHAINS: org.swift.644202612011a
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-
-      - name: Verify patched Xcode and iOS 27 SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d "$DEVELOPER_DIR" || { echo "Patched Xcode with iOS 27 SDK required"; exit 1; }
-          xcodebuild -version
-          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-          echo "iphoneos SDK: ${sdk_version}"
-          [[ "$sdk_version" == 27.* ]] || { echo "Expected iOS 27.x SDK, got ${sdk_version}"; exit 1; }
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-        with:
-          version: 10.33.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-
-      - name: Prepare versioned resources and verify target boundaries
-        run: |
-          python3 ios/scripts/prepare.py
-          python3 ios/scripts/verify.py
-          node scripts/verify-version.mjs
-          plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
-          xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
-
-      - name: Archive and inspect iOS IPA
-        run: bash ios/scripts/archive.sh
-
-      - name: Upload iOS assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ios-release-assets
-          path: dist-ios/guanlan-ios-v*.ipa
-          overwrite: true
-          if-no-files-found: error
+          retention-days: 3
 
   publish:
     name: Publish GitHub release
@@ -900,9 +841,8 @@ jobs:
       - linux-gui
       - headless-linux
       - android
-      - ios_official
-      - ios_self_hosted
-    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' && (needs.ios_official.result == 'success' || needs.ios_self_hosted.result == 'success') }}
+      - ios
+    if: ${{ always() && needs.windows.result == 'success' && needs['windows-gui'].result == 'success' && needs['headless-windows'].result == 'success' && needs['linux-gui'].result == 'success' && needs['headless-linux'].result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -920,15 +860,18 @@ jobs:
           set -euo pipefail
           version="$(tr -d '[:space:]' < VERSION)"
           test "${GITHUB_REF_NAME}" = "v${version}"
+          for unit in windows-setup-x64.exe windows-setup-arm64.exe linux.deb android.apk ios.ipa; do
+            test -s "release-assets/guanlan-${unit%.*}-v${version}.${unit##*.}"
+          done
           find release-assets -type f -print
           # Clean release surface: no standalone .sha256 sidecars, evidence JSON, or duplicate zip archives.
           test "$(find release-assets -type f -name '*.sha256' | wc -l)" -eq 0
           test "$(find release-assets -type f -name '*.json' | wc -l)" -eq 0
           test "$(find release-assets -type f -name '*.zip' | wc -l)" -eq 0
           # Required installable packages only.
-          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*.exe' | wc -l)" -eq 2
-          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*-x64.exe' | wc -l)" -eq 1
-          test "$(find release-assets -type f -name 'guanlan-windows-setup-v*-arm64.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-*-v*.exe' | wc -l)" -eq 2
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-x64-v*.exe' | wc -l)" -eq 1
+          test "$(find release-assets -type f -name 'guanlan-windows-setup-arm64-v*.exe' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'guanlan-linux-v*.deb' | wc -l)" -eq 1
           test "$(find release-assets -type f -name 'guanlan-android-v*.apk' | wc -l)" -eq 1
           test "$(find release-assets -type f -name '*-app-only*' | wc -l)" -eq 0
@@ -971,10 +914,11 @@ jobs:
           body_path: ${{ steps.release_notes.outputs.path }}
           prerelease: ${{ steps.release_metadata.outputs.prerelease }}
           make_latest: ${{ steps.release_metadata.outputs.make_latest }}
-          overwrite_files: true
+          overwrite_files: false
           files: release-assets/**/*
 
       - name: Trigger website deploy
+        if: inputs.deploy_website == true
         # A website dispatch failure or stall must not fail the release
         # workflow or prevent update-feed from publishing the released version.
         continue-on-error: true

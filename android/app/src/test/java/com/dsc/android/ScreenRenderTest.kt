@@ -2,8 +2,25 @@ package com.dsc.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import com.dsc.android.ui.oneui.OneUiTheme
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
+import com.dsc.android.ui.oneui.OneUiTrendChart
+import com.dsc.android.ui.oneui.ChartSeriesModel
+import com.dsc.android.ui.screens.OnboardingScreen
+import androidx.compose.runtime.CompositionLocalProvider
+import com.dsc.android.ui.update.LocalUpdateController
+import com.dsc.android.ui.update.PreviewUpdates
+import com.dsc.android.update.UpdateCheck
+import com.dsc.android.update.UpdateUiState
 import com.dsc.android.ui.oneui.GuanlanTheme
 import com.dsc.android.ui.oneui.OneUiAppearanceSetting
 import com.dsc.android.ui.screens.AttentionScreen
@@ -166,17 +183,26 @@ class ScreenRenderTest {
   )
 
   private val actions = GuanlanActions(
-    onSaveServerConfig = { _, _ -> }, onLogin = {}, onLogout = {}, onSystemBack = {}, onOpenDevice = { _, _ -> },
+    onSaveServerConfig = { _, _ -> }, onRetrySettings = {}, onLogout = {}, onSystemBack = {}, onOpenDevice = { _, _ -> },
     onDeleteDevice = {}, onReorderDevices = {}, onClearFocusedBlock = {}, onOpenTraffic = {}, onOpenDeviceEditor = {},
     onShowDeviceList = {}, onShowSettings = {}, onShowAttention = {}, onSelectOverviewWindow = {}, onSelectWindow = {},
     onSelectTrafficMode = {}, onSelectTrafficCell = {}, onShiftTrafficAnchor = {}, onOpenBlockEditor = { _, _ -> },
     onOpenInstanceEditor = { _, _, _ -> }, onCloseMetricConfigEditor = {}, onToggleMetric = {}, onToggleBlock = {},
     onToggleDeviceInstance = { _, _ -> }, onToggleInstanceMetric = { _, _ -> }, onSaveMetricConfig = {}, onRefresh = {},
-    onCheckUpdate = {}, onDownloadUpdate = {}, onLaunchUpdateInstaller = {}, onUpdateInstallerLaunched = {}, onConsumeMessage = {}
+    onConsumeMessage = {}
   )
 
-  private fun render(name: String, appearance: OneUiAppearanceSetting = OneUiAppearanceSetting.Light, content: @androidx.compose.runtime.Composable () -> Unit) {
-    compose.setContent { GuanlanTheme(appearance = appearance, reduceMotionOverride = true) { content() } }
+  private fun render(
+    name: String, appearance: OneUiAppearanceSetting = OneUiAppearanceSetting.Light,
+    interact: () -> Unit = {}, content: @androidx.compose.runtime.Composable () -> Unit
+  ) {
+    compose.setContent {
+      GuanlanTheme(appearance = appearance, reduceMotionOverride = true) {
+        Box(Modifier.fillMaxSize().background(OneUiTheme.colors.canvas)) { content() }
+      }
+    }
+    compose.waitForIdle()
+    interact()
     compose.waitForIdle()
     // captureToImage 在 Robolectric 下等不到硬件重绘帧，直接把视图树画到软件 Canvas 上
     val root = compose.activity.window.decorView
@@ -187,6 +213,66 @@ class ScreenRenderTest {
   }
 
   @Test
+  @Config(sdk = [34], qualifiers = "w400dp-h850dp-xhdpi")
+  fun loginBeforeSetup() = render("00-login") {
+    OnboardingScreen(AppState(loading = false), actions)
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w400dp-h850dp-xhdpi")
+  fun retryAfterRevocation() = render("00-login-error", OneUiAppearanceSetting.Dark) {
+    OnboardingScreen(AppState(loading = false, connectionFailure = ConnectionFailure(
+      "会话已失效，请重新连接", ConnectionField.AccessKey, ConnectionState.AuthenticationRequired
+    )), actions)
+  }
+
+  @Test
+  fun extraDarkProjection() = render("02-overview-extra-dark", OneUiAppearanceSetting.ExtraDark) {
+    DeviceListScreen(state = baseState, actions = actions, embedded = false)
+  }
+
+  @Test
+  fun emptyDirectory() = render("11-empty") {
+    DeviceListScreen(state = baseState.copy(devices = emptyList(), overviewMetrics = null,
+      selectedDeviceId = null, metrics = null, attentionMetrics = emptyMap()), actions = actions, embedded = false)
+  }
+
+  @Test
+  fun partialCoverage() = render("12-partial-coverage") {
+    AttentionScreen(state = baseState.copy(currentScreen = AppScreen.Attention, attentionCoverage = AttentionCoverage(
+      checked = setOf("ws"), failed = setOf("nas"), lastSuccess = mapOf("ws" to ago(20))
+    )), actions = actions, embedded = false)
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w400dp-h320dp-xhdpi")
+  fun noHistoricalReadings() = render("13-empty-chart") {
+    OneUiTrendChart(listOf(ChartSeriesModel("CPU", emptyList())), chartWindow(), { "—" }, "CPU")
+  }
+
+  private fun chartWindow() = ChartWindow(MetricWindow.OneHour, now.toEpochMilli() - 3_600_000L, now.toEpochMilli())
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w400dp-h320dp-xhdpi")
+  fun horizontalDragPinsSharedTimeForTwoSeries() {
+    var historical = false
+    val series = listOf(
+      ChartSeriesModel("CPU", wave(60, 60, 50.0, 25.0).filterIndexed { i, _ -> i !in 13..18 }),
+      ChartSeriesModel("内存", wave(60, 60, 70.0, 10.0, 0.6), 1)
+    )
+    render("14-linked-crosshair", OneUiAppearanceSetting.Dark, interact = {
+      compose.onNodeWithContentDescription("负载对比", substring = true).performTouchInput {
+        swipe(Offset(width * 0.8f, height * 0.55f), Offset(width * 0.45f, height * 0.55f), 400)
+      }
+      compose.waitForIdle()
+      org.junit.Assert.assertTrue(historical)
+    }) {
+      OneUiTrendChart(series, chartWindow(), { value -> value?.let { "${it.toInt()}%" } ?: "—" }, "负载对比",
+        fixedMaxValue = 100.0, onCursorChange = { _, _, live -> historical = !live })
+    }
+  }
+
+  @Test
   fun overview() = render("01-overview") { DeviceListScreen(state = baseState, actions = actions, embedded = false) }
 
   @Test
@@ -194,16 +280,18 @@ class ScreenRenderTest {
 
   @Test
   fun overviewCollapsedGroupsAndStatusPills() = render("02b-overview-collapsed-pills") {
-    DeviceListScreen(
-      state = baseState.copy(
-        dataSource = RemoteDataSource.Cache,
-        cacheSavedAt = ago(180),
-        collapsedGroups = setOf("存储与网络", "开发设备", "__ungrouped__"),
-        updateInfo = UpdateInfoDto(available = true, latestVersion = "3.0.180", currentVersion = "3.0.175", assetSize = 18_500_000)
-      ),
-      actions = actions,
-      embedded = false
-    )
+    val info = UpdateInfoDto(available = true, latestVersion = "3.0.180", currentVersion = "3.0.175", assetSize = 18_500_000)
+    val updates = PreviewUpdates(UpdateUiState(result = UpdateCheck(info)))
+    CompositionLocalProvider(LocalUpdateController provides updates) {
+      DeviceListScreen(
+        state = baseState.copy(
+          dataSource = RemoteDataSource.Cache, cacheSavedAt = ago(180),
+          collapsedGroups = setOf("存储与网络", "开发设备", "__ungrouped__")
+        ),
+        actions = actions,
+        embedded = false
+      )
+    }
   }
 
   @Test

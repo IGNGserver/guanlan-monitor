@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Info
@@ -38,7 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dsc.android.AppState
-import com.dsc.android.BuildConfig
+import com.dsc.android.ui.update.UpdateSection
 import com.dsc.android.RemoteDataSource
 import com.dsc.android.ui.oneui.OneUiAppearanceSetting
 import com.dsc.android.ui.oneui.OneUiIconTone
@@ -116,6 +117,13 @@ fun SettingsScreen(
       OneUiTopBar(
         title = "设置",
         subtitle = "中枢连接、同步、外观与更新",
+        navigationIcon = if (!state.canBrowse) {
+          {
+            OneUiIconButton(contentDescription = "返回连接页", onClick = actions.onSystemBack) {
+              OneUiIcon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = colors.textPrimary)
+            }
+          }
+        } else null,
         collapse = collapse,
         onCollapsedTitleClick = { topBarScope.launch { listState.animateScrollToItem(0) } },
         large = !embedded
@@ -149,7 +157,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(metrics.groupGap)
               ) {
                 AppearanceSection(appearance = appearance)
-                UpdateSection(state = state, actions = actions)
+                UpdateSection()
                 HelpSection(state = state, actions = actions)
               }
             }
@@ -165,7 +173,7 @@ fun SettingsScreen(
             AppearanceSection(appearance = appearance)
           }
           item(key = "update") {
-            UpdateSection(state = state, actions = actions)
+            UpdateSection()
           }
           item(key = "help") {
             HelpSection(state = state, actions = actions)
@@ -301,16 +309,16 @@ private fun SyncSection(state: AppState, actions: GuanlanActions) {
         OneUiListDivider()
       }
       OneUiListItem(
-        title = "立即刷新",
-        subtitle = if (state.refreshing) "正在同步…" else "手动向中枢请求一次最新数据",
+        title = if (state.canBrowse) "立即刷新" else "返回连接页",
+        subtitle = if (!state.canBrowse) "重新输入中枢地址与访问密钥" else if (state.refreshing) "正在同步…" else "手动向中枢请求一次最新数据",
         leading = {
           OneUiLeadingIcon(icon = Icons.Rounded.Sync, contentDescription = null, tone = OneUiIconTone.Neutral)
         },
-        onClick = { if (!state.refreshing) actions.onRefresh() },
+        onClick = { if (!state.canBrowse) actions.onSystemBack() else if (!state.refreshing) actions.onRefresh() },
         trailing = {
           OneUiButton(
-            label = if (state.refreshing) "同步中" else "刷新",
-            onClick = if (state.refreshing) null else actions.onRefresh,
+            label = if (!state.canBrowse) "连接" else if (state.refreshing) "同步中" else "刷新",
+            onClick = if (!state.canBrowse) actions.onSystemBack else if (state.refreshing) null else actions.onRefresh,
             variant = OneUiButtonVariant.Tonal,
             size = OneUiButtonSize.Compact,
             loading = state.refreshing
@@ -388,77 +396,6 @@ private fun AppearanceSection(appearance: GuanlanAppearance) {
 }
 
 @Composable
-private fun UpdateSection(state: AppState, actions: GuanlanActions) {
-  val colors = OneUiTheme.colors
-  val metrics = OneUiTheme.metrics
-  val update = state.updateInfo
-  Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
-    OneUiGroupHeader(label = "版本与更新")
-    OneUiGroup {
-      OneUiListItem(
-        title = "客户端版本",
-        subtitle = "v${BuildConfig.RELEASE_VERSION} · ${channelLabel(BuildConfig.RELEASE_CHANNEL)}",
-        leading = {
-          OneUiLeadingIcon(icon = Icons.Rounded.PhoneAndroid, contentDescription = null, tone = OneUiIconTone.Neutral)
-        }
-      )
-      OneUiListDivider()
-      OneUiListItem(
-        title = "更新通道",
-        subtitle = if (state.updateChannel == "stable") "正式版 · 点击切换预览版" else "预览版（含正式版）· 点击切换正式版",
-        onClick = { actions.onSetUpdateChannel(if (state.updateChannel == "stable") "preview" else "stable") }
-      )
-      if (update?.available == true) {
-        OneUiListDivider()
-        Column(modifier = Modifier.padding(horizontal = metrics.rowPadding, vertical = 12.dp)) {
-          OneUiNotice(
-            title = "发现新版本 v${update.latestVersion ?: ""}",
-            description = updateInfoDescription(update),
-            tone = OneUiNoticeTone.Info,
-            icon = Icons.Rounded.Download
-          )
-          if (state.updateDownloading) {
-            Spacer(Modifier.height(metrics.spaceS))
-            OneUiLinearProgress(fraction = state.updateProgress)
-            OneUiText(
-              text = "下载进度 ${(state.updateProgress * 100).toInt()}%",
-              role = OneUiTextRole.ChartLabel,
-              color = colors.textSecondary,
-              modifier = Modifier.padding(top = 4.dp)
-            )
-          }
-          Spacer(Modifier.height(metrics.spaceS))
-          OneUiButton(
-            label = if (state.updateDownloading) "下载中" else "下载并安装",
-            onClick = if (state.updateDownloading) null else actions.onDownloadUpdate,
-            fillWidth = true,
-            loading = state.updateDownloading
-          )
-        }
-      } else {
-        OneUiListDivider()
-        OneUiListItem(
-          title = "检查更新",
-          subtitle = update?.message ?: "直接访问仓库获取安装包",
-          leading = {
-            OneUiLeadingIcon(icon = Icons.Rounded.Refresh, contentDescription = null, tone = OneUiIconTone.Neutral)
-          },
-          onClick = actions.onCheckUpdate,
-          trailing = {
-            OneUiText(
-              text = "检查",
-              role = OneUiTextRole.ChartLabel,
-              color = colors.accent,
-              weight = FontWeight.SemiBold
-            )
-          }
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun HelpSection(state: AppState, actions: GuanlanActions) {
   val metrics = OneUiTheme.metrics
   Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
@@ -487,30 +424,13 @@ private fun HelpSection(state: AppState, actions: GuanlanActions) {
 }
 
 private fun sessionSubtitle(state: AppState): String = when {
+  state.loggingIn -> "正在连接中枢"
+  state.needsCredentials -> state.connectionFailure?.message ?: "会话已失效，请重新连接"
+  state.dataSource == RemoteDataSource.Cache -> "连接中断，当前使用离线缓存"
+  state.connectionFailure != null -> state.connectionFailure.message
   state.authenticated && state.dataSource == RemoteDataSource.Live -> "已连接，正在实时同步"
-  state.authenticated && state.dataSource == RemoteDataSource.Cache -> "已连接，当前使用离线缓存"
   state.authenticated -> "已连接"
   state.loading -> "正在恢复会话"
   state.serverConfig.baseUrl.isNotBlank() -> "连接失败，请检查地址、密钥与网络"
   else -> "尚未连接中枢"
-}
-
-private fun channelLabel(channel: String): String = when (channel) {
-  "stable" -> "正式渠道"
-  "test" -> "测试渠道"
-  else -> channel
-}
-
-private fun updateInfoDescription(update: com.dsc.android.UpdateInfoDto): String = buildString {
-  update.publishedAt?.takeIf { it.isNotBlank() }?.let {
-    append("发布 ")
-    append(formatTime(it))
-    append(" · ")
-  }
-  update.assetSize?.takeIf { it > 0 }?.let {
-    append("大小 ")
-    append(formatBytes(it.toDouble()))
-    append(" · ")
-  }
-  append("下载完成后由系统安装器接管授权")
 }

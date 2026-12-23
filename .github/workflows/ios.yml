@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'ios/**'
+      - 'tests/mobile-contracts/**'
+      - '.github/workflows/apple-runner.yml'
       - '.github/workflows/ios.yml'
       - 'apps/server/**'
       - 'apps/web/branding/icon.png'
@@ -24,36 +26,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ios_official:
-    name: Xcode 27 simulators and unsigned IPAs (official)
-    if: ${{ vars.FORCE_SELF_HOSTED_IOS != 'true' }}
-    runs-on: xcode-27
-    # Two serial cold boots can each take more than ten minutes on hosted Macs.
-    timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  macos_runner:
+    uses: ./.github/workflows/apple-runner.yml
+
+  ios:
+    name: iOS 27 SDK and full Widget archive
+    needs: macos_runner
+    runs-on: ${{ fromJSON(needs.macos_runner.outputs.runner || '"macos-26"') }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Verify Xcode, SDK and both simulator families
-        shell: bash
+      - name: Validate SDK and toolchain
+        run: bash ios/scripts/select-xcode.sh
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare versioned resources and verify target boundaries
+        run: |
+          python3 ios/scripts/prepare.py
+          python3 ios/scripts/verify.py
+          node scripts/verify-version.mjs
+          plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
+          xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
+      - name: Archive and inspect iOS IPA
+        run: bash ios/scripts/archive.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guanlan-ios-validation
+          path: dist-ios/*.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+  simulators:
+    # The Intel device SDK host cannot execute iOS 27 simulator runtimes.
+    name: iPhone and iPad loopback tests
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Select the newest installed simulator pair
         run: |
           set -euo pipefail
-          test -d "$DEVELOPER_DIR" || { echo "Xcode 27.2 required"; exit 1; }
-          xcodebuild -version
-          xcodebuild -version | grep -q '^Xcode 27\.2$'
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
-          xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", [])
-          for family, name in [("IPHONE", "iPhone 17"), ("IPAD", "iPad Pro 13-inch (M5)")]:
-              match = next((d for d in devices if d["name"] == name and d["isAvailable"]), None)
-              if not match:
-                  raise SystemExit("Missing iOS 27.2 simulator " + name)
-              print(family + "_UDID=" + match["udid"])
-          ' >> "$GITHUB_ENV"
+          for app in /Applications/Xcode_27.2.app /Applications/Xcode_27*.app /Applications/Xcode.app; do
+            [[ -d "$app" ]] || continue
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            if xcrun simctl list devices available -j | python3 ios/scripts/simulator-pair.py >> "$GITHUB_ENV"; then
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              xcodebuild -version
+              exit 0
+            fi
+          done
+          exit 1
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: 10.33.0
@@ -74,62 +105,3 @@ jobs:
           pnpm --filter @dsc/server... build
       - name: Test against disposable Hubs on iPhone and iPad
         run: bash ios/scripts/test.sh
-      - name: Archive and inspect iOS IPA
-        run: bash ios/scripts/archive.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: guanlan-ios-unsigned
-          path: |
-            dist-ios/*.ipa
-            dist-ios/*.ipa.sha256
-            dist-ios/*.json
-          if-no-files-found: error
-          retention-days: 7
-
-  ios_self_hosted:
-    name: Unsigned iOS IPA (self-hosted macos26-dev fallback)
-    needs: ios_official
-    if: ${{ always() && !cancelled() && (vars.FORCE_SELF_HOSTED_IOS == 'true' || (needs.ios_official.result != 'success' && needs.ios_official.result != 'skipped')) }}
-    runs-on: [self-hosted, macOS, X64, ios27-sdk]
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode-26.6-iOS27.app/Contents/Developer
-      TOOLCHAINS: org.swift.644202612011a
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Verify patched Xcode and iOS 27 SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -d "$DEVELOPER_DIR" || { echo "Patched Xcode with iOS 27 SDK required"; exit 1; }
-          xcodebuild -version
-          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-          echo "iphoneos SDK: ${sdk_version}"
-          [[ "$sdk_version" == 27.* ]] || { echo "Expected iOS 27.x SDK, got ${sdk_version}"; exit 1; }
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-        with:
-          version: 10.33.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Prepare versioned resources and verify target boundaries
-        run: |
-          python3 ios/scripts/prepare.py
-          python3 ios/scripts/verify.py
-          node scripts/verify-version.mjs
-          plutil -lint ios/Config/*.plist ios/Config/*.entitlements ios/*/*.xcprivacy
-          xcodebuild -list -project ios/DeviceStateConsole.xcodeproj
-      - name: Archive and inspect iOS IPA
-        run: bash ios/scripts/archive.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: guanlan-ios-unsigned
-          path: |
-            dist-ios/*.ipa
-            dist-ios/*.ipa.sha256
-            dist-ios/*.json
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 7

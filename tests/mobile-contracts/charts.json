@@ -1,0 +1,8 @@
+[
+  {"bucket":10,"samples":[[0,0],[10,6],[30,7]],"segments":[[0,10],[30]],"cursor":20,"value":null},
+  {"bucket":10,"samples":[[0,0]],"segments":[[0]],"cursor":0,"value":0},
+  {"bucket":10,"samples":[[20,1],[0,4],[10,6],[10,9]],"segments":[[0,10,20]],"cursor":11,"value":9},
+  {"bucket":10,"samples":[[0,0],[10,0],[20,0]],"segments":[[0,10,20]],"cursor":26,"value":null},
+  {"bucket":10,"samples":[],"segments":[],"cursor":10,"value":null},
+  {"bucket":10,"samples":[[0,10],[10,90],[20,0],[50,4],[60,5]],"segments":[[0,10,20],[50,60]],"cursor":12,"value":90}
+]

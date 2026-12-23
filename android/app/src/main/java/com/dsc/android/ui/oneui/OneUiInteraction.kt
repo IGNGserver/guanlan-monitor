@@ -119,7 +119,8 @@ fun Modifier.oneUiPressable(
   onLongClick: (() -> Unit)? = null,
   role: Role = Role.Button,
   minHeight: Dp? = null,
-  stateLabel: String? = null
+  stateLabel: String? = null,
+  dimDisabled: Boolean = true
 ): Modifier {
   val interaction = oneUiInteraction(interactionSource, enabled = enabled)
   val performHaptic = rememberOneUiHaptic()
@@ -143,7 +144,7 @@ fun Modifier.oneUiPressable(
     .graphicsLayer {
       scaleX = layerScale.value
       scaleY = layerScale.value
-      alpha = if (enabled) 1f else metrics.disabledContent
+      alpha = if (enabled || !dimDisabled) 1f else metrics.disabledContent
     }
     .clip(shape)
     .background(colors.ink.copy(alpha = inkAlpha.value), shape)

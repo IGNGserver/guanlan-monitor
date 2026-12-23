@@ -19,6 +19,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceGroupModelsTest {
+  @Test
+  fun platformLabelsDoNotTreatDarwinAsWindows() {
+    assertEquals("macOS", com.dsc.android.ui.screens.osLabel("Darwin"))
+    assertEquals("Windows", com.dsc.android.ui.screens.osLabel("win32"))
+    assertEquals("Android", com.dsc.android.ui.screens.osLabel("Android Linux"))
+  }
+
+  @Test
+  fun filteredFleetPreservesStableKeysAtMixedSizes() {
+    for (size in listOf(10, 50, 200, 500)) {
+      val devices = List(size) { index ->
+        DeviceSummaryDto(
+          "node-$index", "node-$index", "linux", group = "group-${index % 20}",
+          status = when (index % 3) { 0 -> "online"; 1 -> "offline"; else -> "unknown" }
+        )
+      }
+      val projected = buildDeviceGroupSections(devices, emptyMap())
+      assertEquals(size, projected.sumOf { it.total })
+      assertEquals(devices.count { it.status == "offline" }, projected.sumOf { it.offline })
+      assertEquals(devices.count { it.status == "online" }, projected.sumOf { it.online })
+      assertEquals(size, projected.flatMap { it.devices }.map { it.deviceId }.distinct().size)
+    }
+  }
+
   private val devices = listOf(
     DeviceSummaryDto(
       deviceId = "pve1",

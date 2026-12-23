@@ -6,11 +6,19 @@ func tr(_ key: String) -> String {
 
 enum DevicePanel: Hashable { case overview, hardware, live }
 
-struct HistorySelection {
-    var window: HistoryWindow = .hour
+@MainActor @Observable
+final class HistorySelection {
+    var window: HistoryWindow
     var metric: String?
-    var sources: [String] = []
+    var sources: [String]
     var cursor: Date?
+
+    init(window: HistoryWindow = .hour, metric: String? = nil, sources: [String] = [], cursor: Date? = nil) {
+        self.window = window
+        self.metric = metric
+        self.sources = sources
+        self.cursor = cursor
+    }
 }
 
 struct LivePreferences {
@@ -20,16 +28,69 @@ struct LivePreferences {
     var cursor: Date?
 }
 
+@MainActor @Observable
+final class DashboardState {
+    var window: HistoryWindow = .fiveMinutes {
+        didSet { if oldValue != window { cursor = nil } }
+    }
+    var cursor: Date?
+    var focusedMetric: Resource?
+    var expandedMetric: Resource?
+    var sources: [Resource: String] = [:]
+    var retry = 0
+    @ObservationIgnored fileprivate(set) var page = ReadPage<MetricsResponse>()
+}
+
 /// Belongs to one window, above the split/stack layout transition.
 @MainActor @Observable
 final class Investigation {
     var panels: [DeviceKey: DevicePanel] = [:]
-    var history: [Destination: HistorySelection] = [:]
+    @ObservationIgnored var history: [Destination: HistorySelection] = [:]
+    let historyPage = ReadPage<MetricsResponse>()
     var traffic: [DeviceKey: TrafficQuery] = [:]
     var live: [DeviceKey: LivePreferences] = [:]
     var processTables: [DeviceKey: ProcessTableState] = [:]
     let overview = ReadPage<OverviewMetricsResponse>()
-    var overviewWindow = HistoryWindow.fiveMinutes {
+    @ObservationIgnored private var dashboards: [DeviceKey: DashboardState] = [:]
+    @ObservationIgnored private var recentDashboards: [DeviceKey] = []
+
+    func selection(for route: Destination) -> HistorySelection {
+        if let saved = history[route] { return saved }
+        let selection = HistorySelection()
+        history[route] = selection
+        return selection
+    }
+
+    func retainDevices(_ keys: Set<DeviceKey>) {
+        dashboards = dashboards.filter { keys.contains($0.key) }
+        recentDashboards.removeAll { !keys.contains($0) }
+        history = history.filter { keys.contains($0.key.deviceKey) }
+        panels = panels.filter { keys.contains($0.key) }
+        live = live.filter { keys.contains($0.key) }
+        traffic = traffic.filter { keys.contains($0.key) }
+        processTables = processTables.filter { keys.contains($0.key) }
+        comparison.removeAll { !keys.contains($0) }
+        if case .metrics(let key, _, _) = historyPage.query, !keys.contains(key) {
+            historyPage.clear()
+        }
+    }
+
+    func dashboard(for key: DeviceKey) -> DashboardState {
+        let state = dashboards[key] ?? DashboardState()
+        dashboards[key] = state
+        if recentDashboards.last != key {
+            recentDashboards.removeAll { $0 == key }
+            recentDashboards.append(key)
+            // Keep lightweight interaction state when returning to another
+            // device, without retaining an entire fleet of metrics responses.
+            if recentDashboards.count > 3 {
+                dashboards[recentDashboards.removeFirst()]?.page = ReadPage()
+            }
+        }
+        return state
+    }
+
+    var overviewWindow = HistoryWindow.hour {
         didSet { if overviewWindow != oldValue { fleetCursor = nil } }
     }
     var overviewRetry = 0
@@ -111,17 +172,40 @@ final class ReadPage<Value: Sendable> {
     private(set) var query: ReadKey?
     private var revision = UUID()
     private(set) var revisionNumber = UUID()
+    private var sessionID: UUID?
+    private var nextRefresh: ContinuousClock.Instant?
+    private var lastRetry: Int?
 
-    func load(_ key: ReadKey, monitor: Monitor, repeatEvery interval: Int?,
+    func clear() {
+        revision = UUID()
+        revisionNumber = UUID()
+        sessionID = nil
+        query = nil
+        value = nil
+        failure = nil
+        lastRetry = nil
+        nextRefresh = nil
+    }
+
+    func load(_ key: ReadKey, monitor: Monitor, repeatEvery interval: Int?, retry: Int? = nil,
               fetch: @escaping @Sendable (HubClient, UUID) async throws -> Value) async {
         guard let scope = monitor.session?.id, !monitor.accessDenied else { return }
         let request = UUID()
         revision = request
-        if query != key {
+        if query != key || sessionID != scope {
+            sessionID = scope
             query = key
             value = nil
             failure = nil
+            nextRefresh = nil
         }
+        // A split/stack transition reattaches this page. Preserve the remaining
+        // polling interval, but let a deliberate pull-to-refresh bypass it.
+        if let retry, retry == lastRetry, let nextRefresh, nextRefresh > .now {
+            if interval == nil { return }
+            do { try await Task.sleep(until: nextRefresh, clock: .continuous) } catch { return }
+        }
+        lastRetry = retry
         var failures = 0
         while !Task.isCancelled, revision == request, monitor.session?.id == scope {
             var retryAfter = 0
@@ -142,13 +226,19 @@ final class ReadPage<Value: Sendable> {
                 failure = reason
                 failures += 1
                 await monitor.handle(reason, scope: scope)
+                guard !Task.isCancelled, revision == request, monitor.session?.id == scope else { return }
                 if case .rateLimited(let seconds) = reason { retryAfter = seconds }
                 if reason == .unavailable(status: 404) || reason == .expired || reason == .forbidden { return }
             }
-            guard let interval else { return }
+            guard let interval else {
+                nextRefresh = .now.advanced(by: .seconds(30))
+                return
+            }
             let base = PollPolicy.delay(base: interval, failures: failures, constrained: monitor.constrained)
             let delay = failures > 0 ? min(120, Double(base) * .random(in: 1...1.1)) : Double(base)
-            do { try await Task.sleep(for: .seconds(max(delay, Double(retryAfter)))) } catch { return }
+            let duration = Duration.seconds(max(delay, Double(retryAfter)))
+            nextRefresh = .now.advanced(by: duration)
+            do { try await Task.sleep(for: duration) } catch { return }
         }
     }
 }
@@ -176,6 +266,7 @@ struct QueryTask: Hashable {
     let key: ReadKey
     let active: Bool
     let retry: Int
+    var scope: UUID?
 }
 
 extension View {
@@ -183,9 +274,9 @@ extension View {
                      window: HistoryWindow, active: Bool, retry: Int) -> some View {
         let budget = monitor.constrained ? 120 : 240
         let key = ReadKey.metrics(device, window.rawValue, budget)
-        return self.task(id: QueryTask(key: key, active: active, retry: retry)) {
+        return self.task(id: QueryTask(key: key, active: active, retry: retry, scope: monitor.session?.id)) {
             guard active else { return }
-            await page.load(key, monitor: monitor, repeatEvery: window.pollSeconds) { hub, scope in
+            await page.load(key, monitor: monitor, repeatEvery: window.pollSeconds, retry: retry) { hub, scope in
                 try await hub.metrics(scope: scope, deviceId: device.rawValue,
                                       window: window.rawValue, pointBudget: budget)
             }

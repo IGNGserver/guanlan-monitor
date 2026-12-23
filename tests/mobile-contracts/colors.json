@@ -1,0 +1,82 @@
+{
+  "BrandAccent": [
+    "1B76FD",
+    "4D9BF7"
+  ],
+  "FocusRing": [
+    "1B76FD",
+    "74B4FA"
+  ],
+  "Canvas": [
+    "F2F3F6",
+    "000000"
+  ],
+  "GroupSurface": [
+    "FFFFFF",
+    "1B1C1F"
+  ],
+  "TextPrimary": [
+    "191B1F",
+    "EDEFF2"
+  ],
+  "TextSecondary": [
+    "5B6069",
+    "A7ACB5"
+  ],
+  "ActionFill": [
+    "1560D4",
+    "4D9BF7"
+  ],
+  "ActionLabel": [
+    "FFFFFF",
+    "191B1F"
+  ],
+  "OnlineContent": [
+    "0E7239",
+    "7EE3AA"
+  ],
+  "OfflineContent": [
+    "5B6069",
+    "B0B5BD"
+  ],
+  "WarningContent": [
+    "8C4E00",
+    "F8CB82"
+  ],
+  "CriticalContent": [
+    "A62A28",
+    "FBB2AE"
+  ],
+  "Series0": [
+    "1B76FD",
+    "4D9BF7"
+  ],
+  "Series1": [
+    "7B4DDB",
+    "A98BF5"
+  ],
+  "Series2": [
+    "0FA3A3",
+    "35C8C8"
+  ],
+  "Series3": [
+    "C87100",
+    "F0A73C"
+  ],
+  "Series4": [
+    "D93B3B",
+    "F56B66"
+  ],
+  "Series5": [
+    "1AA35A",
+    "37D07A"
+  ],
+  "TextTertiary": [
+    "626772",
+    "979DA7"
+  ],
+  "ChartCrosshair": [
+    "5B6069",
+    "A7ACB5"
+  ]
+}

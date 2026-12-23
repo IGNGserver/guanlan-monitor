@@ -57,8 +57,6 @@ import com.dsc.android.ChartWindow
 import com.dsc.android.MetricWindow
 import com.dsc.android.SamplePointDto
 import com.dsc.android.parseTimestampMillis
-import com.dsc.android.resolveChartIndex
-import com.dsc.android.splitSamplePointSegments
 import kotlin.math.max
 
 /*

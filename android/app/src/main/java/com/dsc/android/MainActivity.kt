@@ -2,10 +2,8 @@ package com.dsc.android
 
 import android.app.ActivityManager
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,7 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.dsc.android.ui.oneui.GuanlanTheme
+import com.dsc.android.ui.update.UpdateHost
 import com.dsc.android.ui.shell.GuanlanActions
 import com.dsc.android.ui.shell.GuanlanApp
 import com.dsc.android.widget.WidgetDestination
@@ -43,58 +41,54 @@ class MainActivity : ComponentActivity() {
         if (state.dataSource != RemoteDataSource.Empty) reportFullyDrawn()
       }
 
-      GuanlanApp(
-        state = state,
-        actions = GuanlanActions(
-          onSaveServerConfig = appViewModel::saveServerConfig,
-          onLogin = appViewModel::login,
-          onLogout = appViewModel::logout,
-          onSystemBack = appViewModel::handleBack,
-          onOpenDevice = appViewModel::openDevice,
-          onDeleteDevice = appViewModel::deleteDevice,
-          onReorderDevices = appViewModel::reorderDevices,
-          onUpdateDeviceGroup = appViewModel::updateDeviceGroup,
-          onSyncGroupMembership = appViewModel::syncGroupMembership,
-          onToggleGroupCollapsed = appViewModel::toggleGroupCollapsed,
-          onSetCollapsedGroups = appViewModel::setCollapsedGroups,
-          onSetCompactDeviceList = appViewModel::setCompactDeviceList,
-          onSetGroupScopedSort = appViewModel::setGroupScopedSort,
-          onDismissUpdateNotice = appViewModel::dismissUpdateNotice,
-          onClearFocusedBlock = appViewModel::clearFocusedBlock,
-          onOpenTraffic = appViewModel::openTraffic,
-          onOpenDeviceEditor = appViewModel::openDeviceEditor,
-          onShowDeviceList = appViewModel::showDeviceList,
-          onShowSettings = appViewModel::showSettings,
-          onShowAttention = appViewModel::showAttention,
-          onSelectOverviewWindow = appViewModel::selectOverviewWindow,
-          onSelectWindow = appViewModel::selectWindow,
-          onSelectTrafficMode = appViewModel::selectTrafficMode,
-          onSelectTrafficCell = appViewModel::selectTrafficCell,
-          onShiftTrafficAnchor = appViewModel::shiftTrafficAnchor,
-          onOpenBlockEditor = appViewModel::openBlockEditor,
-          onOpenInstanceEditor = appViewModel::openInstanceEditor,
-          onCloseMetricConfigEditor = appViewModel::closeMetricConfigEditor,
-          onToggleMetric = appViewModel::toggleMetric,
-          onToggleBlock = appViewModel::toggleBlock,
-          onToggleDeviceInstance = appViewModel::toggleDeviceInstance,
-          onToggleInstanceMetric = appViewModel::toggleInstanceMetric,
-          onSaveMetricConfig = appViewModel::saveMetricConfig,
-          onRefresh = appViewModel::refresh,
-          onSetUpdateChannel = appViewModel::setUpdateChannel,
-          onCheckUpdate = { appViewModel.checkForUpdate(reportResult = true) },
-          onDownloadUpdate = appViewModel::downloadUpdate,
-          onLaunchUpdateInstaller = ::launchUpdateInstaller,
-          onUpdateInstallerLaunched = appViewModel::clearUpdateInstallerUri,
-          onConsumeMessage = appViewModel::clearMessage,
-          onStartLive = appViewModel::startLive,
-          onStopLive = appViewModel::stopLive,
-          onSetLivePaused = appViewModel::setLivePaused,
-          onSetLiveInterval = appViewModel::setLiveInterval,
-          onResetLiveCredentials = appViewModel::resetLiveCredentials,
-          onSetNetworkMode = appViewModel::setNetworkMode,
-          onSetTwoPaneActive = appViewModel::setTwoPaneActive
+      UpdateHost(appViewModel.updates) {
+        GuanlanApp(
+          state = state,
+          actions = GuanlanActions(
+            onSaveServerConfig = appViewModel::connectOrRetry,
+            onRetrySettings = appViewModel::retrySettings,
+            onLogout = appViewModel::logout,
+            onSystemBack = appViewModel::handleBack,
+            onOpenDevice = appViewModel::openDevice,
+            onDeleteDevice = appViewModel::deleteDevice,
+            onReorderDevices = appViewModel::reorderDevices,
+            onUpdateDeviceGroup = appViewModel::updateDeviceGroup,
+            onSyncGroupMembership = appViewModel::syncGroupMembership,
+            onToggleGroupCollapsed = appViewModel::toggleGroupCollapsed,
+            onSetCollapsedGroups = appViewModel::setCollapsedGroups,
+            onSetCompactDeviceList = appViewModel::setCompactDeviceList,
+            onSetGroupScopedSort = appViewModel::setGroupScopedSort,
+            onClearFocusedBlock = appViewModel::clearFocusedBlock,
+            onOpenTraffic = appViewModel::openTraffic,
+            onOpenDeviceEditor = appViewModel::openDeviceEditor,
+            onShowDeviceList = appViewModel::showDeviceList,
+            onShowSettings = appViewModel::showSettings,
+            onShowAttention = appViewModel::showAttention,
+            onSelectOverviewWindow = appViewModel::selectOverviewWindow,
+            onSelectWindow = appViewModel::selectWindow,
+            onSelectTrafficMode = appViewModel::selectTrafficMode,
+            onSelectTrafficCell = appViewModel::selectTrafficCell,
+            onShiftTrafficAnchor = appViewModel::shiftTrafficAnchor,
+            onOpenBlockEditor = appViewModel::openBlockEditor,
+            onOpenInstanceEditor = appViewModel::openInstanceEditor,
+            onCloseMetricConfigEditor = appViewModel::closeMetricConfigEditor,
+            onToggleMetric = appViewModel::toggleMetric,
+            onToggleBlock = appViewModel::toggleBlock,
+            onToggleDeviceInstance = appViewModel::toggleDeviceInstance,
+            onToggleInstanceMetric = appViewModel::toggleInstanceMetric,
+            onSaveMetricConfig = appViewModel::saveMetricConfig,
+            onRefresh = appViewModel::refresh,
+            onConsumeMessage = appViewModel::clearMessage,
+            onStartLive = appViewModel::startLive,
+            onStopLive = appViewModel::stopLive,
+            onSetLivePaused = appViewModel::setLivePaused,
+            onSetLiveInterval = appViewModel::setLiveInterval,
+            onResetLiveCredentials = appViewModel::resetLiveCredentials,
+            onSetNetworkMode = appViewModel::setNetworkMode,
+            onSetTwoPaneActive = appViewModel::setTwoPaneActive
+          )
         )
-      )
+      }
     }
   }
 
@@ -126,16 +120,6 @@ class MainActivity : ComponentActivity() {
     intent.removeExtra(WidgetIntents.EXTRA_TARGET)
     intent.removeExtra(WidgetIntents.EXTRA_DEVICE_ID)
     appViewModel.handleWidgetDestination(destination)
-  }
-
-  private fun launchUpdateInstaller(uriString: String) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(Uri.parse(uriString), "application/vnd.android.package-archive")
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { startActivity(intent) }
-      .onFailure { Toast.makeText(this, "无法打开系统安装器：${it.message}", Toast.LENGTH_LONG).show() }
   }
 
   /**

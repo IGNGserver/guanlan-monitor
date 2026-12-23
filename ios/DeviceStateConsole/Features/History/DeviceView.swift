@@ -6,9 +6,9 @@ struct DeviceView: View {
     @Environment(WindowRouter.self) private var router
     @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
-    @State private var page = ReadPage<MetricsResponse>()
+    private var dashboard: DashboardState { router.investigation.dashboard(for: key) }
+    private var page: ReadPage<MetricsResponse> { dashboard.page }
     @Environment(\.dynamicTypeSize) private var type
-    @State private var retry = 0
     @State private var paneWidth: CGFloat = 0
 
     private var columns: Int {
@@ -20,16 +20,22 @@ struct DeviceView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            detail(proxy)
+        }
+    }
+
+    private func detail(_ proxy: ScrollViewProxy) -> some View {
         List {
             if let device = monitor.fleet[key] {
                 Section {
-                    Label(device.state.label, systemImage: device.state.symbol)
+                    DeviceCard(device: device, showReading: false, pinned: monitor.preferences.isPinned(key))
+                        .accessibilityIdentifier("device.summary")
                     if let date = device.lastSeenAt {
                         ReadingRow(device.state == .offline ? tr("Hub record updated") : tr("Last report"),
                                    date.formatted(date: .abbreviated, time: .standard))
                     }
-                    if let group = device.group { ReadingRow(tr("Group"), group) }
-                    if let issue = monitor.fleet.concern(key)?.leading {
+                    if let issue = monitor.attention.byDevice[key]?.leading {
                         Label(issue.label, systemImage: issue.symbol)
                     }
                 }
@@ -47,10 +53,10 @@ struct DeviceView: View {
                 .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
                 .accessibilityIdentifier("device.panel")
                 if router.investigation.panels[key] == .hardware {
-                    ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
+                    ReadStatus(failure: page.failure, waiting: page.value == nil) { dashboard.retry += 1 }
                     if let report = page.value, DeviceKey(report.device.deviceId) == key {
                         host(report)
-                        ForEach(Resource.allCases, id: \.self) { resource in
+                        ForEach([Resource.cpu, .gpu, .memory, .disk, .storage, .network, .temperature, .fan, .system], id: \.self) { resource in
                             HardwareDetails(response: report, resource: resource)
                         }
                     }
@@ -59,6 +65,13 @@ struct DeviceView: View {
                         Label(tr("Traffic calendar"), systemImage: "calendar")
                     }
                     .accessibilityIdentifier("device.traffic")
+                    HStack {
+                        liveLink(.processes, title: tr("Processes"), symbol: "list.bullet.rectangle")
+                        Divider()
+                        liveLink(.docker, title: "Docker", symbol: "shippingbox")
+                    }
+                    .buttonStyle(.borderless)
+                    DeviceDashboardContent(key: key, state: dashboard, paneWidth: paneWidth, proxy: proxy)
                     historyLinks(device)
                 }
             } else {
@@ -66,7 +79,7 @@ struct DeviceView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
-        .readablePanel(DesignMetrics.readingMaxWidth)
+        .readablePanel(DesignMetrics.wideMaxWidth)
         .navigationTitle(monitor.fleet[key]?.displayName ?? tr("Device"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -84,10 +97,27 @@ struct DeviceView: View {
         }
         .refreshable {
             await monitor.refresh()
-            retry += 1
+            dashboard.retry += 1
         }
-        .readMetrics(page, monitor: monitor, device: key, window: .fiveMinutes,
-                     active: active && router.investigation.panels[key] == .hardware && monitor.fleet[key] != nil, retry: retry)
+        .readMetrics(page, monitor: monitor, device: key, window: dashboard.window,
+                     active: active && monitor.fleet[key] != nil, retry: dashboard.retry)
+    }
+
+    private func liveLink(_ topic: LiveTopic, title: String, symbol: String) -> some View {
+        Button {
+            var settings = router.investigation.live[key] ?? LivePreferences()
+            if settings.topic != topic {
+                settings.cursor = nil
+                settings.interval = 2
+            }
+            settings.topic = topic
+            router.investigation.live[key] = settings
+            router.push(.live(key))
+        } label: {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .accessibilityIdentifier("device.live." + topic.rawValue)
     }
 
     private func historyLinks(_ device: DeviceSummary) -> some View {
@@ -191,6 +221,7 @@ struct HardwareDetails: View {
                     if let model = cpu.model { Text(model) }
                     if let cores = cpu.coreCount { ReadingRow(tr("Cores"), cores.formatted()) }
                     if let count = cpu.logicalCount { ReadingRow(tr("Logical CPUs"), count.formatted()) }
+                    reading("Usage", cpu.usagePercent, .percent, "cpuUsage", cpu.id)
                     reading("Frequency", cpu.frequencyMHz, .megahertz, "cpuFrequency", cpu.id)
                     reading("Temperature", cpu.temperatureC, .celsius, "cpuTemperature", cpu.id)
                 }
@@ -212,6 +243,9 @@ struct HardwareDetails: View {
                     if let model = nic.model { Text(model) }
                     reading("Received", nic.rxBytesPerSec, .rate, "networkRxRate", nic.id)
                     reading("Sent", nic.txBytesPerSec, .rate, "networkTxRate", nic.id)
+                    reading("Total received", nic.totalRxBytes, .bytes, "networkRxRate", nic.id)
+                    reading("Total sent", nic.totalTxBytes, .bytes, "networkTxRate", nic.id)
+                    if let type = nic.connectionType { ReadingRow(tr("Type"), type) }
                     if let link = nic.linkSpeedMbps { ReadingRow(tr("Link speed"), link.formatted() + " Mbps") }
                 }
             }
@@ -221,12 +255,18 @@ struct HardwareDetails: View {
                     ReadingRow(tr("Type"), pool.kind)
                     reading("Used", pool.usedBytes, .bytes, "storagePools", pool.id)
                     reading("Capacity", pool.totalBytes, .bytes, "storagePools", pool.id)
+                    reading("Available", pool.availableBytes, .bytes, "storagePools", pool.id)
+                    if let meta = pool.metadataPercent { reading("Metadata", meta, .percent, "storagePools", pool.id) }
+                    if let active = pool.active { ReadingRow(tr("Status"), active ? tr("Active") : tr("Inactive")) }
                     if let health = pool.health { ReadingRow(tr("Health"), health) }
                 }
             }
         case .gpu:
             ForEach(latest.gpus) { gpu in
                 Section(gpu.name) {
+                    reading("GPU", gpu.utilizationPercent, .percent, "gpuUsage", gpu.id)
+                    if let hz = gpu.frequencyMHz { reading("Frequency", hz, .megahertz, "gpuFrequency", gpu.id) }
+                    if let source = gpu.temperatureSource { ReadingRow(tr("Source"), source) }
                     if let kind = gpu.memoryKind { ReadingRow(tr("Type"), kind) }
                     reading("Video memory used", gpu.memoryUsedBytes, .bytes, "gpuMemory", gpu.id)
                     reading("Capacity", gpu.memoryTotalBytes, .bytes, "gpuMemory", gpu.id)
@@ -252,6 +292,7 @@ struct HardwareDetails: View {
                 Section(fan.label) {
                     if fan.rpmStatus == "disabled" { Text(tr("Collection disabled")) }
                     else { reading("Speed", fan.rpm, .rpm, "fanRpm", fan.id) }
+                    if let target = fan.targetTemperatureC { ReadingRow(tr("Target temperature"), ReadingUnit.celsius.format(target)) }
                     if let mode = fan.controlMode { ReadingRow(tr("Control"), mode) }
                     if let note = fan.note, !note.isEmpty { Text(note) }
                 }
@@ -272,6 +313,8 @@ struct HardwareDetails: View {
                 if let model = disk.model { Text(model) }
                 reading("Capacity", disk.totalBytes, .bytes, "diskUsage", disk.id)
                 reading("Used", disk.usedBytes, .bytes, "diskUsage", disk.id)
+                if let temperature = disk.temperatureC { reading("Temperature", temperature, .celsius, "diskTemperature", disk.id) }
+                if let health = disk.healthPercent { ReadingRow(tr("Health"), ReadingUnit.percent.format(health)) }
                 if let health = disk.healthStatus { ReadingRow(tr("Health"), health) }
                 if let reason = disk.healthReason { Text(reason).font(.footnote) }
                 if !disk.smartAttributes.isEmpty {

@@ -109,7 +109,10 @@ fun GuanlanApp(state: AppState, actions: GuanlanActions) {
   )
 
   GuanlanTheme(appearance = setting, reduceMotionOverride = reduceMotion) {
-    GuanlanShell(state = state, actions = actions, appearance = appearance)
+    // Saved scroll positions, sheets and drafts must never follow a device ID into a new account.
+    androidx.compose.runtime.key(state.sessionGeneration) {
+      GuanlanShell(state = state, actions = actions, appearance = appearance)
+    }
   }
 }
 
@@ -120,7 +123,6 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
   val window = OneUiTheme.window
   val snackbarHostState = remember { SnackbarHostState() }
   val saveableStateHolder = rememberSaveableStateHolder()
-  var pendingLogout by remember { mutableStateOf(false) }
 
   // 边到边下状态栏图标必须由应用决定明暗：用户在应用内选了深色而系统仍是浅色时，
   // enableEdgeToEdge 会把图标留在深色，全黑顶栏上就什么都看不见了（适）
@@ -140,14 +142,14 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
   val screenTransition = updateTransition(targetState = screen, label = "screen_stack")
   var gestureProgress by remember { mutableStateOf(0f) }
   var gestureSwipeEdge by remember { mutableStateOf(0) }
-  val canHandleBack = pendingLogout ||
-    state.editingDeviceId != null ||
+  val motion = OneUiTheme.motion
+  val canHandleBack = state.editingDeviceId == null &&
     (screen != AppScreen.DeviceList && screen != AppScreen.Login)
   val predictiveBackPreview = resolvePredictiveBackPreviewScreen(
     screen = screen,
     backStack = state.screenBackStack,
     gestureProgress = gestureProgress,
-    blockingUiVisible = pendingLogout || state.editingDeviceId != null,
+    blockingUiVisible = motion.isReduced || state.editingDeviceId != null || !state.canBrowse,
     useTwoPane = window.useTwoPane,
     screenTransitionRunning = screenTransition.isRunning
   )
@@ -157,8 +159,9 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
   }
 
   // 关注徽标只数「严重 + 警告」：离线设备在首页已经是灰卡，不重复催人
-  val attentionCount = remember(state.devices, state.attentionMetrics) {
-    collectAttention(state.devices, state.attentionMetrics).count { it.severity != AttentionSeverity.Offline }
+  val now = com.dsc.android.ui.oneui.rememberNowMillis()
+  val attentionCount = remember(state.devices, state.attentionMetrics, now / 30_000) {
+    collectAttention(state.devices, state.attentionMetrics, now).count { it.severity.isAlert }
   }
   val destinations = remember(attentionCount) { oneUiDestinations(attentionCount) }
 
@@ -176,15 +179,6 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
     actions.onConsumeMessage()
   }
 
-  LaunchedEffect(state.updateInstallerUri) {
-    state.updateInstallerUri?.let { uri ->
-      actions.onLaunchUpdateInstaller(uri)
-      actions.onUpdateInstallerLaunched()
-    }
-  }
-
-  val motion = OneUiTheme.motion
-
   PredictiveBackHandler(enabled = canHandleBack) { progressFlow ->
     try {
       progressFlow.collect { backEvent ->
@@ -193,11 +187,7 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
       }
       // 手势确认完成
       gestureProgress = 0f
-      if (pendingLogout) {
-        pendingLogout = false
-      } else {
-        actions.onSystemBack()
-      }
+      if (!screenTransition.isRunning) actions.onSystemBack()
     } catch (_: kotlinx.coroutines.CancellationException) {
       // 用户划到一半又收回（取消返回）：平滑回弹到原位，不阻塞下次手势
       gestureProgress = 0f
@@ -207,7 +197,7 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
   }
 
   val predictive = OneUiPredictiveBackProgress(
-    progress = gestureProgress,
+    progress = if (motion.isReduced) 0f else gestureProgress,
     swipeEdge = gestureSwipeEdge
   )
   val animatedScale by androidx.compose.animation.core.animateFloatAsState(
@@ -237,7 +227,8 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
     predictiveBackPreview?.let { preview ->
       ShellLayer(
         state = state,
-        actions = actions,
+        // A preview is visual only. Composing it must not start or stop a live subscription.
+        actions = actions.copy(onStartLive = { _, _ -> }, onStopLive = {}, onClearFocusedBlock = {}),
         screen = preview,
         screenTransition = screenTransition,
         twoPane = false,
@@ -302,21 +293,6 @@ private fun GuanlanShell(state: AppState, actions: GuanlanActions, appearance: G
     // 常驻状态用独立播报区，避免与 Snackbar 重复朗读（适）
     OneUiAnnouncer(message = state.announcement)
 
-    if (pendingLogout) {
-      OneUiDialog(
-        onDismissRequest = { pendingLogout = false },
-        title = "登出并清除配置？",
-        description = "登出后会清空本地缓存与中枢配置，需要重新输入中枢地址和访问密钥。",
-        confirmLabel = "登出",
-        onConfirm = {
-          pendingLogout = false
-          actions.onLogout()
-        },
-        dismissLabel = "取消",
-        onDismiss = { pendingLogout = false },
-        destructive = true
-      )
-    }
   }
 
   if (state.editingDeviceId != null && state.metricConfig != null) {
@@ -357,7 +333,7 @@ private fun ShellLayer(
   Box(
     modifier = modifier.background(colors.canvas)
   ) {
-    if (window.useNavigationRail) {
+    if (window.useNavigationRail && state.canBrowse) {
       Row(modifier = Modifier.fillMaxSize()) {
         OneUiNavigationRail(
           destinations = destinations,
@@ -386,7 +362,7 @@ private fun ShellLayer(
       }
     } else {
       val metrics = OneUiTheme.metrics
-      val bottomInset = if (screen.showsTopLevelNavigation) metrics.bottomBarHeight + metrics.spaceL else 0.dp
+      val bottomInset = if (state.canBrowse && screen.showsTopLevelNavigation) metrics.bottomBarHeight + metrics.spaceL else 0.dp
       Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalOneUiBottomInset provides bottomInset) {
           ScreenStack(
@@ -400,7 +376,7 @@ private fun ShellLayer(
             animateTransitions = animateTransitions
           )
         }
-        if (screen.showsTopLevelNavigation) {
+        if (state.canBrowse && screen.showsTopLevelNavigation) {
           OneUiBottomBar(
             destinations = destinations,
             selectedKey = screen.navigationKey(),
@@ -603,19 +579,11 @@ private fun oneUiDestinations(attentionCount: Int): List<OneUiDestination> = lis
   OneUiDestination(key = DestinationSettings, label = "设置", icon = Icons.Rounded.Settings)
 )
 
-/**
- * 屏幕路由推导：
- * 1. loading 时显示 Login（开屏）；
- * 2. 未配置中枢地址且未认证时进入 Login；
- * 3. 有离线缓存或已认证时，用户自由浏览当前屏幕；
- * 4. 其它未认证态显示设备列表（用于呈现连接过程或失败状态与重试）。
- */
+/** Settings is local. Every monitoring route requires an authenticated session or a scoped cache. */
 internal fun AppState.resolvedScreen(): AppScreen = when {
-  loading -> AppScreen.Login
   currentScreen == AppScreen.Settings -> AppScreen.Settings
-  !authenticated && serverConfig.baseUrl.isBlank() -> AppScreen.Login
-  currentScreen != AppScreen.Login -> currentScreen
-  else -> AppScreen.Login
+  loading || needsCredentials || !canBrowse -> AppScreen.Login
+  else -> currentScreen
 }
 
 /** 常驻状态播报给读屏；即时反馈由 Snackbar 承担，两者不重复（适）。 */

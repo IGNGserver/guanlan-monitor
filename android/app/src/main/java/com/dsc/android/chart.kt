@@ -2,20 +2,28 @@ package com.dsc.android
 
 import java.time.Instant
 import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.roundToLong
 
 internal data class ChartWindow(
   val window: MetricWindow,
   val startMillis: Long,
-  val endMillis: Long
+  val endMillis: Long,
+  val sampling: SamplingDto? = null
 ) {
   init {
     require(endMillis > startMillis) { "chart window must have a positive duration" }
   }
 
-  fun xFor(timestamp: String, width: Float): Float {
+  fun xFor(timestamp: String, width: Float): Float =
+    xFor(parseTimestampMillis(timestamp) ?: startMillis, width)
+
+  fun timeAt(x: Float, width: Float): Long {
+    if (width <= 0 || !x.isFinite()) return startMillis
+    return startMillis + ((x.toDouble() / width).coerceIn(0.0, 1.0) * (endMillis - startMillis)).roundToLong()
+  }
+
+  fun xFor(timestampMillis: Long, width: Float): Float {
     if (width <= 0f) return 0f
-    val timestampMillis = parseTimestampMillis(timestamp) ?: startMillis
     val ratio = ((timestampMillis - startMillis).toDouble() / (endMillis - startMillis).toDouble())
       .coerceIn(0.0, 1.0)
     return (ratio * width).toFloat()
@@ -26,15 +34,16 @@ internal data class ChartWindow(
       window: MetricWindow,
       rangeStart: String? = null,
       rangeEnd: String? = null,
-      nowMillis: Long = System.currentTimeMillis()
+      nowMillis: Long = System.currentTimeMillis(),
+      sampling: SamplingDto? = null
     ): ChartWindow {
       val parsedStart = rangeStart?.let(::parseTimestampMillis)
       val parsedEnd = rangeEnd?.let(::parseTimestampMillis)
       if (parsedStart != null && parsedEnd != null && parsedEnd > parsedStart) {
-        return ChartWindow(window, parsedStart, parsedEnd)
+        return ChartWindow(window, parsedStart, parsedEnd, sampling)
       }
       val end = nowMillis
-      return ChartWindow(window, end - window.durationMillis(), end)
+      return ChartWindow(window, end - window.durationMillis(), end, sampling)
     }
   }
 }
@@ -52,64 +61,127 @@ internal fun parseTimestampMillis(value: String): Long? = runCatching {
   Instant.parse(value).toEpochMilli()
 }.getOrNull()
 
-internal fun resolveChartIndex(
-  x: Float,
-  width: Float,
-  points: List<SamplePointDto>,
-  chartWindow: ChartWindow
-): Int {
-  if (points.size <= 1 || width <= 0f) return 0
-  var nearestIndex = 0
-  var nearestDistance = Float.MAX_VALUE
-  points.forEachIndexed { index, point ->
-    val distance = abs(chartWindow.xFor(point.timestamp, width) - x)
-    if (distance < nearestDistance) {
-      nearestDistance = distance
-      nearestIndex = index
-    }
+internal data class ChartSample(val millis: Long, val value: Double)
+
+private fun normalizedSamples(points: List<SamplePointDto>): List<ChartSample> {
+  // Equal instants may arrive in different time zones. Keep the last *valid* correction.
+  val values = HashMap<Long, Double>(points.size)
+  for (point in points) {
+    if (!point.value.isFinite()) continue
+    val time = parseTimestampMillis(point.timestamp) ?: continue
+    values[time] = point.value
   }
-  return nearestIndex
+  return values.map { ChartSample(it.key, it.value) }.sortedBy { it.millis }
 }
 
-internal fun splitSamplePointSegments(
-  points: List<SamplePointDto>,
-  chartWindow: ChartWindow
-): List<List<SamplePointDto>> {
-  val sorted = points
-    .sortedBy { parseTimestampMillis(it.timestamp) ?: Long.MIN_VALUE }
-  if (sorted.isEmpty()) return emptyList()
-  if (sorted.size == 1) return listOf(sorted)
-
-  val deltas = sorted.zipWithNext()
-    .mapNotNull { (left, right) ->
-      val leftMillis = parseTimestampMillis(left.timestamp)
-      val rightMillis = parseTimestampMillis(right.timestamp)
-      if (leftMillis == null || rightMillis == null || rightMillis <= leftMillis) null else rightMillis - leftMillis
-    }
-  val medianDelta = deltas.sorted().getOrNull(deltas.size / 2) ?: chartWindow.window.durationMillis()
-  val expectedBucket = when (chartWindow.window) {
-    MetricWindow.OneHour, MetricWindow.SixHours, MetricWindow.OneDay -> 60_000L
-    MetricWindow.SevenDays -> 60 * 60_000L
-    MetricWindow.OneMinute, MetricWindow.FiveMinutes -> medianDelta
-  }
-  val gapThreshold = max(expectedBucket * 2L, 1_000L)
-
-  val segments = mutableListOf<MutableList<SamplePointDto>>()
-  var current = mutableListOf(sorted.first())
-  sorted.zipWithNext().forEach { (left, right) ->
-    val leftMillis = parseTimestampMillis(left.timestamp)
-    val rightMillis = parseTimestampMillis(right.timestamp)
-    val gap = leftMillis != null && rightMillis != null && rightMillis - leftMillis >= gapThreshold
-    if (gap) {
-      segments += current
-      current = mutableListOf(right)
-    } else {
-      current += right
-    }
-  }
-  segments += current
-  return segments
+private fun MetricWindow.bucketMillis(): Long? = when (this) {
+  MetricWindow.OneHour, MetricWindow.SixHours, MetricWindow.OneDay -> 60_000L
+  MetricWindow.SevenDays -> 3_600_000L
+  MetricWindow.OneMinute, MetricWindow.FiveMinutes -> null
 }
+
+internal class PreparedChartSeries(
+  points: List<SamplePointDto>,
+  window: ChartWindow,
+  bucketMillis: Long? = window.window.bucketMillis()
+) {
+  val samples = normalizedSamples(points).filter { it.millis in window.startMillis..window.endMillis }
+  val stats = samples.stats()
+  val intervalMillis: Long
+  val segments: List<List<ChartSample>>
+
+  init {
+    val deltas = samples.zipWithNext { a, b -> b.millis - a.millis }.sorted()
+    val median = if (deltas.isEmpty()) 0L else deltas[(deltas.size - 1) / 2]
+    val bucket = bucketMillis?.takeIf { it > 0L }
+    val target = window.sampling?.targetPoints?.takeIf { it > 0 }
+    intervalMillis = when {
+      bucket == null -> median
+      target != null && window.endMillis - window.startMillis > bucket * target -> maxOf(bucket, median)
+      else -> bucket
+    }
+    // Identify outages before presentation thinning. No line or fill crosses a segment boundary.
+    segments = buildList {
+      var start = 0
+      for (i in 1 until samples.size) {
+        if (samples[i].millis - samples[i - 1].millis >= intervalMillis * 2) {
+          add(samples.subList(start, i))
+          start = i
+        }
+      }
+      if (start < samples.size) add(samples.subList(start, samples.size))
+    }
+  }
+
+  /** A singleton with no known cadence only represents its exact timestamp. Ties prefer the earlier point. */
+  fun nearest(at: Long): ChartSample? {
+    val index = samples.binarySearchBy(at) { it.millis }
+    if (index >= 0) return samples[index]
+    val next = samples.getOrNull(-index - 1)
+    val previous = samples.getOrNull(-index - 2)
+    val closest = when {
+      next == null -> previous
+      previous == null -> next
+      at - previous.millis <= next.millis - at -> previous
+      else -> next
+    }
+    return closest?.takeIf { abs(it.millis - at) <= intervalMillis / 2 }
+  }
+}
+
+/** Use every series as a touch target. A gap keeps its time cursor and reports missing values. */
+internal class PreparedChartData(val series: List<PreparedChartSeries>) {
+  val times = series.flatMap { track -> track.samples.map { it.millis } }.distinct().sorted()
+  val latest: Long? get() = times.lastOrNull()
+  val peak = series.mapNotNull { it.stats?.peak }.maxOrNull() ?: 0.0
+  val low = series.mapNotNull { it.stats?.low }.minOrNull() ?: 0.0
+
+  fun cursor(at: Long): Long {
+    var selected: Long? = null
+    for (track in series) {
+      val time = track.nearest(at)?.millis ?: continue
+      val best = selected
+      if (best == null || abs(time - at) < abs(best - at) || (abs(time - at) == abs(best - at) && time < best)) {
+        selected = time
+      }
+    }
+    return selected ?: at
+  }
+
+  fun adjacent(at: Long, direction: Int): Long? {
+    val index = times.binarySearch(at)
+    val target = when {
+      index >= 0 -> index + direction
+      direction < 0 -> -index - 2
+      else -> -index - 1
+    }
+    return times.getOrNull(target)
+  }
+}
+
+/** Keep both endpoints and each local low/high pair in chronological order. */
+internal fun List<ChartSample>.thinChartSegment(budget: Int): List<ChartSample> {
+  if (size <= budget || size <= 4) return this
+  val bins = ((budget - 2) / 2).coerceAtLeast(1)
+  return buildList {
+    add(this@thinChartSegment.first())
+    for (bin in 0 until bins) {
+      val start = 1 + bin * (this@thinChartSegment.size - 2) / bins
+      val end = 1 + (bin + 1) * (this@thinChartSegment.size - 2) / bins
+      val group = this@thinChartSegment.subList(start, end)
+      val low = group.minBy { it.value }
+      val peak = group.maxBy { it.value }
+      add(if (low.millis < peak.millis) low else peak)
+      if (low != peak) add(if (low.millis < peak.millis) peak else low)
+    }
+    add(this@thinChartSegment.last())
+  }
+}
+
+internal fun splitSamplePointSegments(points: List<SamplePointDto>, chartWindow: ChartWindow): List<List<SamplePointDto>> =
+  PreparedChartSeries(points, chartWindow).segments.map { segment ->
+    segment.map { sample -> SamplePointDto(Instant.ofEpochMilli(sample.millis).toString(), sample.value) }
+  }
 
 /**
  * 纵轴刻度：图表必须能直接读出量级，所以刻度取 1/2/2.5/5×10ⁿ 的整齐值，
@@ -184,20 +256,29 @@ internal data class SeriesStats(
   val count: Int
 )
 
-internal fun seriesStats(points: List<SamplePointDto>): SeriesStats? {
-  val values = points.map { it.value }.filter { it.isFinite() }
-  if (values.isEmpty()) return null
-  val latest = points
-    .filter { it.value.isFinite() }
-    .maxByOrNull { parseTimestampMillis(it.timestamp) ?: Long.MIN_VALUE }
-    ?.value ?: values.last()
+internal fun seriesStats(points: List<SamplePointDto>): SeriesStats? = normalizedSamples(points).stats()
+
+private fun List<ChartSample>.stats(): SeriesStats? {
+  if (isEmpty()) return null
   return SeriesStats(
-    latest = latest,
-    average = values.average(),
-    peak = values.max(),
-    low = values.min(),
-    count = values.size
+    latest = last().value, average = sumOf { it.value } / size,
+    peak = maxOf { it.value }, low = minOf { it.value }, count = size
   )
+}
+
+/** Common list path: no sort, statistics or intermediate arrays for a single current reading. */
+internal fun latestValue(points: List<SamplePointDto>): Double? {
+  var latestTime = Long.MIN_VALUE
+  var latest: Double? = null
+  for (point in points) {
+    if (!point.value.isFinite()) continue
+    val time = parseTimestampMillis(point.timestamp) ?: continue
+    if (time >= latestTime) {
+      latestTime = time
+      latest = point.value
+    }
+  }
+  return latest
 }
 
 /** 把一组按时间对齐的点换算成百分比（用于把「已用字节」配合总量画成占用率）。 */

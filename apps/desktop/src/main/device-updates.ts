@@ -68,7 +68,7 @@ function normalizeArch(arch: string): "x64" | "arm64" | null {
 export function assetNameCandidates(platform: UpdatePlatform, version: string, arch: string): string[] {
   if (platform === "windows-gui") {
     const architecture = normalizeArch(arch);
-    return architecture ? [`guanlan-windows-setup-v${version}-${architecture}.exe`, `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe`] : [];
+    return architecture ? [`guanlan-windows-setup-${architecture}-v${version}.exe`, `guanlan-windows-setup-v${version}-${architecture}.exe`, `DeviceStateConsole-Windows-Setup-v${version}-${architecture}.exe`] : [];
   }
   if (platform === "linux-gui" && arch === "x64") return [`guanlan-linux-v${version}.deb`, `DeviceStateConsole-Linux-Install-v${version}.deb`];
   if (platform === "macos-gui" && ["arm64", "x64"].includes(arch)) return [`guanlan-macos-${arch}-v${version}.pkg`, `DeviceStateConsole-macOS-${arch}-Install-v${version}.pkg`];

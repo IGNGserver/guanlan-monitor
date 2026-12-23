@@ -1,0 +1,33 @@
+name: Apple runner selection
+on:
+  workflow_call:
+    outputs:
+      runner:
+        description: JSON runner labels for iOS device SDK and macOS x64 builds
+        value: ${{ jobs.probe.outputs.runner || '"macos-26"' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    # No checkout on this persistent host. Untrusted PRs always use GitHub runners.
+    if: ${{ vars.FORCE_OFFICIAL_MACOS != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.author_association == 'OWNER')) }}
+    runs-on: [self-hosted, macOS, X64, ios27-sdk]
+    timeout-minutes: 3
+    outputs:
+      runner: ${{ steps.load.outputs.runner }}
+    steps:
+      - id: load
+        name: Check macos26-dev one-minute load
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          load=$(sysctl -n vm.loadavg | awk '{print $2}') || load=unavailable
+          labels='"macos-26"'
+          if awk -v n="$load" 'BEGIN {exit !(n ~ /^[0-9]+([.][0-9]+)?$/ && n <= 12.0)}'; then
+            labels='["self-hosted","macOS","X64","ios27-sdk"]'
+          fi
+          echo "macos26-dev load=$load threshold=12.0 runner=$labels"
+          echo "runner=$labels" >> "$GITHUB_OUTPUT"

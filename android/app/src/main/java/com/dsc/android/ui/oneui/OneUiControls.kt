@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -220,25 +221,31 @@ fun OneUiButton(
   val visual = oneUiInteraction(interaction, enabled = enabled && !loading && onClick != null)
 
   val containerBase = when (variant) {
-    OneUiButtonVariant.Filled -> colors.accent
+    OneUiButtonVariant.Filled -> when {
+      !enabled && !loading -> colors.sunken
+      destructive -> colors.criticalSoft
+      visual.pressed -> colors.actionPressed
+      else -> colors.actionFill
+    }
     OneUiButtonVariant.Tonal -> colors.accentSoft
     OneUiButtonVariant.Outlined, OneUiButtonVariant.Text -> Color.Transparent
   }
   val contentColor = when {
+    !enabled && !loading -> colors.textSecondary
     destructive -> colors.criticalContent
-    variant == OneUiButtonVariant.Filled -> colors.textOnAccent
-    variant == OneUiButtonVariant.Tonal -> colors.accentSoftContent
-    else -> colors.accent
+    variant == OneUiButtonVariant.Filled -> colors.actionLabel
+    else -> colors.accentSoftContent
   }
 
   Box(
     modifier = modifier
       .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
       .defaultMinSize(minHeight = size.height)
-      .background(if (variant == OneUiButtonVariant.Filled && visual.pressed) colors.accentPressed else containerBase, shapes.pill)
+      .background(containerBase, shapes.pill)
       .oneUiPressable(
         onClick = if (loading) null else onClick,
         enabled = enabled && !loading,
+        dimDisabled = false,
         shape = shapes.pill,
         colors = colors,
         metrics = metrics,
@@ -423,7 +430,7 @@ fun OneUiCheckbox(
   val filled = checked || indeterminate
 
   val fillColor by animateColorAsState(
-    targetValue = if (filled) colors.accent else Color.Transparent,
+    targetValue = if (filled) colors.actionFill else Color.Transparent,
     animationSpec = motion.tween(OneUiDuration.Toggle, OneUiEasing.SineInOut80),
     label = "oneui_checkbox_fill"
   )
@@ -543,7 +550,7 @@ fun OneUiFilterChip(
   val performHaptic = rememberOneUiHaptic()
 
   val containerColor by animateColorAsState(
-    targetValue = if (selected) colors.accent else colors.group,
+    targetValue = if (selected) colors.actionFill else colors.group,
     animationSpec = motion.tween(OneUiDuration.Toggle, OneUiEasing.SineInOut80),
     label = "oneui_chip_bg"
   )
@@ -749,7 +756,8 @@ fun OneUiTextField(
   singleLine: Boolean = true,
   imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Next,
   trailing: @Composable (() -> Unit)? = null,
-  onVisibleToggle: (() -> Unit)? = null
+  onVisibleToggle: (() -> Unit)? = null,
+  onDone: (() -> Unit)? = null
 ) {
   val colors = OneUiTheme.colors
   val shapes = OneUiTheme.shapes
@@ -762,7 +770,7 @@ fun OneUiTextField(
     OneUiText(
       text = label,
       role = OneUiTextRole.RowSubtitle,
-      color = if (focused) colors.accent else colors.textSecondary
+      color = if (focused) colors.accentSoftContent else colors.textSecondary
     )
     Row(
       modifier = Modifier
@@ -773,7 +781,7 @@ fun OneUiTextField(
           width = if (focused) 2.dp else 1.4.dp,
           color = when {
             errorText != null -> colors.critical
-            focused -> colors.accent
+            focused -> colors.focusRing
             else -> colors.hairline
           },
           shape = shapes.control
@@ -799,6 +807,7 @@ fun OneUiTextField(
           keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
           imeAction = imeAction
         ),
+        keyboardActions = if (onDone != null) KeyboardActions(onDone = { onDone() }) else KeyboardActions.Default,
         visualTransformation = if (password && !reveal) {
           PasswordVisualTransformation()
         } else {
@@ -860,7 +869,7 @@ fun OneUiCompactSearchBar(
       .background(colors.sunken, shapes.pill)
       .border(
         width = if (focused) 1.8.dp else 1.2.dp,
-        color = if (focused) colors.accent else colors.hairline,
+        color = if (focused) colors.focusRing else colors.hairline,
         shape = shapes.pill
       )
       .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),

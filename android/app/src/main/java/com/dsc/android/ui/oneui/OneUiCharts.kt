@@ -23,7 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,7 +42,14 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -55,10 +64,10 @@ import com.dsc.android.ChartWindow
 import com.dsc.android.SamplePointDto
 import com.dsc.android.SeriesStats
 import com.dsc.android.niceAxis
-import com.dsc.android.parseTimestampMillis
-import com.dsc.android.resolveChartIndex
+import com.dsc.android.PreparedChartData
+import com.dsc.android.PreparedChartSeries
+import com.dsc.android.thinChartSegment
 import com.dsc.android.seriesStats
-import com.dsc.android.splitSamplePointSegments
 import kotlin.math.max
 
 /**
@@ -68,7 +77,7 @@ import kotlin.math.max
  * 3. 能判断好坏——告警/临界阈值画成虚线，超线一眼可见且绝不与刻度文字、游标重叠；
  * 4. 不和页面滚动抢手势——只响应点按和横向拖动，竖向滑动始终交给列表。
  *
- * 取数与缺测语义沿用 ChartWindow / splitSamplePointSegments / resolveChartIndex。
+ * 图表时间、断档与游标匹配在 PreparedChartData 中统一处理。
  */
 
 @Immutable
@@ -101,6 +110,7 @@ internal fun OneUiTrendChart(
   showAxis: Boolean = true,
   showReadout: Boolean = true,
   showReadoutSeries: Boolean = true,
+  showStats: Boolean = false,
   axisFormatter: (Double) -> String = { valueFormatter(it) },
   animationKey: Any? = chartWindow,
   onCursorChange: ((cursorMillis: Long?, values: List<Double?>, live: Boolean) -> Unit)? = null
@@ -111,46 +121,82 @@ internal fun OneUiTrendChart(
   val stale = LocalOneUiStaleState.current
   val textMeasurer = rememberTextMeasurer()
 
-  val sortedSeries = remember(series) {
-    series.map { item -> item.copy(points = item.points.sortedBy { parseTimestampMillis(it.timestamp) ?: Long.MIN_VALUE }) }
+  val prepared = remember(series, chartWindow) {
+    PreparedChartData(series.map { item -> PreparedChartSeries(item.points, chartWindow) })
   }
-  val reference = sortedSeries.maxByOrNull { it.points.size }?.points.orEmpty()
-  val hasData = sortedSeries.any { it.points.isNotEmpty() }
-
-  val dataPeak = remember(sortedSeries) {
-    sortedSeries.flatMap { item -> item.points.map { it.value } }.filter { it.isFinite() }.maxOrNull() ?: 0.0
+  val hasData = prepared.latest != null
+  val dataPeak = prepared.peak
+  val binary = usesBinaryUnits(valueFormatter)
+  val axis = remember(prepared, fixedMaxValue, includeZero, thresholds, binary) {
+    val reachable = thresholds.map { it.value }.filter { it <= max(dataPeak, 1.0) * 1.35 }
+    val top = (reachable + dataPeak).max()
+    val bottom = if (includeZero) prepared.low else (reachable + prepared.low).min()
+    niceAxis(bottom, top, fixedMaxValue, includeZero, binary = binary)
   }
-
-  val axis = remember(sortedSeries, fixedMaxValue, includeZero, thresholds) {
-    val values = sortedSeries.flatMap { item -> item.points.map { it.value } }.filter { it.isFinite() }
-    val dataMax = values.maxOrNull() ?: 0.0
-    val dataMin = values.minOrNull() ?: 0.0
-    // 阈值离数据不远时把轴撑到能看见阈值；离得太远就不画，免得把曲线压成一条线
-    val reachable = thresholds.map { it.value }.filter { it <= max(dataMax, 1.0) * 1.35 }
-    val top = (reachable + dataMax).max()
-    val bottom = if (includeZero) dataMin else (reachable + dataMin).min()
-    niceAxis(bottom, top, fixedMaxValue, includeZero, binary = usesBinaryUnits(valueFormatter))
+  val visibleThresholds = remember(axis, thresholds) {
+    thresholds.filter { it.value in axis.min..axis.max }.sortedByDescending { it.value }
   }
 
-  var selectedIndex by remember(chartWindow, sortedSeries.size) { mutableIntStateOf(-1) }
-  val effectiveIndex = when {
-    reference.isEmpty() -> -1
-    selectedIndex < 0 -> reference.lastIndex
-    else -> selectedIndex.coerceIn(0, reference.lastIndex)
+  // The moving end of the window must not invalidate a selected instant on refresh.
+  val identity = animationKey.takeUnless { it is ChartWindow } ?: chartWindow.window
+  var selectedTime by rememberSaveable(title, identity, chartWindow.window) { mutableStateOf<Long?>(null) }
+  val historical = selectedTime?.takeIf { it in chartWindow.startMillis..chartWindow.endMillis }
+  val cursorMillis = historical ?: prepared.latest
+  val cursorValues = remember(prepared, cursorMillis) {
+    prepared.series.map { track -> cursorMillis?.let { track.nearest(it)?.value } }
   }
-  val cursorTimestamp = reference.getOrNull(effectiveIndex)?.timestamp
-  val cursorMillis = cursorTimestamp?.let(::parseTimestampMillis)
-  val cursorValues = remember(sortedSeries, cursorMillis) {
-    sortedSeries.map { item -> nearestValue(item.points, cursorMillis) }
+  val isLiveCursor = historical == null
+  val cursorTimestamp = cursorMillis?.let { java.time.Instant.ofEpochMilli(it).toString() }
+  val timeLabel = cursorTimestamp?.let { formatChartTime(it, chartWindow.window) }.orEmpty()
+  val notifyCursor by rememberUpdatedState(onCursorChange)
+  LaunchedEffect(cursorMillis, cursorValues, isLiveCursor, chartWindow.window) {
+    if (isLiveCursor) selectedTime = null
+    notifyCursor?.invoke(cursorMillis, cursorValues, isLiveCursor)
   }
-  val isLiveCursor = selectedIndex < 0
 
-  LaunchedEffect(cursorMillis, cursorValues, isLiveCursor, onCursorChange) {
-    onCursorChange?.invoke(cursorMillis, cursorValues, isLiveCursor)
+  fun choose(localX: Float, plotWidth: Float) {
+    selectedTime = prepared.cursor(chartWindow.timeAt(localX, plotWidth))
+  }
+  fun moveCursor(direction: Int): Boolean {
+    val next = cursorMillis?.let { prepared.adjacent(it, direction) } ?: return false
+    selectedTime = next
+    return true
+  }
+  val density = LocalDensity.current
+  var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+  val geometry = remember(prepared, axis, canvasSize, density, chartWindow) {
+    with(density) {
+      val left = 8.dp.toPx()
+      val width = (canvasSize.width - 2f * left).coerceAtLeast(1f)
+      val top = 18.dp.toPx()
+      val bottom = (canvasSize.height - 12.dp.toPx()).coerceAtLeast(top + 1f)
+      val budget = (width / this.density).toInt().coerceIn(120, 1024)
+      prepared.series.map { track ->
+        track.segments.map { segment ->
+          val points = segment.thinChartSegment(budget)
+          val line = Path()
+          val area = Path()
+          var single: Offset? = null
+          points.forEachIndexed { index, point ->
+            val x = left + chartWindow.xFor(point.millis, width)
+            val y = bottom - axis.fraction(point.value).toFloat() * (bottom - top)
+            if (index == 0) {
+              line.moveTo(x, y)
+              area.moveTo(x, bottom)
+              if (points.size == 1) single = Offset(x, y)
+            } else line.lineTo(x, y)
+            area.lineTo(x, y)
+            if (index == points.lastIndex) area.lineTo(x, bottom)
+          }
+          area.close()
+          ChartPath(line, area, single)
+        }
+      }
+    }
   }
 
   // 动：序列首次出现或切换粒度时描线一次；15 秒自动刷新不重播。
-  val reveal = remember(animationKey, motion.isReduced) {
+  val reveal = remember(identity, motion.isReduced) {
     androidx.compose.animation.core.Animatable(if (motion.isReduced) 1f else 0f)
   }
   LaunchedEffect(reveal, motion.isReduced, hasData) {
@@ -162,8 +208,14 @@ internal fun OneUiTrendChart(
     }
   }
 
-  val summary = remember(sortedSeries) {
-    sortedSeries.joinToString("；") { item -> "${item.label} ${seriesSummary(item.points, valueFormatter)}" }
+  val sampled = chartWindow.sampling != null
+  val summary = remember(prepared, sampled) {
+    series.mapIndexed { index, item ->
+      "${item.label} ${seriesSummary(prepared.series[index].stats, sampled, valueFormatter)}"
+    }.joinToString("，")
+  }
+  val readout = series.mapIndexed { index, item ->
+    "${item.label} ${cursorValues[index]?.let(valueFormatter) ?: "—"}"
   }
 
   Column(
@@ -175,21 +227,39 @@ internal fun OneUiTrendChart(
           append("，")
           append(summary)
         }
+        if (hasData) {
+          stateDescription = listOf(timeLabel, readout.joinToString("，")).joinToString("，")
+          customActions = listOf(
+            CustomAccessibilityAction("上一个样本") { moveCursor(-1) },
+            CustomAccessibilityAction("下一个样本") { moveCursor(1) },
+            CustomAccessibilityAction("回到最新") { selectedTime = null; true }
+          )
+        }
       }
   ) {
+    if (!hasData) {
+      Box(
+        modifier = Modifier.fillMaxWidth().height(height).background(colors.chartTrack, OneUiTheme.shapes.tile),
+        contentAlignment = Alignment.Center
+      ) {
+        OneUiText(text = "此时间范围内暂无数据", role = OneUiTextRole.RowSubtitle, color = colors.textSecondary)
+      }
+      return@Column
+    }
     if (showReadout && hasData) {
       ChartReadout(
-        timeLabel = cursorTimestamp?.let { formatChartTime(it, chartWindow.window) } ?: "",
-        series = sortedSeries,
+        timeLabel = timeLabel,
+        series = series,
         values = cursorValues,
         valueFormatter = valueFormatter,
         live = isLiveCursor,
-        showSeries = showReadoutSeries
+        showSeries = showReadoutSeries,
+        onLatest = { selectedTime = null }
       )
       Spacer(Modifier.height(6.dp))
     }
 
-    val labelStyle = type.chartLabel.copy(color = colors.textTertiary)
+    val labelStyle = type.chartLabel.copy(color = colors.chartAxisLabel)
     Box(
       modifier = Modifier
         .fillMaxWidth()
@@ -200,33 +270,32 @@ internal fun OneUiTrendChart(
         modifier = Modifier
           .fillMaxWidth()
           .height(height)
-          .pointerInput(reference, chartWindow) {
-            if (reference.isEmpty()) return@pointerInput
+          .onSizeChanged { canvasSize = it }
+          .pointerInput(prepared, chartWindow) {
             val insetPx = 8.dp.toPx()
             detectTapGestures(
               onTap = { offset ->
                 val plotW = (size.width - insetPx * 2f).coerceAtLeast(1f)
                 val localX = (offset.x - insetPx).coerceIn(0f, plotW)
-                selectedIndex = resolveChartIndex(localX, plotW, reference, chartWindow)
+                choose(localX, plotW)
               },
               // 双击回到「最新」：读完历史点后不必等下一次刷新
-              onDoubleTap = { selectedIndex = -1 }
+              onDoubleTap = { selectedTime = null }
             )
           }
-          .pointerInput(reference, chartWindow) {
-            if (reference.isEmpty()) return@pointerInput
+          .pointerInput(prepared, chartWindow) {
             val insetPx = 8.dp.toPx()
             // 只吃横向拖动：竖向滑动留给外层列表，长图表页面才不会「划不动」（交）
             detectHorizontalDragGestures(
               onDragStart = { offset ->
                 val plotW = (size.width - insetPx * 2f).coerceAtLeast(1f)
                 val localX = (offset.x - insetPx).coerceIn(0f, plotW)
-                selectedIndex = resolveChartIndex(localX, plotW, reference, chartWindow)
+                choose(localX, plotW)
               },
               onHorizontalDrag = { change, _ ->
                 val plotW = (size.width - insetPx * 2f).coerceAtLeast(1f)
                 val localX = (change.position.x - insetPx).coerceIn(0f, plotW)
-                selectedIndex = resolveChartIndex(localX, plotW, reference, chartWindow)
+                choose(localX, plotW)
                 change.consume()
               }
             )
@@ -239,12 +308,8 @@ internal fun OneUiTrendChart(
         val plotTop = 18.dp.toPx()
         val plotBottom = (size.height - 12.dp.toPx()).coerceAtLeast(plotTop + 1f)
         val plotHeight = (plotBottom - plotTop).coerceAtLeast(1f)
-        val xFor: (String) -> Float = { ts -> plotLeft + chartWindow.xFor(ts, plotWidth) }
+        val xFor: (Long) -> Float = { ts -> plotLeft + chartWindow.xFor(ts, plotWidth) }
         val yFor: (Double) -> Float = { value -> plotBottom - axis.fraction(value).toFloat() * plotHeight }
-
-        val visibleThresholds = thresholds
-          .filter { it.value in axis.min..axis.max }
-          .sortedByDescending { it.value }
 
         // 图层 1：水平网格线
         axis.ticks.forEach { tick ->
@@ -269,37 +334,20 @@ internal fun OneUiTrendChart(
 
         // 图层 3：折线与渐变填充
         if (hasData) {
-          val stroke = if (sortedSeries.size > 1) 2.2.dp.toPx() else 2.6.dp.toPx()
+          val stroke = if (series.size > 1) 2.2.dp.toPx() else 2.6.dp.toPx()
           clipRect(left = plotLeft - stroke, right = plotLeft + plotWidth * reveal.value + stroke) {
-            sortedSeries.forEachIndexed { seriesPosition, item ->
+            series.forEachIndexed { seriesPosition, item ->
               val lineColor = colors.seriesColor(item.colorIndex)
-              splitSamplePointSegments(item.points, chartWindow).forEach { segment ->
-                if (segment.isEmpty()) return@forEach
-                val path = Path()
-                val fillPath = Path()
-                segment.forEachIndexed { index, point ->
-                  val x = xFor(point.timestamp)
-                  val y = yFor(point.value)
-                  if (index == 0) {
-                    path.moveTo(x, y)
-                    fillPath.moveTo(x, plotBottom)
-                    fillPath.lineTo(x, y)
-                  } else {
-                    path.lineTo(x, y)
-                    fillPath.lineTo(x, y)
-                  }
-                }
-                if (segment.size == 1) {
-                  drawCircle(lineColor, radius = stroke, center = Offset(xFor(segment[0].timestamp), yFor(segment[0].value)))
-                }
-                fillPath.lineTo(xFor(segment.last().timestamp), plotBottom)
-                fillPath.close()
-                // 多序列只给第一条铺底色，叠在一起的半透明面会糊成一片
+              geometry[seriesPosition].forEach { segment ->
+                segment.single?.let { point -> drawCircle(lineColor, radius = stroke, center = point) }
                 if (seriesPosition == 0) {
-                  val alpha = if (sortedSeries.size > 1) 0.12f else 0.22f
-                  drawPath(fillPath, Brush.verticalGradient(listOf(lineColor.copy(alpha = alpha), lineColor.copy(alpha = 0f))))
+                  val alpha = if (series.size > 1) 0.12f else 0.22f
+                  drawPath(segment.area, Brush.verticalGradient(listOf(lineColor.copy(alpha = alpha), lineColor.copy(alpha = 0f))))
                 }
-                drawPath(path, lineColor, style = Stroke(width = stroke, cap = StrokeCap.Round))
+                val dash = if (series.size > 2 && seriesPosition % 2 == 1) {
+                  PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 3.dp.toPx()))
+                } else null
+                drawPath(segment.line, lineColor, style = Stroke(width = stroke, cap = StrokeCap.Round, pathEffect = dash))
               }
             }
           }
@@ -319,11 +367,11 @@ internal fun OneUiTrendChart(
 
         // 图层 5：游标准线与每条序列空心圆点（竖线限定在绘图区内，不盖住顶部标签）
         if (hasData) {
-          val cursor = cursorTimestamp
+          val cursor = cursorMillis
           if (cursor != null) {
             val x = xFor(cursor)
-            drawLine(colors.chartCrosshair, Offset(x, plotTop), Offset(x, plotBottom), strokeWidth = 1.4f)
-            sortedSeries.forEachIndexed { index, item ->
+            drawLine(colors.chartCrosshair, Offset(x, plotTop), Offset(x, plotBottom), strokeWidth = 1.4.dp.toPx())
+            series.forEachIndexed { index, item ->
               val value = cursorValues[index] ?: return@forEachIndexed
               val y = yFor(value)
               val lineColor = colors.seriesColor(item.colorIndex)
@@ -358,9 +406,7 @@ internal fun OneUiTrendChart(
           val topBound = 2.dp.toPx()
           visibleThresholds.forEachIndexed { thresholdIndex, threshold ->
             val y = yFor(threshold.value)
-            val color = if (threshold.tone == ChartThresholdTone.Critical) colors.critical else colors.warning
-            val approaching = dataPeak >= threshold.value * 0.78
-            val textColor = color.copy(alpha = if (approaching) 1f else 0.82f)
+            val textColor = if (threshold.tone == ChartThresholdTone.Critical) colors.criticalContent else colors.warningContent
             val measured = textMeasurer.measure(threshold.label, labelStyle.copy(color = textColor, fontWeight = FontWeight.SemiBold))
             val preferredY = if (thresholdIndex == 0) {
               y - measured.size.height - 2.dp.toPx()
@@ -382,6 +428,15 @@ internal fun OneUiTrendChart(
             drawText(measured, topLeft = Offset(left, finalY))
           }
         }
+
+        // Use the side opposite the cursor. Dense charts retain their full legend below the plot.
+        if (historical != null && height >= 130.dp && showReadout) {
+          drawCursorTooltip(
+            x = xFor(historical), time = timeLabel, lines = readout,
+            colors = colors, style = labelStyle, measurer = textMeasurer,
+            reserveThresholds = visibleThresholds.isNotEmpty()
+          )
+        }
       }
     }
 
@@ -401,14 +456,43 @@ internal fun OneUiTrendChart(
           )
         }
       }
-    } else {
+    }
+    if (thresholds.size != visibleThresholds.size) {
       OneUiText(
-        text = "该时间范围内暂无样本",
-        role = OneUiTextRole.RowSubtitle,
-        color = colors.textTertiary,
-        modifier = Modifier.padding(top = 6.dp)
+        text = thresholds.filterNot { it in visibleThresholds }.joinToString(" · ") { it.label } + "（超出图表范围）",
+        role = OneUiTextRole.ChartLabel, color = colors.textSecondary
       )
     }
+    if (showStats) ChartStatsRow(series, prepared, sampled, valueFormatter)
+  }
+}
+
+private data class ChartPath(val line: Path, val area: Path, val single: Offset?)
+
+private fun DrawScope.drawCursorTooltip(
+  x: Float, time: String, lines: List<String>, colors: OneUiColors,
+  style: TextStyle, measurer: TextMeasurer, reserveThresholds: Boolean
+) {
+  val inset = 6.dp.toPx()
+  val gutter = 10.dp.toPx()
+  val limit = (size.width * 0.56f - 2 * inset).toInt()
+  if (limit < 30) return
+  val labelStyle = style.copy(color = colors.chartTooltipText, fontWeight = FontWeight.SemiBold)
+  val labels = (listOf(time) + lines).map { text ->
+    measurer.measure(text, labelStyle, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = limit))
+  }
+  val width = labels.maxOf { it.size.width } + inset * 2
+  val height = labels.sumOf { it.size.height } + inset * 2
+  val top = if (reserveThresholds) 38.dp.toPx() else inset
+  // At accessibility sizes or six-series density, keep the unabridged inline readout.
+  if (height + top + inset > size.height) return
+  val left = (if (x + width + gutter < size.width - inset) x + gutter else x - width - gutter)
+    .coerceIn(inset, (size.width - width - inset).coerceAtLeast(inset))
+  drawRoundRect(colors.chartTooltipSurface, Offset(left, top), Size(width, height), CornerRadius(inset, inset))
+  var baseline = top + inset
+  labels.forEach { label ->
+    drawText(label, topLeft = Offset(left + inset, baseline))
+    baseline += label.size.height
   }
 }
 
@@ -423,7 +507,8 @@ private fun ChartReadout(
   values: List<Double?>,
   valueFormatter: (Double?) -> String,
   live: Boolean,
-  showSeries: Boolean = true
+  showSeries: Boolean = true,
+  onLatest: () -> Unit
 ) {
   val colors = OneUiTheme.colors
   if (!showSeries) {
@@ -435,21 +520,22 @@ private fun ChartReadout(
       OneUiText(
         text = if (live) "最新 · $timeLabel" else "游标 · $timeLabel",
         role = OneUiTextRole.ChartLabel,
-        color = if (live) colors.textTertiary else colors.accent,
+        color = if (live) colors.textTertiary else colors.accentSoftContent,
         weight = if (live) FontWeight.Medium else FontWeight.SemiBold,
         maxLines = 1
       )
       OneUiText(
-        text = if (live) "横滑比对时刻" else "双击回到最新",
+        text = if (live) "横滑比对时刻" else "回到最新",
+        modifier = Modifier.oneUiPressable(onClick = if (live) null else onLatest, shape = OneUiTheme.shapes.pill),
         role = OneUiTextRole.ChartLabel,
-        color = if (live) colors.textTertiary else colors.accent,
+        color = if (live) colors.textTertiary else colors.accentSoftContent,
         maxLines = 1
       )
     }
     return
   }
 
-  val inlineSeries = series.size <= 2
+  val inlineSeries = series.size <= 2 && LocalDensity.current.fontScale < 1.2f
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -457,19 +543,19 @@ private fun ChartReadout(
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       OneUiText(
-        text = if (live) "最新 · $timeLabel" else timeLabel,
+        text = if (live) "最新 · $timeLabel" else "$timeLabel · 最新",
         role = OneUiTextRole.ChartLabel,
-        color = if (live) colors.textTertiary else colors.accent,
+        color = if (live) colors.textTertiary else colors.accentSoftContent,
         weight = if (live) null else FontWeight.SemiBold,
-        modifier = Modifier.weight(1f),
-        maxLines = 1
+        modifier = Modifier.weight(1f).oneUiPressable(onClick = if (live) null else onLatest, shape = OneUiTheme.shapes.pill),
+        maxLines = 2
       )
       if (inlineSeries) {
         series.forEachIndexed { index, item ->
           ChartReadoutItem(
             color = colors.seriesColor(item.colorIndex),
             label = if (series.size > 1) item.label else null,
-            value = valueFormatter(values.getOrNull(index))
+            value = values.getOrNull(index)?.let(valueFormatter) ?: "—"
           )
         }
       }
@@ -484,7 +570,7 @@ private fun ChartReadout(
           ChartReadoutItem(
             color = colors.seriesColor(item.colorIndex),
             label = item.label,
-            value = valueFormatter(values.getOrNull(index))
+            value = values.getOrNull(index)?.let(valueFormatter) ?: "—"
           )
         }
       }
@@ -544,16 +630,10 @@ private fun DrawScope.drawAxisLabel(
 /** 格式化器把 1024 写成「1.0 KB」即说明它按 1024 进位。 */
 internal fun usesBinaryUnits(formatter: (Double?) -> String): Boolean = formatter(1024.0).contains("KB")
 
-private fun nearestValue(points: List<SamplePointDto>, millis: Long?): Double? {
-  if (points.isEmpty()) return null
-  if (millis == null) return points.last().value
-  return points.minByOrNull { kotlin.math.abs((parseTimestampMillis(it.timestamp) ?: 0L) - millis) }?.value
-}
-
-/** 序列摘要：让读屏用户获得与看图等价的信息（适）。 */
-private fun seriesSummary(points: List<SamplePointDto>, formatter: (Double?) -> String): String {
-  val stats = seriesStats(points) ?: return "无数据"
-  return "当前 ${formatter(stats.latest)}，平均 ${formatter(stats.average)}，峰值 ${formatter(stats.peak)}，最低 ${formatter(stats.low)}"
+private fun seriesSummary(stats: SeriesStats?, sampled: Boolean, formatter: (Double?) -> String): String {
+  if (stats == null) return "无数据"
+  val average = if (sampled) "已抽样" else "平均 ${formatter(stats.average)}"
+  return "当前 ${formatter(stats.latest)}，$average，峰值 ${formatter(stats.peak)}，最低 ${formatter(stats.low)}"
 }
 
 /** 迷你趋势线：列表行内使用，不带坐标与交互，读数由所在行负责。 */
@@ -567,22 +647,23 @@ internal fun OneUiSparkline(
   height: Dp = 30.dp
 ) {
   val colors = OneUiTheme.colors
-  val sorted = remember(points) { points.sortedBy { parseTimestampMillis(it.timestamp) ?: Long.MIN_VALUE } }
+  val prepared = remember(points, chartWindow) { PreparedChartSeries(points, chartWindow) }
+  val segments = remember(prepared) { prepared.segments.map { it.thinChartSegment(120) } }
   Canvas(modifier = modifier.height(height)) {
     val baseline = size.height - 1.dp.toPx()
     drawLine(colors.chartGrid, Offset(0f, baseline), Offset(size.width, baseline), strokeWidth = 1f)
-    if (sorted.isEmpty()) return@Canvas
-    val top = fixedMaxValue ?: max(sorted.maxOf { it.value } * 1.1, 1e-9)
+    if (prepared.samples.isEmpty()) return@Canvas
+    val top = fixedMaxValue ?: max((prepared.stats?.peak ?: 0.0) * 1.1, 1e-9)
     val stroke = 1.8.dp.toPx()
     val yFor: (Double) -> Float = { value ->
       (baseline - (value / top).toFloat().coerceIn(0f, 1f) * (baseline - stroke)).coerceIn(stroke / 2f, baseline)
     }
-    splitSamplePointSegments(sorted, chartWindow).forEach { segment ->
+    segments.forEach { segment ->
       if (segment.isEmpty()) return@forEach
       val path = Path()
       val fill = Path()
       segment.forEachIndexed { index, point ->
-        val x = chartWindow.xFor(point.timestamp, size.width)
+        val x = chartWindow.xFor(point.millis, size.width)
         val y = yFor(point.value)
         if (index == 0) {
           path.moveTo(x, y); fill.moveTo(x, baseline); fill.lineTo(x, y)
@@ -590,7 +671,11 @@ internal fun OneUiSparkline(
           path.lineTo(x, y); fill.lineTo(x, y)
         }
       }
-      fill.lineTo(chartWindow.xFor(segment.last().timestamp, size.width), baseline)
+      if (segment.size == 1) {
+        val point = segment.first()
+        drawCircle(color, radius = stroke, center = Offset(chartWindow.xFor(point.millis, size.width), yFor(point.value)))
+      }
+      fill.lineTo(chartWindow.xFor(segment.last().millis, size.width), baseline)
       fill.close()
       drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.18f), color.copy(alpha = 0f))))
       drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round))
@@ -671,21 +756,26 @@ internal fun OneUiChartCard(
       title = card.title,
       fixedMaxValue = card.fixedMaxValue,
       includeZero = card.includeZero,
+      showStats = true,
       thresholds = card.thresholds,
       axisFormatter = card.axisFormatter ?: { compactAxisLabel(it, card.valueFormatter) },
       animationKey = animationKey,
       modifier = Modifier.fillMaxWidth()
     )
-    ChartStatsRow(series = card.series, valueFormatter = card.valueFormatter)
     card.note?.let { OneUiText(text = it, role = OneUiTextRole.ChartLabel, color = colors.textTertiary) }
   }
 }
 
 /** 区间统计行：每条序列的均值与峰值（读者最常问的两个问题：平时多少、最高到过多少）。 */
 @Composable
-internal fun ChartStatsRow(series: List<ChartSeriesModel>, valueFormatter: (Double?) -> String) {
+private fun ChartStatsRow(
+  series: List<ChartSeriesModel>, prepared: PreparedChartData, sampled: Boolean,
+  valueFormatter: (Double?) -> String
+) {
   val colors = OneUiTheme.colors
-  val stats: List<Pair<ChartSeriesModel, SeriesStats>> = series.mapNotNull { item -> seriesStats(item.points)?.let { item to it } }
+  val stats = remember(prepared) {
+    series.mapIndexedNotNull { index, item -> prepared.series[index].stats?.let { item to it } }
+  }
   if (stats.isEmpty()) return
   // 每条序列一行：「接收  均值 3.1 MB/s  峰值 9.8 MB/s」，多序列时不再折成一团
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -697,8 +787,9 @@ internal fun ChartStatsRow(series: List<ChartSeriesModel>, valueFormatter: (Doub
             OneUiText(text = item.label, role = OneUiTextRole.ChartLabel, color = colors.textSecondary, maxLines = 1)
           }
         }
-        StatChip(label = "均值", value = valueFormatter(value.average), color = colors.textSecondary)
-        StatChip(label = "峰值", value = valueFormatter(value.peak), color = colors.textSecondary)
+        if (sampled) StatChip(label = "样本低值", value = valueFormatter(value.low), color = colors.textSecondary)
+        else StatChip(label = "均值", value = valueFormatter(value.average), color = colors.textSecondary)
+        StatChip(label = if (sampled) "样本峰值" else "峰值", value = valueFormatter(value.peak), color = colors.textSecondary)
       }
     }
   }

@@ -15,7 +15,7 @@ const portable = desktopPackage.build?.portable ?? {};
 const pawnIoDetectionIndex = installer.indexOf("Call DSC_DetectPawnIO");
 const pawnIoSetupIndex = installer.indexOf('PawnIO_setup.exe" -install -silent');
 
-const SETUP_ARTIFACT_NAME = "guanlan-windows-setup-v${version}-${arch}.${ext}";
+const SETUP_ARTIFACT_NAME = "guanlan-windows-setup-${arch}-v${version}.${ext}";
 const PORTABLE_ARTIFACT_NAME = "DeviceStateConsole-Windows-Portable-v${version}-${arch}.${ext}";
 const ARTIFACT_VERSION_FIXTURE = "0.0.0-test";
 
@@ -298,17 +298,17 @@ const checks = [
   [nsis.shortcutName === "观澜", "The shortcut name must remain 观澜."],
   [nsis.createStartMenuShortcut === true, "The Start Menu shortcut must be enabled."],
 
-  // Arch-suffixed artifact names and explicit x64+arm64 targets. The arch macro
+  // Architecture-specific artifact names and explicit x64+arm64 targets. The arch macro
   // is mandatory: without it x64 and arm64 builds would collide on one file.
-  [win.artifactName === SETUP_ARTIFACT_NAME, "win.artifactName must use the arch-suffixed Windows Setup name."],
-  [nsis.artifactName === SETUP_ARTIFACT_NAME, "nsis.artifactName must use the arch-suffixed Windows Setup name."],
+  [win.artifactName === SETUP_ARTIFACT_NAME, "win.artifactName must use the architecture-specific Windows Setup name."],
+  [nsis.artifactName === SETUP_ARTIFACT_NAME, "nsis.artifactName must use the architecture-specific Windows Setup name."],
   [portable.artifactName === PORTABLE_ARTIFACT_NAME, "portable.artifactName must use the arch-suffixed Windows Portable name."],
-  [win.artifactName.includes("-${arch}.${ext}") && nsis.artifactName.includes("-${arch}.${ext}") && portable.artifactName.includes("-${arch}.${ext}"), "Windows artifact names must keep the -${arch}.${ext} suffix."],
+  [win.artifactName.includes("-${arch}-v") && nsis.artifactName.includes("-${arch}-v") && portable.artifactName.includes("-${arch}.${ext}"), "Windows artifact names must identify architecture."],
   [targetArchs.get("nsis")?.join(",") === "arm64,x64", "win.target must declare the nsis target for both x64 and arm64."],
   [targetArchs.get("portable")?.join(",") === "arm64,x64", "win.target must declare the portable target for both x64 and arm64."],
   [[...targetArchs.values()].every((archs) => archs.join(",") === "arm64,x64"), "Every explicit Windows target must build both x64 and arm64."],
   [nsis.buildUniversalInstaller === false && portable.buildUniversalInstaller === false, "Per-arch installers must not also emit an unsuffixed universal artifact that collides with the -x64/-arm64 names."],
-  [setupArtifactNames.join(",") === "guanlan-windows-setup-v0.0.0-test-x64.exe,guanlan-windows-setup-v0.0.0-test-arm64.exe", "Expanded NSIS artifact names must be per-arch with no collisions."],
+  [setupArtifactNames.join(",") === "guanlan-windows-setup-x64-v0.0.0-test.exe,guanlan-windows-setup-arm64-v0.0.0-test.exe", "Expanded NSIS artifact names must be per-arch with no collisions."],
   [portableArtifactNames.join(",") === "DeviceStateConsole-Windows-Portable-v0.0.0-test-x64.exe,DeviceStateConsole-Windows-Portable-v0.0.0-test-arm64.exe", "Expanded portable artifact names must be per-arch with no collisions."],
   [new Set([...setupArtifactNames, ...portableArtifactNames]).size === 4, "All expanded x64/arm64 Setup and Portable artifact names must be unique."],
   [["package:windows", "package:windows:x64", "package:windows:arm64"].every((name) => typeof desktopPackage.scripts?.[name] === "string"), "Per-arch Windows packaging scripts must be present."],

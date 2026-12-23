@@ -10,6 +10,13 @@ private extension LiveProcess {
 struct ProcessTableState {
     var sort = [KeyPathComparator(\LiveProcess.cpuOrder, order: .reverse)]
     var selection: String?
+    var search = ""
+
+    func matches(_ item: LiveProcess) -> Bool {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || item.name.localizedStandardContains(term) ||
+            String(item.pid).contains(term) || item.status?.localizedStandardContains(term) == true
+    }
 }
 
 struct ProcessList: View {
@@ -19,9 +26,25 @@ struct ProcessList: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let ordered = processes.items.sorted(using: table.sort)
+        let ordered = processes.items.filter(table.matches).sorted(using: table.sort)
         Section {
-            if wide && !textSize.isAccessibilitySize {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Process name or PID", text: $table.search)
+                    .textFieldStyle(.plain)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("live.process.search")
+                if !table.search.isEmpty {
+                    Button { table.search = "" } label: {
+                        Label("Clear", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.buttonStyle(.borderless)
+                }
+            }
+            if ordered.isEmpty {
+                ContentUnavailableView("No matching processes", systemImage: "list.bullet.rectangle")
+            } else if wide && !textSize.isAccessibilitySize {
                 Table(ordered, selection: $table.selection, sortOrder: $table.sort) {
                     TableColumn(tr("Name"), value: \.name)
                     TableColumn("PID", value: \.pid) { Text($0.pid.formatted()) }.width(68)
@@ -31,16 +54,26 @@ struct ProcessList: View {
                 .frame(minHeight: 320)
                 if let item = ordered.first(where: { $0.id == table.selection }) { details(item) }
             } else {
+                Menu {
+                    Button("CPU") { table.sort = [KeyPathComparator(\LiveProcess.cpuOrder, order: .reverse)] }
+                    Button("RSS") { table.sort = [KeyPathComparator(\LiveProcess.memoryOrder, order: .reverse)] }
+                    Button("PID") { table.sort = [KeyPathComparator(\LiveProcess.pid)] }
+                    Button(tr("Name")) { table.sort = [KeyPathComparator(\LiveProcess.name)] }
+                } label: { Label("Sort By", systemImage: "arrow.up.arrow.down") }
                 ForEach(ordered) { item in
                     DisclosureGroup {
                         details(item)
                     } label: {
-                        ReadingRow(item.name, ReadingUnit.percent.format(item.cpuPercent))
+                        VStack(alignment: .leading, spacing: 4) {
+                            ReadingRow(item.name, ReadingUnit.percent.format(item.cpuPercent))
+                            Text("PID \(item.pid) · RSS " + ReadingUnit.bytes.format(item.memoryBytes))
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         } header: {
-            resultCount(tr("Processes"), processes.items.count, processes.totalCount, processes.truncated)
+            resultCount(tr("Processes"), ordered.count, processes.totalCount, processes.truncated)
         } footer: { Text(tr("CPU is a percentage of the entire host. RSS is resident memory.")) }
     }
 
@@ -64,6 +97,9 @@ struct ContainerList: View {
             if let read = docker.statsRead, let total = docker.statsCandidates, read < total {
                 ReadingRow(tr("Containers sampled"), "\(read) / \(total)")
             }
+            if docker.items.isEmpty {
+                ContentUnavailableView("No containers", systemImage: "shippingbox")
+            }
             ForEach(docker.items) { item in
                 DisclosureGroup {
                     ReadingRow(tr("Image"), item.image)
@@ -72,12 +108,20 @@ struct ContainerList: View {
                     ReadingRow("CPU", ReadingUnit.percent.format(item.cpuPercent))
                     ReadingRow(tr("Memory used"), ReadingUnit.bytes.format(item.memoryBytes))
                     ReadingRow(tr("Memory limit"), ReadingUnit.bytes.format(item.memoryLimitBytes))
+                    if rates[item.id] == nil {
+                        Label(tr("Waiting for a sample"), systemImage: "clock")
+                    }
                     ReadingRow(tr("Received"), ReadingUnit.rate.format(rates[item.id]?.rx))
                     ReadingRow(tr("Sent"), ReadingUnit.rate.format(rates[item.id]?.tx))
                     ReadingRow(tr("Disk read"), ReadingUnit.rate.format(rates[item.id]?.read))
                     ReadingRow(tr("Disk write"), ReadingUnit.rate.format(rates[item.id]?.write))
                 } label: {
-                    ReadingRow(item.name, item.state)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ReadingRow(item.name, item.state)
+                        Text("CPU " + ReadingUnit.percent.format(item.cpuPercent) + " · " +
+                             ReadingUnit.bytes.format(item.memoryBytes))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {

@@ -33,6 +33,16 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertIsNotNone(result["releases"][-1]["assets"][0]["digest"])
 
+    def test_full_widget_ipa_and_apk_get_digests_without_sidecar_files(self):
+        item = release("3.0.193")
+        item["assets"] = [dict(item["assets"][0], name=name,
+                               browser_download_url="https://github.com/example/app/releases/download/v3.0.193/" + name)
+                          for name in ("guanlan-ios-v3.0.193.ipa", "guanlan-android-v3.0.193.apk")]
+        result = feed.build_feed("example/app", [item], lambda *_: "d" * 64)["releases"][0]
+        self.assertFalse(result["prerelease"])
+        self.assertEqual(len(result["assets"]), 2)
+        self.assertEqual([a["digest"] for a in result["assets"]], ["sha256:" + "d" * 64] * 2)
+
     def test_valid_digest_does_not_redownload(self):
         result = feed.build_feed("example/app", [release("1.0.0", digest="sha256:" + "b" * 64)],
                                  lambda *_: self.fail("unexpected download"))

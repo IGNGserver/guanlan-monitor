@@ -58,6 +58,8 @@ ios/Config/AppOnly.plist
 ios/Config/Simulator.plist
 ios/DeviceStateConsole/Assets.xcassets/
 ios/GuanlanTests/Loopback.json
+ios/GuanlanTests/ChartFixture.json
+ios/GuanlanTests/FleetFixture.json
 ios/GuanlanUITests/Loopback.json
 ios/**/xcuserdata/
 ios/**/__pycache__/

@@ -1,5 +1,6 @@
 package com.dsc.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -68,10 +70,14 @@ import com.dsc.android.MetricWindow
 import com.dsc.android.OverviewInstanceSeriesDto
 import com.dsc.android.RemoteDataSource
 import com.dsc.android.SamplePointDto
-import com.dsc.android.UpdateInfoDto
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dsc.android.ui.update.LocalUpdateController
+import com.dsc.android.ui.update.UpdateQuickSheet
+import com.dsc.android.update.TransferState
+import com.dsc.android.update.UpdateUiState
 import com.dsc.android.collectAttention
 import com.dsc.android.percentOf
-import com.dsc.android.seriesStats
+import com.dsc.android.latestValue
 import com.dsc.android.ui.oneui.OneUiActionModel
 import com.dsc.android.ui.oneui.OneUiActionSheet
 import com.dsc.android.ui.oneui.OneUiButton
@@ -83,6 +89,7 @@ import com.dsc.android.ui.oneui.OneUiDialog
 import com.dsc.android.ui.oneui.OneUiDuration
 import com.dsc.android.ui.oneui.OneUiEasing
 import com.dsc.android.ui.oneui.OneUiEmptyState
+import com.dsc.android.ui.oneui.OneUiErrorState
 import com.dsc.android.ui.oneui.OneUiExpandable
 import com.dsc.android.ui.oneui.OneUiFilterChip
 import com.dsc.android.ui.oneui.OneUiGroup
@@ -175,11 +182,12 @@ fun DeviceListScreen(
       .orEmpty()
   }
   val chartWindow = remember(state.overviewWindow, state.overviewMetrics) {
-    ChartWindow.from(state.overviewWindow)
+    ChartWindow.from(state.overviewWindow, sampling = state.overviewMetrics?.sampling)
   }
 
   var editMode by rememberSaveable(initialEditMode) { mutableStateOf(initialEditMode) }
-  var draftIds by remember { mutableStateOf<List<String>?>(null) }
+  var draftIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
+  var discardOrder by rememberSaveable { mutableStateOf(false) }
   var selectedManageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
   var pendingDelete by remember { mutableStateOf<DeviceSummaryDto?>(null) }
   var actionTarget by remember { mutableStateOf<DeviceSummaryDto?>(null) }
@@ -207,6 +215,35 @@ fun DeviceListScreen(
     mergeDeviceOrderDraft(draftIds, persistedIds)
   }
   val orderDirty = editMode && draftIds != null && effectiveManageIds != persistedIds
+  val wideGrid = !embedded && window.widthDp >= 840.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.3f
+
+  fun leaveEditor() {
+    editMode = false
+    discardOrder = false
+    draftIds = null
+    selectedManageIds = emptySet()
+    pendingDelete = null
+  }
+  fun requestExit() {
+    if (orderDirty) discardOrder = true else leaveEditor()
+  }
+
+  // Modal dialogs and sheets own their own back callbacks. The active page handles local modes first.
+  val pageActive = state.currentScreen == com.dsc.android.AppScreen.DeviceList || embedded
+  BackHandler(enabled = pageActive && (editMode || searchOpen || query.isNotBlank())) {
+    if (editMode) requestExit() else {
+      query = ""
+      searchOpen = false
+    }
+  }
+  if (discardOrder) {
+    OneUiDialog(
+      onDismissRequest = { discardOrder = false }, title = "放弃未保存的排序？",
+      description = "设备和分组的顺序尚未保存，退出后将恢复上次保存的顺序。",
+      confirmLabel = "放弃排序", onConfirm = ::leaveEditor, destructive = true,
+      dismissLabel = "继续编辑", onDismiss = { discardOrder = false }
+    )
+  }
 
   val allGroupSections = remember(persisted, issuesByDevice, overviewById) {
     buildDeviceGroupSections(persisted, issuesByDevice, overviewById)
@@ -224,7 +261,8 @@ fun DeviceListScreen(
     if (activeGroupFilter == GROUP_FILTER_ALL) null else allGroupSections.firstOrNull { it.key == activeGroupFilter }
   }
 
-  val manageDevices = remember(persisted, effectiveManageIds) {
+  val manageDevices = remember(persisted, effectiveManageIds, editMode) {
+    if (!editMode) return@remember emptyList()
     val byId = persisted.associateBy { it.deviceId }
     effectiveManageIds.mapNotNull { byId[it] }
   }
@@ -235,7 +273,7 @@ fun DeviceListScreen(
   val filteredPersisted = remember(persisted, activeGroupFilter, onlyOfflineFilter, query) {
     persisted.filter { device ->
       device.matchesGroup(activeGroupFilter) &&
-        (!onlyOfflineFilter || device.status != "online") &&
+        (!onlyOfflineFilter || device.status == "offline") &&
         device.matchesQuery(query)
     }
   }
@@ -247,26 +285,29 @@ fun DeviceListScreen(
 
   val visibleGroupSections = remember(filteredPersisted, issuesByDevice, overviewById, sort, state.groupScopedSort) {
     val withinSort = if (state.groupScopedSort) sort else DeviceSortMode.Custom
-    buildDeviceGroupSections(filteredPersisted, issuesByDevice, overviewById, withinSort)
+    if (filteredPersisted == persisted && withinSort == DeviceSortMode.Custom) allGroupSections
+    else buildDeviceGroupSections(filteredPersisted, issuesByDevice, overviewById, withinSort)
   }
 
   val visibleFlatDevices = remember(filteredPersisted, sort, issuesByDevice) {
     sortDevices(filteredPersisted, sort, issuesByDevice)
   }
 
-  val offlineCount = remember(persisted) { persisted.count { it.status != "online" } }
+  val offlineCount = remember(persisted) { persisted.count { it.status == "offline" } }
 
+  val updates = LocalUpdateController.current
+  val updateState by updates.state.collectAsStateWithLifecycle()
   val statusPills = remember(
     state.authenticated,
     state.serverConfig.baseUrl,
     state.dataSource,
     state.loggingIn,
     state.refreshing,
+    state.loadingOverview,
+    state.overviewError,
     state.cacheSavedAt,
-    state.updateInfo,
-    state.updateDownloading,
-    state.updateProgress,
-    state.dismissedUpdateVersion,
+    updateState,
+    colors,
     offlineCount,
     onlyOfflineFilter,
     sort,
@@ -284,7 +325,8 @@ fun DeviceListScreen(
       onOpenSortSheet = { viewAndSortSheet = true },
       onResetSort = { sortMode = DeviceSortMode.Custom.name },
       onOpenUpdate = { updateSheetOpen = true },
-      onDismissUpdate = { version -> actions.onDismissUpdateNotice(version) }
+      updateState = updateState,
+      onDismissUpdate = updates::dismissNotice
     )
   }
 
@@ -428,7 +470,7 @@ fun DeviceListScreen(
           .fillMaxWidth()
           .oneUiContentWidth(metrics),
         contentPadding = oneUiListContentPadding(),
-        verticalArrangement = Arrangement.spacedBy(if (useGroupedDisplay) metrics.groupGap else metrics.cardGap)
+        verticalArrangement = Arrangement.spacedBy(if (state.compactDeviceList || editMode) metrics.spaceXs else metrics.cardGap)
       ) {
         if (!editMode && statusPills.isNotEmpty()) {
           item(key = "overview-status-pills") {
@@ -476,14 +518,16 @@ fun DeviceListScreen(
             )
           }
         }
-        if (state.loading && persisted.isEmpty()) {
-          items(3) { OneUiSkeleton(height = 152.dp) }
-        }
-
-        if (!state.loading && persisted.isEmpty()) {
-          item(key = "empty") {
+        if (persisted.isEmpty() && (state.loading || state.loggingIn || state.refreshing)) {
+          items(3, contentType = { "skeleton" }) { OneUiSkeleton(height = 152.dp) }
+        } else if (persisted.isEmpty() && state.connectionFailure != null) {
+          item(key = "directory-error", contentType = "error") {
+            OneUiErrorState("未能读取设备", state.connectionFailure.message, actions.onRefresh)
+          }
+        } else if (persisted.isEmpty()) {
+          item(key = "empty", contentType = "empty") {
             OneUiEmptyState(
-              title = "暂未发现设备",
+              title = "暂无设备",
               description = "确认中枢已收到 Agent 上报，或点按刷新重试。",
               icon = Icons.Rounded.Router,
               actionLabel = "刷新",
@@ -535,16 +579,12 @@ fun DeviceListScreen(
           if (hasNamedGroups) {
             val namedCount = manageGroupSections.count { !it.isUngrouped }
             manageGroupSections.forEachIndexed { sectionIdx, section ->
-              item(key = "manage-group:${section.key}") {
+              item(key = "manage-group:${section.key}", contentType = "edit-header") {
                 val namedIdx = if (section.isUngrouped) -1 else sectionIdx
                 StructuredEditableGroupCard(
                   section = section,
                   canMoveGroupUp = !section.isUngrouped && namedIdx > 0,
                   canMoveGroupDown = !section.isUngrouped && namedIdx in 0 until (namedCount - 1),
-                  selectedIds = selectedManageIds,
-                  onToggleSelect = { id ->
-                    selectedManageIds = if (id in selectedManageIds) selectedManageIds - id else selectedManageIds + id
-                  },
                   onMoveGroup = { delta ->
                     moveDeviceGroupOrder(manageDevices, section.key, delta)?.let { next -> draftIds = next }
                   },
@@ -562,19 +602,29 @@ fun DeviceListScreen(
                   onDissolveGroup = if (!section.isUngrouped) {
                     { groupDissolveTarget = section }
                   } else null,
-                  onEditDeviceGroup = { device -> groupEditTarget = device },
-                  onMoveDevice = { device, delta ->
-                    moveDeviceOrder(manageDevices, device.deviceId, delta, withinGroup = true)?.let { next ->
-                      draftIds = next
-                    }
-                  },
-                  onRequestDelete = { device -> pendingDelete = device }
                 )
+              }
+              itemsIndexed(section.devices, key = { _, d -> "edit:${d.deviceId}" }, contentType = { _, _ -> "edit-device" }) { index, device ->
+                OneUiGroup {
+                  EditableDeviceRowContent(
+                    device = device,
+                    checked = device.deviceId in selectedManageIds, insideNamedGroup = true,
+                    canMoveUp = index > 0, canMoveDown = index < section.devices.lastIndex,
+                    onToggleCheck = {
+                      val id = device.deviceId
+                      selectedManageIds = if (id in selectedManageIds) selectedManageIds - id else selectedManageIds + id
+                    },
+                    onEditGroup = { groupEditTarget = device },
+                    onMove = { delta ->
+                      moveDeviceOrder(manageDevices, device.deviceId, delta, withinGroup = true)?.let { next -> draftIds = next }
+                    },
+                    onRequestDelete = { pendingDelete = device }
+                  )
+                }
               }
             }
           } else {
-            items(manageDevices, key = { "edit:${it.deviceId}" }) { device ->
-              val index = manageDevices.indexOf(device)
+            itemsIndexed(manageDevices, key = { _, d -> "edit:${d.deviceId}" }, contentType = { _, _ -> "edit-device" }) { index, device ->
               EditableDeviceRow(
                 device = device,
                 checked = device.deviceId in selectedManageIds,
@@ -597,7 +647,7 @@ fun DeviceListScreen(
         } else if (activeGroupSection != null && filteredPersisted.isNotEmpty()) {
           // 单组聚焦深度视图：组级池化遥测摘要 + 多机同轴趋势对比图 + 组内机器列表（无重复标题）
           val focusedSection = visibleGroupSections.firstOrNull { it.key == activeGroupSection.key } ?: activeGroupSection
-          item(key = "focused-group-summary:${focusedSection.key}") {
+          item(key = "focused-group-summary:${focusedSection.key}", contentType = "summary") {
             GroupFocusSummaryCard(
               section = focusedSection,
               chartWindow = chartWindow,
@@ -609,7 +659,7 @@ fun DeviceListScreen(
             )
           }
           if (focusedSection.devices.isNotEmpty() && overviewById.isNotEmpty()) {
-            item(key = "focused-group-comparison:${focusedSection.key}") {
+            item(key = "focused-group-comparison:${focusedSection.key}", contentType = "comparison") {
               GroupComparisonChartCard(
                 section = focusedSection,
                 overviewById = overviewById,
@@ -627,10 +677,9 @@ fun DeviceListScreen(
             }
           }
           renderDeviceCollection(
-            scopeKey = "focused:${focusedSection.key}",
             devices = focusedSection.devices,
             compact = state.compactDeviceList,
-            wideGrid = !embedded && window.isWide,
+            wideGrid = wideGrid,
             selectedDeviceId = if (embedded) state.selectedDeviceId else null,
             showGroupBadge = false,
             overviewById = overviewById,
@@ -646,17 +695,12 @@ fun DeviceListScreen(
           // 全部设备分组视图：每个设备组是一张完整的可视化看板卡（收起仍保留池化水位与微缩负载矩阵）
           visibleGroupSections.forEach { groupSection ->
             val isCollapsed = groupSection.key in state.collapsedGroups
-            item(key = "group-card:${groupSection.key}") {
+            item(key = "group-card:${groupSection.key}", contentType = "group-header") {
               DeviceGroupDashboardCard(
                 section = groupSection,
                 collapsed = isCollapsed,
-                compact = state.compactDeviceList,
-                wideGrid = !embedded && window.isWide,
-                selectedDeviceId = if (embedded) state.selectedDeviceId else null,
-                overviewById = overviewById,
+                wideGrid = wideGrid,
                 chartWindow = chartWindow,
-                issuesByDevice = issuesByDevice,
-                nowMillis = now,
                 onToggleCollapse = { actions.onToggleGroupCollapsed(groupSection.key) },
                 onFocusGroup = {
                   groupFilter = groupSection.key
@@ -667,24 +711,31 @@ fun DeviceListScreen(
                   createGroupOpen = true
                 },
                 onOpenGroupMenu = { groupActionTarget = groupSection },
-                onOpenDevice = { id -> actions.onOpenDevice(id, null) },
-                onOpenBlock = { id, block -> actions.onOpenDevice(id, block) },
-                onEditDeviceGroup = { device -> groupEditTarget = device },
-                onMoreDevice = { device -> actionTarget = device },
                 modifier = Modifier.animateItem(
-                  fadeInSpec = itemFadeIn,
-                  placementSpec = itemPlacement,
-                  fadeOutSpec = itemFadeOut
+                  fadeInSpec = itemFadeIn, placementSpec = itemPlacement, fadeOutSpec = itemFadeOut
                 )
+              )
+            }
+            if (!isCollapsed) {
+              renderDeviceCollection(
+                devices = groupSection.devices,
+                compact = state.compactDeviceList, wideGrid = wideGrid,
+                selectedDeviceId = if (embedded) state.selectedDeviceId else null,
+                showGroupBadge = false,
+                overviewById = overviewById, chartWindow = chartWindow,
+                issuesByDevice = issuesByDevice, nowMillis = now,
+                onOpen = { id -> actions.onOpenDevice(id, null) },
+                onOpenBlock = { id, block -> actions.onOpenDevice(id, block) },
+                onEditGroup = { device -> groupEditTarget = device },
+                onMore = { device -> actionTarget = device }
               )
             }
           }
         } else if (visibleFlatDevices.isNotEmpty()) {
           renderDeviceCollection(
-            scopeKey = "flat",
             devices = visibleFlatDevices,
             compact = state.compactDeviceList,
-            wideGrid = !embedded && window.isWide,
+            wideGrid = wideGrid,
             selectedDeviceId = if (embedded) state.selectedDeviceId else null,
             showGroupBadge = activeGroupFilter == GROUP_FILTER_ALL,
             overviewById = overviewById,
@@ -705,21 +756,14 @@ fun DeviceListScreen(
         EditDock(
           dirty = orderDirty,
           selectedCount = selectedManageIds.size,
-          onCancel = {
-            editMode = false
-            draftIds = null
-            selectedManageIds = emptySet()
-            pendingDelete = null
-          },
+          onCancel = ::requestExit,
           onBatchAssignGroup = {
             createGroupPreselected = selectedManageIds
             createGroupOpen = true
           },
           onSave = {
             if (orderDirty) actions.onReorderDevices(effectiveManageIds)
-            editMode = false
-            draftIds = null
-            selectedManageIds = emptySet()
+            leaveEditor()
           }
         )
       }
@@ -743,26 +787,7 @@ fun DeviceListScreen(
   }
 
   if (updateSheetOpen) {
-    state.updateInfo?.takeIf { it.available }?.let { update ->
-      UpdateQuickSheet(
-        update = update,
-        downloading = state.updateDownloading,
-        progress = state.updateProgress,
-        onDownload = {
-          updateSheetOpen = false
-          actions.onDownloadUpdate()
-        },
-        onOpenSettings = {
-          updateSheetOpen = false
-          actions.onShowSettings()
-        },
-        onDismissVersion = {
-          update.latestVersion?.let(actions.onDismissUpdateNotice)
-          updateSheetOpen = false
-        },
-        onDismiss = { updateSheetOpen = false }
-      )
-    }
+    UpdateQuickSheet(onDismiss = { updateSheetOpen = false })
   }
 
   actionTarget?.let { device ->
@@ -1006,9 +1031,10 @@ private fun buildOverviewStatusPills(
   onOpenSortSheet: () -> Unit,
   onResetSort: () -> Unit,
   onOpenUpdate: () -> Unit,
-  onDismissUpdate: (String) -> Unit
+  updateState: UpdateUiState,
+  onDismissUpdate: () -> Unit
 ): List<OneUiStatusPillItem> = buildList {
-  if (!state.authenticated && state.serverConfig.baseUrl.isNotBlank()) {
+  if (state.loggingIn) {
     add(
       OneUiStatusPillItem(
         key = "connecting",
@@ -1023,13 +1049,23 @@ private fun buildOverviewStatusPills(
     add(
       OneUiStatusPillItem(
         key = "offline-cache",
-        label = "缓存",
+        label = "离线缓存",
         value = "${relativeTimeLabel(state.cacheSavedAt, nowMillis)} ↻",
         tone = OneUiPillTone.Warning,
         icon = Icons.Rounded.Storage,
         onClick = onRefresh
       )
     )
+  }
+
+  if (state.overviewError != null && !state.loadingOverview && state.devices.isNotEmpty()) {
+    add(OneUiStatusPillItem(
+      key = "overview-failure",
+      label = if (state.overviewMetrics == null) "趋势暂不可用" else "趋势刷新失败，显示上次数据",
+      value = "重试", tone = OneUiPillTone.Warning, icon = Icons.Rounded.Refresh, onClick = onRefresh
+    ))
+  } else if (state.loadingOverview && state.overviewMetrics == null && state.devices.isNotEmpty()) {
+    add(OneUiStatusPillItem(key = "overview-loading", label = "正在读取趋势", tone = OneUiPillTone.Neutral))
   }
 
   if (onlyOffline) {
@@ -1062,21 +1098,26 @@ private fun buildOverviewStatusPills(
     )
   }
 
-  val update = state.updateInfo?.takeIf { it.available }
-  val latestVersion = update?.latestVersion.orEmpty()
-  if (update != null && (state.updateDownloading || latestVersion != state.dismissedUpdateVersion)) {
+  if (updateState.showNotice) {
+    val phase = updateState.transfer
+    val fetching = phase == TransferState.Downloading
+    val label = when (phase) {
+      TransferState.Downloading -> "下载更新"
+      TransferState.Verifying -> "正在校验"
+      TransferState.ReadyToInstall, TransferState.InstallerOpened -> "可安装更新"
+      TransferState.AwaitingPermission -> "等待安装授权"
+      TransferState.Failed -> "更新失败，点按重试"
+      TransferState.Cancelled -> "已取消下载"
+      TransferState.Idle -> "发现更新"
+    }
     add(
       OneUiStatusPillItem(
-        key = "app-update",
-        label = if (state.updateDownloading) "下载更新" else "发现更新",
-        value = if (state.updateDownloading) "${(state.updateProgress * 100).toInt()}%" else "v$latestVersion",
-        tone = OneUiPillTone.Accent,
-        icon = Icons.Rounded.Download,
-        progress = if (state.updateDownloading) state.updateProgress else null,
+        key = "app-update", label = label,
+        value = if (fetching) "${(updateState.progress * 100).toInt()}%" else updateState.info?.latestVersion?.let { "v$it" },
+        tone = if (phase == TransferState.Failed) OneUiPillTone.Warning else OneUiPillTone.Accent,
+        icon = Icons.Rounded.Download, progress = if (fetching) updateState.progress else null,
         onClick = onOpenUpdate,
-        onDismiss = if (!state.updateDownloading && latestVersion.isNotBlank()) {
-          { onDismissUpdate(latestVersion) }
-        } else null,
+        onDismiss = if (updateState.busy) null else onDismissUpdate,
         dismissDescription = "忽略此版本更新提示"
       )
     )
@@ -1243,21 +1284,12 @@ private fun OverviewControlRow(
 private fun DeviceGroupDashboardCard(
   section: DeviceGroupSectionModel,
   collapsed: Boolean,
-  compact: Boolean,
   wideGrid: Boolean,
-  selectedDeviceId: String?,
-  overviewById: Map<String, OverviewInstanceSeriesDto>,
   chartWindow: ChartWindow,
-  issuesByDevice: Map<String, List<AttentionItem>>,
-  nowMillis: Long,
   onToggleCollapse: () -> Unit,
   onFocusGroup: () -> Unit,
   onAssignUngrouped: () -> Unit,
   onOpenGroupMenu: () -> Unit,
-  onOpenDevice: (String) -> Unit,
-  onOpenBlock: (String, DeviceBlockKey) -> Unit,
-  onEditDeviceGroup: (DeviceSummaryDto) -> Unit,
-  onMoreDevice: (DeviceSummaryDto) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val colors = OneUiTheme.colors
@@ -1391,80 +1423,13 @@ private fun DeviceGroupDashboardCard(
         }
       } else {
         OneUiText(
-          text = "本组 ${section.total} 台设备当前均离线，点按可展开查看最后上报时间",
+          text = "本组 ${section.total} 台设备当前均未在线，点按可展开查看最后上报时间",
           role = OneUiTextRole.ChartLabel,
           color = colors.textTertiary
         )
       }
     }
 
-    // 组内设备列表平滑展开/折叠
-    OneUiExpandable(expanded = !collapsed) {
-      Column(verticalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
-        if (compact) {
-          OneUiGroup {
-            section.devices.forEachIndexed { index, device ->
-              if (index > 0) OneUiListDivider()
-              CompactDeviceRow(
-                device = device,
-                overview = overviewById[device.deviceId],
-                issues = issuesByDevice[device.deviceId].orEmpty(),
-                nowMillis = nowMillis,
-                selected = device.deviceId == selectedDeviceId,
-                showGroupBadge = false,
-                onOpen = { onOpenDevice(device.deviceId) },
-                onEditGroup = { onEditDeviceGroup(device) },
-                onMore = { onMoreDevice(device) }
-              )
-            }
-          }
-        } else if (wideGrid && section.devices.size > 1) {
-          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val spacing = metrics.cardGap
-            val columns = if (maxWidth >= 660.dp) 2 else 1
-            val cellWidth = (maxWidth - spacing * (columns - 1)) / columns
-            FlowRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(spacing),
-              verticalArrangement = Arrangement.spacedBy(spacing)
-            ) {
-              section.devices.forEach { device ->
-                DeviceTrendCard(
-                  device = device,
-                  overview = overviewById[device.deviceId],
-                  chartWindow = chartWindow,
-                  issues = issuesByDevice[device.deviceId].orEmpty(),
-                  nowMillis = nowMillis,
-                  selected = device.deviceId == selectedDeviceId,
-                  showGroupBadge = false,
-                  onOpen = { onOpenDevice(device.deviceId) },
-                  onOpenBlock = { block -> onOpenBlock(device.deviceId, block) },
-                  onEditGroup = { onEditDeviceGroup(device) },
-                  onMore = { onMoreDevice(device) },
-                  modifier = Modifier.width(cellWidth)
-                )
-              }
-            }
-          }
-        } else {
-          section.devices.forEach { device ->
-            DeviceTrendCard(
-              device = device,
-              overview = overviewById[device.deviceId],
-              chartWindow = chartWindow,
-              issues = issuesByDevice[device.deviceId].orEmpty(),
-              nowMillis = nowMillis,
-              selected = device.deviceId == selectedDeviceId,
-              showGroupBadge = false,
-              onOpen = { onOpenDevice(device.deviceId) },
-              onOpenBlock = { block -> onOpenBlock(device.deviceId, block) },
-              onEditGroup = { onEditDeviceGroup(device) },
-              onMore = { onMoreDevice(device) }
-            )
-          }
-        }
-      }
-    }
   }
 }
 
@@ -1583,8 +1548,8 @@ private fun GroupComparisonChartCard(
   val spec = remember(section.devices, overviewById, metric) {
     buildGroupComparisonChart(section.devices, overviewById, metric)
   }
-  var cursorValues by remember(section.key, metric, chartWindow) { mutableStateOf<List<Double?>>(emptyList()) }
-  var cursorLive by remember(section.key, metric, chartWindow) { mutableStateOf(true) }
+  var cursorValues by remember(section.key, metric, chartWindow.window) { mutableStateOf<List<Double?>>(emptyList()) }
+  var cursorLive by remember(section.key, metric, chartWindow.window) { mutableStateOf(true) }
 
   Column(
     modifier = modifier
@@ -1686,7 +1651,6 @@ private fun GroupComparisonChartCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.renderDeviceCollection(
-  scopeKey: String,
   devices: List<DeviceSummaryDto>,
   compact: Boolean,
   wideGrid: Boolean,
@@ -1701,93 +1665,50 @@ private fun androidx.compose.foundation.lazy.LazyListScope.renderDeviceCollectio
   onEditGroup: (DeviceSummaryDto) -> Unit,
   onMore: (DeviceSummaryDto) -> Unit
 ) {
-  if (compact) {
-    item(key = "$scopeKey:compact-group") {
-      val motion = OneUiTheme.motion
-      OneUiGroup(
-        modifier = Modifier.animateItem(
-          fadeInSpec = motion.tween(OneUiDuration.Content, OneUiEasing.SineInOut90),
-          placementSpec = oneUiListPlacementSpec(motion),
-          fadeOutSpec = motion.tween(OneUiDuration.Exit, OneUiEasing.Exit)
+  val columns = if (wideGrid && !compact) 2 else 1
+  val type = if (compact) "compact-device" else "device-row-$columns"
+  items(
+    count = (devices.size + columns - 1) / columns,
+    key = { row -> "device:${devices[row * columns].deviceId}" },
+    contentType = { type }
+  ) { row ->
+    val motion = OneUiTheme.motion
+    val rowModifier = Modifier.fillMaxWidth().animateItem(
+      fadeInSpec = motion.tween(OneUiDuration.Content, OneUiEasing.SineInOut90),
+      placementSpec = oneUiListPlacementSpec(motion),
+      fadeOutSpec = motion.tween(OneUiDuration.Exit, OneUiEasing.Exit)
+    )
+    if (compact) {
+      val device = devices[row]
+      OneUiGroup(modifier = rowModifier) {
+        CompactDeviceRow(
+          device = device, overview = overviewById[device.deviceId],
+          issues = issuesByDevice[device.deviceId].orEmpty(), nowMillis = nowMillis,
+          selected = device.deviceId == selectedDeviceId, showGroupBadge = showGroupBadge,
+          onOpen = { onOpen(device.deviceId) }, onEditGroup = { onEditGroup(device) },
+          onMore = { onMore(device) }
         )
-      ) {
-        devices.forEachIndexed { index, device ->
-          if (index > 0) OneUiListDivider()
-          CompactDeviceRow(
-            device = device,
-            overview = overviewById[device.deviceId],
-            issues = issuesByDevice[device.deviceId].orEmpty(),
-            nowMillis = nowMillis,
-            selected = device.deviceId == selectedDeviceId,
-            showGroupBadge = showGroupBadge,
-            onOpen = { onOpen(device.deviceId) },
-            onEditGroup = { onEditGroup(device) },
-            onMore = { onMore(device) }
-          )
-        }
       }
-    }
-  } else if (wideGrid && devices.size > 1) {
-    item(key = "$scopeKey:grid") {
-      val metrics = OneUiTheme.metrics
-      val motion = OneUiTheme.motion
-      BoxWithConstraints(
-        modifier = Modifier
-          .fillMaxWidth()
-          .animateItem(
-            fadeInSpec = motion.tween(OneUiDuration.Content, OneUiEasing.SineInOut90),
-            placementSpec = oneUiListPlacementSpec(motion),
-            fadeOutSpec = motion.tween(OneUiDuration.Exit, OneUiEasing.Exit)
-          )
-      ) {
-        val spacing = metrics.cardGap
-        val columns = if (maxWidth >= 660.dp) 2 else 1
-        val cellWidth = (maxWidth - spacing * (columns - 1)) / columns
-        FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(spacing),
-          verticalArrangement = Arrangement.spacedBy(spacing)
-        ) {
-          devices.forEach { device ->
-            DeviceTrendCard(
-              device = device,
-              overview = overviewById[device.deviceId],
-              chartWindow = chartWindow,
-              issues = issuesByDevice[device.deviceId].orEmpty(),
-              nowMillis = nowMillis,
-              selected = device.deviceId == selectedDeviceId,
-              showGroupBadge = showGroupBadge,
-              onOpen = { onOpen(device.deviceId) },
-              onOpenBlock = { block -> onOpenBlock(device.deviceId, block) },
-              onEditGroup = { onEditGroup(device) },
-              onMore = { onMore(device) },
-              modifier = Modifier.width(cellWidth)
-            )
+    } else {
+      Row(modifier = rowModifier, horizontalArrangement = Arrangement.spacedBy(OneUiTheme.metrics.cardGap)) {
+        repeat(columns) { column ->
+          val device = devices.getOrNull(row * columns + column)
+          if (device == null) {
+            Spacer(Modifier.weight(1f))
+          } else {
+            androidx.compose.runtime.key(device.deviceId) {
+              DeviceTrendCard(
+                device = device, overview = overviewById[device.deviceId], chartWindow = chartWindow,
+                issues = issuesByDevice[device.deviceId].orEmpty(), nowMillis = nowMillis,
+                selected = device.deviceId == selectedDeviceId, showGroupBadge = showGroupBadge,
+                onOpen = { onOpen(device.deviceId) }, onOpenBlock = { block -> onOpenBlock(device.deviceId, block) },
+                onEditGroup = { onEditGroup(device) }, onMore = { onMore(device) },
+                modifier = Modifier.weight(1f)
+              )
+            }
           }
         }
       }
-    }
-  } else {
-    items(devices, key = { "$scopeKey:${it.deviceId}" }) { device ->
-      val motion = OneUiTheme.motion
-      DeviceTrendCard(
-        device = device,
-        overview = overviewById[device.deviceId],
-        chartWindow = chartWindow,
-        issues = issuesByDevice[device.deviceId].orEmpty(),
-        nowMillis = nowMillis,
-        selected = device.deviceId == selectedDeviceId,
-        showGroupBadge = showGroupBadge,
-        onOpen = { onOpen(device.deviceId) },
-        onOpenBlock = { block -> onOpenBlock(device.deviceId, block) },
-        onEditGroup = { onEditGroup(device) },
-        onMore = { onMore(device) },
-        modifier = Modifier.animateItem(
-          fadeInSpec = motion.tween(OneUiDuration.Content, OneUiEasing.SineInOut90),
-          placementSpec = oneUiListPlacementSpec(motion),
-          fadeOutSpec = motion.tween(OneUiDuration.Exit, OneUiEasing.Exit)
-        )
-      )
     }
   }
 }
@@ -1811,9 +1732,9 @@ private fun CompactDeviceRow(
   val colors = OneUiTheme.colors
   val metrics = OneUiTheme.metrics
   val online = device.status == "online"
-  val worst = issues.filter { it.severity != AttentionSeverity.Offline }.minByOrNull { it.severity.rank }?.severity
+  val worst = issues.filter { it.severity.isAlert }.minByOrNull { it.severity.rank }?.severity
   val groupName = device.normalizedGroup()
-  val rxLatest = seriesStats(overview?.networkRxBytesPerSec.orEmpty())?.latest
+  val rxLatest = remember(overview) { latestValue(overview?.networkRxBytesPerSec.orEmpty()) }
 
   Row(
     modifier = Modifier
@@ -1839,7 +1760,7 @@ private fun CompactDeviceRow(
         worst == AttentionSeverity.Warning -> colors.warning
         else -> colors.online
       },
-      description = if (online) "在线" else "离线"
+      description = connectionLabel(device.status)
     )
 
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1878,7 +1799,7 @@ private fun CompactDeviceRow(
         }
       } else {
         OneUiText(
-          text = "离线 · 最后上报于 ${relativeTimeLabel(device.lastSeenAt, nowMillis)}",
+          text = "${connectionLabel(device.status)} · 最后上报于 ${relativeTimeLabel(device.lastSeenAt, nowMillis)}",
           role = OneUiTextRole.ChartLabel,
           color = colors.textTertiary,
           maxLines = 1
@@ -1992,10 +1913,10 @@ private fun DeviceTrendCard(
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         OneUiText(text = device.hostname, role = OneUiTextRole.RowTitle, maxLines = 1)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OneUiStatusDot(color = if (online) colors.online else colors.offline, description = if (online) "在线" else "离线")
+          OneUiStatusDot(color = if (online) colors.online else colors.offline, description = connectionLabel(device.status))
           OneUiText(
             text = buildString {
-              append(if (online) "在线" else "离线")
+              append(connectionLabel(device.status))
               append(" · ")
               append(relativeTimeLabel(device.lastSeenAt, nowMillis))
               append(" · ")
@@ -2022,8 +1943,8 @@ private fun DeviceTrendCard(
       }
     }
 
-    issues.firstOrNull { it.severity != AttentionSeverity.Offline }?.let { first ->
-      IssueLine(first = first, more = issues.count { it.severity != AttentionSeverity.Offline } - 1) {
+    issues.firstOrNull { it.severity.isAlert }?.let { first ->
+      IssueLine(first = first, more = issues.count { it.severity.isAlert } - 1) {
         first.block?.let(onOpenBlock) ?: onOpen()
       }
     }
@@ -2062,8 +1983,8 @@ private fun DeviceTrendCard(
         val tx = overview?.networkTxBytesPerSec.orEmpty()
         MetricCell(
           label = "网络",
-          value = "↓ ${formatSpeed(seriesStats(rx)?.latest)}",
-          secondary = "↑ ${formatSpeed(seriesStats(tx)?.latest)}",
+          value = "↓ ${formatSpeed(remember(rx) { latestValue(rx) })}",
+          secondary = "↑ ${formatSpeed(remember(tx) { latestValue(tx) })}",
           tone = null,
           points = rx,
           secondaryPoints = tx,
@@ -2078,7 +1999,7 @@ private fun DeviceTrendCard(
       CapacityLine(device = device, onClick = { onOpenBlock(DeviceBlockKey.Disk) }, onGpu = { onOpenBlock(DeviceBlockKey.Gpu) })
     } else {
       OneUiText(
-        text = "设备离线，最后一次上报于 ${formatTime(device.lastSeenAt)}。恢复上报后这里会重新显示趋势。",
+        text = "${connectionLabel(device.status)}，最后一次上报于 ${formatTime(device.lastSeenAt)}。恢复上报后这里会重新显示趋势。",
         role = OneUiTextRole.RowSubtitle,
         color = colors.textTertiary
       )
@@ -2267,15 +2188,10 @@ private fun StructuredEditableGroupCard(
   section: DeviceGroupSectionModel,
   canMoveGroupUp: Boolean,
   canMoveGroupDown: Boolean,
-  selectedIds: Set<String>,
-  onToggleSelect: (String) -> Unit,
   onMoveGroup: (Int) -> Unit,
   onManageMembers: () -> Unit,
   onRenameGroup: (() -> Unit)?,
-  onDissolveGroup: (() -> Unit)?,
-  onEditDeviceGroup: (DeviceSummaryDto) -> Unit,
-  onMoveDevice: (DeviceSummaryDto, Int) -> Unit,
-  onRequestDelete: (DeviceSummaryDto) -> Unit
+  onDissolveGroup: (() -> Unit)?
 ) {
   val colors = OneUiTheme.colors
   val metrics = OneUiTheme.metrics
@@ -2353,22 +2269,6 @@ private fun StructuredEditableGroupCard(
       }
     }
 
-    OneUiGroup {
-      section.devices.forEachIndexed { index, device ->
-        if (index > 0) OneUiListDivider()
-        EditableDeviceRowContent(
-          device = device,
-          checked = device.deviceId in selectedIds,
-          insideNamedGroup = true,
-          canMoveUp = index > 0,
-          canMoveDown = index < section.devices.lastIndex,
-          onToggleCheck = { onToggleSelect(device.deviceId) },
-          onEditGroup = { onEditDeviceGroup(device) },
-          onMove = { delta -> onMoveDevice(device, delta) },
-          onRequestDelete = { onRequestDelete(device) }
-        )
-      }
-    }
   }
 }
 
@@ -2415,7 +2315,7 @@ private fun EditableDeviceRowContent(
   val groupName = device.normalizedGroup()
   OneUiListItem(
     title = device.hostname,
-    subtitle = "${osLabel(device.os)} · ${if (device.status == "online") "在线" else "离线"}",
+    subtitle = "${osLabel(device.os)} · ${connectionLabel(device.status)}",
     onClick = onToggleCheck,
     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     leading = {
@@ -2607,70 +2507,6 @@ private fun ViewAndSortSheet(
   }
 }
 
-@Composable
-private fun UpdateQuickSheet(
-  update: UpdateInfoDto,
-  downloading: Boolean,
-  progress: Float,
-  onDownload: () -> Unit,
-  onOpenSettings: () -> Unit,
-  onDismissVersion: () -> Unit,
-  onDismiss: () -> Unit
-) {
-  val metrics = OneUiTheme.metrics
-  val colors = OneUiTheme.colors
-  val canDirectDownload = !update.assetUrl.isNullOrBlank() && !update.sha256.isNullOrBlank() && (update.assetSize ?: 0L) > 0L
-
-  OneUiSheet(
-    onDismissRequest = onDismiss,
-    title = "发现新版本 v${update.latestVersion.orEmpty()}",
-    subtitle = buildString {
-      append("当前版本 v${update.currentVersion}")
-      update.assetSize?.takeIf { it > 0 }?.let { append(" · 安装包 ${formatBytes(it.toDouble())}") }
-    }
-  ) {
-    if (downloading) {
-      Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
-        OneUiLinearProgress(fraction = progress)
-        OneUiText(
-          text = "正在下载更新包 ${(progress * 100).toInt()}%，校验通过后将拉起系统安装器",
-          role = OneUiTextRole.RowSubtitle,
-          color = colors.textSecondary
-        )
-      }
-    } else {
-      OneUiText(
-        text = "可在「设置 › 版本与更新」随时查看更新详情；若暂不升级，可隐藏本版本的顶部药丸提示。",
-        role = OneUiTextRole.RowSubtitle,
-        color = colors.textSecondary
-      )
-    }
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(metrics.spaceS)
-    ) {
-      OneUiButton(
-        label = "暂不提醒此版",
-        onClick = onDismissVersion,
-        variant = OneUiButtonVariant.Text,
-        size = OneUiButtonSize.Compact,
-        modifier = Modifier.weight(1f)
-      )
-      OneUiButton(
-        label = when {
-          downloading -> "查看进度"
-          canDirectDownload -> "下载并安装"
-          else -> "前往设置"
-        },
-        onClick = if (!downloading && canDirectDownload) onDownload else onOpenSettings,
-        size = OneUiButtonSize.Compact,
-        modifier = Modifier.weight(1.2f)
-      )
-    }
-  }
-}
-
 private fun percentTone(value: Double?, warning: Double, critical: Double): AttentionSeverity? = when {
   value == null || !value.isFinite() -> null
   value >= critical -> AttentionSeverity.Critical
@@ -2688,22 +2524,27 @@ private fun percentPillTone(value: Double?, warning: Double, critical: Double): 
 private fun connectionSummary(state: AppState, devices: List<DeviceSummaryDto>): String {
   val online = devices.count { it.status == "online" }
   return when {
-    !state.authenticated && state.serverConfig.baseUrl.isNotBlank() -> "正在连接中枢"
+    state.loggingIn -> "正在连接中枢"
+    state.dataSource == RemoteDataSource.Cache -> "离线缓存 · ${devices.size} 台设备"
+    state.connectionFailure != null -> "同步失败，请重试"
     state.loading && devices.isEmpty() -> "正在读取设备清单"
     else -> "${devices.size} 台设备 · $online 台在线"
   }
 }
 
-internal fun osLabel(os: String): String = when {
-  os.contains("win", ignoreCase = true) -> "Windows"
-  os.contains("darwin", ignoreCase = true) || os.contains("mac", ignoreCase = true) -> "macOS"
-  os.contains("linux", ignoreCase = true) -> "Linux"
-  os.contains("android", ignoreCase = true) -> "Android"
-  else -> os.replaceFirstChar { it.uppercase() }
+internal fun osLabel(os: String): String {
+  val normalized = os.trim().lowercase()
+  return when {
+    "darwin" in normalized || normalized.startsWith("mac") -> "macOS"
+    "android" in normalized -> "Android"
+    normalized.startsWith("win") || "windows" in normalized -> "Windows"
+    "linux" in normalized -> "Linux"
+    else -> os.replaceFirstChar { it.uppercase() }
+  }
 }
 
 internal fun deviceIcon(os: String) = when {
-  os.contains("win", ignoreCase = true) -> Icons.Rounded.Computer
+  osLabel(os) == "Windows" || osLabel(os) == "macOS" -> Icons.Rounded.Computer
   os.contains("nas", ignoreCase = true) || os.contains("docker", ignoreCase = true) -> Icons.Rounded.Storage
   os.contains("linux", ignoreCase = true) -> Icons.Rounded.Dns
   else -> Icons.Rounded.Router

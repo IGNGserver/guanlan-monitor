@@ -12,7 +12,7 @@ This repository has two separate tracks:
 
 ## Normal Development
 
-AI or developers may commit and push completed development work to `main`.
+Integrate completed work through a reviewed or authorized pull request after the required checks pass.
 The GitHub Actions CI workflow checks type safety, application builds, Go builds,
 and version consistency. Passing CI does not by itself create a public release.
 
@@ -34,17 +34,20 @@ as part of a normal development push.
    body, so a release without it fails on purpose. Do not create
    `release-notes-*.md` in the repository root: `pnpm check:release-notes-layout`
    rejects it, and every such file used to pile up there one release at a time.
-3. Commit the release preparation changes and create a tag matching `VERSION`:
+3. Merge release preparation through a PR. Verify that the merged commit
+   contains the approved version, then push only the new tag on that commit.
+   A numeric tag triggers stable client publication. Create it only with explicit
+   stable-release authorization. Never move an existing release tag.
 
-   ```powershell
-   git tag vX.Y.Z
-   git push origin main --follow-tags
+   ```bash
+   git fetch origin --prune
+   git tag -a vX.Y.Z APPROVED_MERGE_SHA -m "Guanlan vX.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
-4. Let the tag-triggered `release-test.yml` workflow install dependencies,
-   verify versions, run all tests/checks, build the Windows (x64 and ARM64),
-   Linux, and Android artifacts, and publish the prerelease. Review the
-   workflow run and artifacts in GitHub. A release-preparation PR that changes only `VERSION`, top-level
+4. Follow the tag-triggered `release-test.yml` workflow through verification,
+   packaging and publication. Check each published asset against its GitHub
+   SHA-256 digest. A release-preparation PR that changes only `VERSION`, top-level
    `version` fields in the six package manifests, and
    `.github/release-notes/vX.Y.Z.md` runs the metadata fast check instead of the
    full PR suites. Any script, dependency, workflow, unknown file, or non-version
@@ -66,13 +69,12 @@ not deploy `latest`.
 
 ## Formal Stable Release
 
-A formal stable release is a separate, explicit operation after the version-tagged test release has completed successfully. The tag push builds test-channel assets and a test-channel image first. To publish stable-channel client assets for the same version, dispatch the release workflow at that tag:
-
-```bash
-gh workflow run "Build and publish release" --ref vX.Y.Z -f channel=stable
-```
-
-This rebuilds Windows, Linux, and Android assets with the stable channel, then updates the same GitHub Release to a non-prerelease and marks it as the latest GitHub release. Wait for the workflow to finish successfully and verify all assets and checksums before continuing.
+A numeric tag selects the stable client channel, including the iOS host and Widget.
+Confirm the Release is public, marked Latest and has `prerelease: false`. Use a new
+patch for any correction after publication. The release workflow only requests a
+website deployment when explicitly dispatched with `deploy_website=true`.
+For a PR that must build website changes without deploying them, include
+`[no website deploy]` in the squash commit message.
 
 Then publish the stable-channel Docker image from that tag. Keep the moving Docker `latest` tag disabled unless the user explicitly requests it:
 
@@ -143,26 +145,20 @@ the major and minor numbers must remain unchanged.
 
 ## Release Asset Names
 
-Every release asset must identify its platform, architecture (Windows and
-macOS) and delivery mode:
+Publish exactly five installation files. Include architecture in the Windows
+platform name, before the version.
 
-- `DeviceStateConsole-Windows-Setup-vX.Y.Z-x64.exe`
-- `DeviceStateConsole-Windows-Setup-vX.Y.Z-arm64.exe`
-- `DeviceStateConsole-Windows-Portable-vX.Y.Z-x64.zip`
-- `DeviceStateConsole-Windows-Portable-vX.Y.Z-arm64.zip`
-- `DeviceStateConsole-Windows-Update-vX.Y.Z-x64.zip`
-- `DeviceStateConsole-Windows-Update-vX.Y.Z-arm64.zip`
-- `DeviceStateConsole-Linux-Install-vX.Y.Z.deb`
-- `DeviceStateConsole-Android-vX.Y.Z.apk`
+- `guanlan-windows-setup-x64-vX.Y.Z.exe`
+- `guanlan-windows-setup-arm64-vX.Y.Z.exe`
+- `guanlan-linux-vX.Y.Z.deb`
+- `guanlan-android-vX.Y.Z.apk`
+- `guanlan-ios-vX.Y.Z.ipa`
 
-Windows x64 and ARM64 are separate delivery units: every release must publish
-the setup plus both Portable and Update ZIPs for each architecture. Never
-publish only one architecture, fall back across architectures, or reuse the
-historical un-suffixed Windows x64 names for new releases (v3.0.184 and earlier
-remain discoverable under those legacy names). The ARM64 setup and portable
-payloads do not ship or invoke the kernel sensor stack used by the x64 build
-(PawnIO / LibreHardwareMonitor); x64 keeps it. macOS continues to publish
-`DeviceStateConsole-macOS-<x64|arm64>-Install-vX.Y.Z.pkg`.
+The IPA includes GuanlanWidgets and requires signing for sideloading. Android
+uses the configured release signer. Windows ARM64 omits the x64 kernel sensor
+stack. Keep checksum files, JSON evidence and auxiliary archives out of the
+GitHub Release. Older Windows clients that only recognize architecture suffixes
+need a manual setup download for the naming transition.
 
 There is no separate CLI distribution. Headless installations use the desktop
 packages: the Windows setup supports `/S` plus `/HUB=`, `/KEY=`, `/DEVICE=`,
@@ -182,8 +178,7 @@ client's exact platform, architecture and delivery unit: Windows `-x64` or
 across architectures or reuse the historical un-suffixed Windows names for new
 releases; a Windows `/api/updates` request that omits `arch` or sends an
 unknown architecture receives no asset instead of a guessed x64 build. Every
-downloadable update must have a matching `.sha256` release asset before a
-native client will install it.
+downloadable update requires a valid SHA-256 digest from the asset metadata.
 
 One-time migration: Windows clients from v3.0.184 and earlier look for the
 legacy un-suffixed Windows x64 names and therefore will not auto-update to the

@@ -10,6 +10,7 @@ import com.dsc.android.SamplePointDto
 import com.dsc.android.parseTimestampMillis
 import com.dsc.android.percentOf
 import com.dsc.android.seriesStats
+import com.dsc.android.latestValue
 import com.dsc.android.ui.oneui.ChartSeriesModel
 import com.dsc.android.ui.oneui.ChartThreshold
 import com.dsc.android.ui.oneui.ChartThresholdTone
@@ -38,6 +39,12 @@ internal fun normalizeGroupInput(raw: String?): String? {
 internal fun isReservedGroupName(raw: String?): Boolean {
   val normalized = raw?.let { Normalizer.normalize(it, Normalizer.Form.NFC) }?.trim()?.lowercase() ?: return false
   return normalized in RESERVED_GROUP_NAMES
+}
+
+internal fun connectionLabel(status: String?): String = when (status) {
+  "online" -> "在线"
+  "offline" -> "离线"
+  else -> "状态未知"
 }
 
 internal fun DeviceSummaryDto.normalizedGroup(): String? =
@@ -166,12 +173,13 @@ internal fun buildDeviceGroupSections(
     val isUngrouped = key == GROUP_KEY_UNGROUPED
     val onlineList = list.filter { it.status == "online" }
     val online = onlineList.size
-    val offline = list.size - online
+    val offline = list.count { it.status == "offline" }
+    val unknown = list.size - online - offline
 
     var criticalCount = 0
     var warningCount = 0
     for (device in list) {
-      val nonOffline = issuesByDevice[device.deviceId].orEmpty().filter { it.severity != AttentionSeverity.Offline }
+      val nonOffline = issuesByDevice[device.deviceId].orEmpty().filter { it.severity.isAlert }
       if (nonOffline.any { it.severity == AttentionSeverity.Critical }) {
         criticalCount += 1
       } else if (nonOffline.isNotEmpty()) {
@@ -219,17 +227,18 @@ internal fun buildDeviceGroupSections(
     val avgDiskPct = onlineList.mapNotNull { it.diskUsagePercent?.takeIf(Double::isFinite) }.takeIf { it.isNotEmpty() }?.average()
 
     val onlineOverviews = onlineList.mapNotNull { overviewById[it.deviceId] }
-    val rxRates = onlineOverviews.mapNotNull { seriesStats(it.networkRxBytesPerSec)?.latest?.takeIf(Double::isFinite) }
-    val txRates = onlineOverviews.mapNotNull { seriesStats(it.networkTxBytesPerSec)?.latest?.takeIf(Double::isFinite) }
+    val rxRates = onlineOverviews.mapNotNull { latestValue(it.networkRxBytesPerSec)?.takeIf(Double::isFinite) }
+    val txRates = onlineOverviews.mapNotNull { latestValue(it.networkTxBytesPerSec)?.takeIf(Double::isFinite) }
     val totalRx = rxRates.takeIf { it.isNotEmpty() }?.sum()
     val totalTx = txRates.takeIf { it.isNotEmpty() }?.sum()
 
     val cpuSparkline = aggregateGroupCpuSeries(onlineOverviews.map { it.cpuUsagePercent })
 
     val fleetDots = list.map { device ->
-      val devIssues = issuesByDevice[device.deviceId].orEmpty().filter { it.severity != AttentionSeverity.Offline }
+      val devIssues = issuesByDevice[device.deviceId].orEmpty().filter { it.severity.isAlert }
       val dotTone = when {
-        device.status != "online" -> OneUiPillTone.Offline
+        device.status == "offline" -> OneUiPillTone.Offline
+        device.status != "online" -> OneUiPillTone.Neutral
         devIssues.any { it.severity == AttentionSeverity.Critical } -> OneUiPillTone.Critical
         devIssues.isNotEmpty() -> OneUiPillTone.Warning
         else -> OneUiPillTone.Online
@@ -243,6 +252,7 @@ internal fun buildDeviceGroupSections(
 
     val subtitle = buildList {
       if (offline > 0) add("$offline 台离线")
+      if (unknown > 0) add("$unknown 台状态未知")
       if (issueCount > 0) add("$issueCount 台超限")
       if (avgCpu != null) add("CPU ${formatPercent(avgCpu)}")
       if (memTotal > 0) {
@@ -422,7 +432,7 @@ internal fun buildGroupComparisonChart(
   }
 
   val series = selected.mapIndexed { index, item ->
-    val label = if (item.device.status == "online") item.device.hostname else "${item.device.hostname}（离线）"
+    val label = if (item.device.status == "online") item.device.hostname else "${item.device.hostname}（${connectionLabel(item.device.status)}）"
     ChartSeriesModel(
       label = label,
       points = item.points,
@@ -431,7 +441,7 @@ internal fun buildGroupComparisonChart(
   }
 
   val peers = selected.mapIndexed { index, item ->
-    val latest = seriesStats(item.points)?.latest ?: when (metric) {
+    val latest = latestValue(item.points) ?: when (metric) {
       GroupComparisonMetric.Cpu -> item.device.cpuUsagePercent
       GroupComparisonMetric.Memory -> item.device.memoryUsagePercent
       GroupComparisonMetric.Disk -> item.device.diskUsagePercent
@@ -441,7 +451,7 @@ internal fun buildGroupComparisonChart(
       deviceId = item.device.deviceId,
       hostname = item.device.hostname,
       colorIndex = index,
-      latestText = if (item.device.status == "online" || latest != null) formatter(latest) else "离线",
+      latestText = if (item.device.status == "online" || latest != null) formatter(latest) else connectionLabel(item.device.status),
       online = item.device.status == "online"
     )
   }

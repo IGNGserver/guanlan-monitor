@@ -2,6 +2,8 @@ package com.dsc.android.widget
 
 import android.content.Context
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,45 +19,62 @@ import kotlinx.serialization.json.Json
  */
 class WidgetSnapshotStore(context: Context) {
   private val file = File(context.applicationContext.filesDir, "widget-snapshot.json")
-  private val lock = Mutex()
+  // The host, worker and configuration activity each construct their own store.
+  // They share a file, so the lock and identity fence must be shared as well.
+  private companion object {
+    val lock = Mutex()
+    val epoch = AtomicLong()
+    var cleared = 0L // protected by lock
+  }
+
+  fun generation(): Long = epoch.get()
+  fun invalidate(): Long = epoch.incrementAndGet()
+
   private val json = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
   }
 
-  suspend fun read(): WidgetSnapshot? = lock.withLock {
-    withContext(Dispatchers.IO) {
-      if (!file.isFile) return@withContext null
-      runCatching {
-        json.decodeFromString<WidgetSnapshot>(file.readText(Charsets.UTF_8))
-          .takeIf { it.version == 1 }
-      }.getOrNull()
-    }
+  private fun readFile(): WidgetSnapshot? {
+    if (!file.isFile || cleared != generation()) return null
+    return runCatching {
+      json.decodeFromString<WidgetSnapshot>(file.readText(Charsets.UTF_8))
+        .takeIf { it.version == 1 && cleared == generation() }
+    }.getOrNull()
   }
 
-  suspend fun write(snapshot: WidgetSnapshot) = lock.withLock {
+  suspend fun read(): WidgetSnapshot? = withContext(Dispatchers.IO) {
+    lock.withLock { readFile() }
+  }
+
+  suspend fun write(snapshot: WidgetSnapshot, expected: Long = generation()): Boolean =
+    update(expected) { snapshot }
+
+  suspend fun update(expected: Long = generation(), transform: (WidgetSnapshot) -> WidgetSnapshot): Boolean =
     withContext(Dispatchers.IO) {
-      file.parentFile?.mkdirs()
-      val temporary = File(file.parentFile, "${file.name}.tmp")
-      temporary.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
-      if (!temporary.renameTo(file)) {
-        temporary.copyTo(file, overwrite = true)
-        temporary.delete()
+      lock.withLock {
+        if (expected != generation() || cleared != expected) return@withLock false
+        val next = transform(readFile() ?: WidgetSnapshot())
+        file.parentFile?.mkdirs()
+        val temporary = File(file.parentFile, "${file.name}.tmp")
+        try {
+          temporary.writeText(json.encodeToString(next), Charsets.UTF_8)
+          if (expected != generation()) return@withLock false
+          if (!temporary.renameTo(file)) temporary.copyTo(file, overwrite = true)
+          expected == generation()
+        } finally {
+          temporary.delete()
+        }
       }
     }
-  }
 
-  suspend fun update(transform: (WidgetSnapshot) -> WidgetSnapshot): WidgetSnapshot {
-    val current = read() ?: WidgetSnapshot()
-    val next = transform(current)
-    write(next)
-    return next
-  }
-
-  suspend fun clear() = lock.withLock {
-    withContext(Dispatchers.IO) {
-      file.delete()
-      File(file.parentFile, "${file.name}.tmp").delete()
+  suspend fun clear(expected: Long = invalidate()) = withContext(NonCancellable + Dispatchers.IO) {
+    lock.withLock {
+      if (expected == generation()) {
+        val deleted = !file.exists() || file.delete()
+        File(file.parentFile, "${file.name}.tmp").delete()
+        if (deleted) cleared = expected
+      }
     }
   }
 }

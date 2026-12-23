@@ -15,7 +15,7 @@ function normalizeArch(arch: string | undefined): "x64" | "arm64" | null {
 /**
  * Exact delivery-unit names; never fall back to another architecture.
  *
- * Windows installers are arch-suffixed (`-x64` / `-arm64`) and require an
+ * Windows installers are architecture-specific (`-x64` / `-arm64`) and require an
  * explicit architecture. Legacy callers can still omit `arch` (`input.arch` is
  * optional in `getUpdateInfo`), but guessing x64 for them could hand an ARM64
  * client a binary it cannot run, so a missing or unknown arch returns `null`
@@ -29,7 +29,7 @@ export function assetNameFor(platform: UpdatePlatform, version: string, arch?: s
   switch (platform) {
     case "windows-gui": {
       const architecture = normalizeArch(arch);
-      return architecture ? `guanlan-windows-setup-v${version}-${architecture}.exe` : null;
+      return architecture ? `guanlan-windows-setup-${architecture}-v${version}.exe` : null;
     }
     case "linux-gui":
       return arch && normalizeArch(arch) !== "x64" ? null : `guanlan-linux-v${version}.deb`;

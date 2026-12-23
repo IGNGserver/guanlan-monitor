@@ -33,7 +33,7 @@ function matrixEntry(yaml, firstLine) {
 }
 
 function assertWindowsSetupPath(block) {
-  assert.match(block, /guanlan-windows-setup-v\$\{version\}-\$\{\{ matrix\.arch \}\}\.exe/);
+  assert.match(block, /guanlan-windows-setup-\$\{\{ matrix\.arch \}\}-v\$\{version\}\.exe/);
 }
 
 test("release-test keeps full verification before building and atomic publish after all platforms", () => {
@@ -125,7 +125,7 @@ test("release-test builds Windows x64 and ARM64 setup installers without redunda
 
   const upload = stepBlock(windows, "Upload Windows assets");
   assert.match(upload, /name: \$\{\{ matrix\.build_artifact \}\}/);
-  assert.match(upload, /guanlan-windows-setup-v\*-\$\{\{ matrix\.arch \}\}\.exe/);
+  assert.match(upload, /guanlan-windows-setup-\$\{\{ matrix\.arch \}\}-v\*\.exe/);
   assert.equal(upload.includes("Windows-Update"), false);
   assert.equal(upload.includes("Windows-Portable"), false);
 });
@@ -186,7 +186,9 @@ test("Windows GUI acceptance and headless verification run for x64 and ARM64 aft
 test("release publish validation enforces clean installable asset set with iOS IPAs and no sidecars", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const ios = jobBlock(yaml, "ios");
-  assert.match(ios, /runs-on: xcode-27/);
+  assert.match(ios, /fromJSON\(needs\.macos_runner\.outputs\.runner/);
+  assert.match(ios, /macos-26/);
+  assert.match(ios, /bash ios\/scripts\/select-xcode\.sh/);
   assert.match(ios, /bash ios\/scripts\/archive\.sh/);
   assert.match(ios, /name: ios-release-assets/);
   assert.match(ios, /path: dist-ios\/guanlan-ios-v\*\.ipa/);
@@ -198,9 +200,9 @@ test("release publish validation enforces clean installable asset set with iOS I
     ["*.sha256", 0],
     ["*.json", 0],
     ["*.zip", 0],
-    ["guanlan-windows-setup-v*.exe", 2],
-    ["guanlan-windows-setup-v*-x64.exe", 1],
-    ["guanlan-windows-setup-v*-arm64.exe", 1],
+    ["guanlan-windows-setup-*-v*.exe", 2],
+    ["guanlan-windows-setup-x64-v*.exe", 1],
+    ["guanlan-windows-setup-arm64-v*.exe", 1],
     ["guanlan-linux-v*.deb", 1],
     ["guanlan-android-v*.apk", 1],
     ["*-app-only*", 0],
@@ -224,6 +226,7 @@ test("website dispatch cannot fail a published release workflow and block update
   const step = yaml.slice(start);
   assert.match(step, /continue-on-error: true/);
   assert.match(step, /event_type=release-published/);
+  assert.match(step, /if: inputs\.deploy_website == true/);
 });
 
 test("metadata fast lane is wired through the PR gates with explicit aggregate gates", () => {
@@ -249,7 +252,7 @@ test("metadata fast lane is wired through the PR gates with explicit aggregate g
   assert.match(verify, /node --test scripts\/verify-windows-hardware-integrity\.test\.mjs/);
   assert.match(verify, /pnpm test:device-updates/);
   const macos = read(".github/workflows/macos-native.yml");
-  assert.match(jobBlock(macos, "native"), /needs: scope/);
+  assert.match(jobBlock(macos, "native"), /needs: \[scope, macos_runner\]/);
   const hub = read(".github/workflows/hub-performance.yml");
   assert.match(jobBlock(hub, "baseline"), /needs: scope/);
 });
@@ -338,4 +341,22 @@ test("ci keeps stable job IDs wired to the unchanged gate profile", () => {
   assert.match(legacyWindowsGui, /runs-on: windows-latest/);
   assert.equal(legacyWindowsGui.includes("windows-11-arm"), false);
   assert.equal(legacyWindowsGui.includes("matrix."), false);
+});
+
+test("route Apple workloads by measured load and isolate installation on disposable hosts", () => {
+  const selector = read(".github/workflows/apple-runner.yml");
+  assert.match(selector, /sysctl -n vm\.loadavg/);
+  assert.match(selector, /n <= 12\.0/);
+  assert.match(selector, /author_association == 'OWNER'/);
+  assert.doesNotMatch(selector, /actions\/checkout/);
+  const mac = read(".github/workflows/macos-native.yml");
+  assert.match(mac, /macos-latest["']+\s+arch: arm64/);
+  assert.match(stepBlock(mac, "Install and verify LaunchDaemon lifecycle on ephemeral runner"),
+    /runner\.environment == 'github-hosted'/);
+  assert.match(jobBlock(mac, "lifecycle"), /runs-on: macos-26/);
+  for (const file of ["ios", "release-test", "macos-native"]) {
+    assert.match(read(".github/workflows/" + file + ".yml"), /uses: \.\/.github\/workflows\/apple-runner\.yml/);
+  }
+  assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL="\$DSC_RELEASE_CHANNEL"/);
+  assert.match(read(".github/workflows/website.yml"), /!contains\(github.event.head_commit.message, '\[no website deploy\]'\)/);
 });

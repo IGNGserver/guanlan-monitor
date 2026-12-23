@@ -45,19 +45,29 @@ const initialization = channel("fastify.initialization");
 const observe = ({ fastify }) => {
   hub = fastify;
   hub.log.level = "silent";
-  // Simulator cold boots can outlast the 5m history window. Insert a fresh,
-  // single sample at sign-in and leave it unchanged for the conditional GET.
+  // Simulator cold boots can outlast the 5m history window. Unit tests use a single
+  // fresh point for conditional reads. The UI suite also exercises a gap and a trend.
   hub.addHook("onRequest", async (request) => {
     if (request.url !== "/api/auth/login") return;
-    const payload = createHubContractPayload({ deviceId: deviceID, timestamp: Date.now() });
-    payload.cpuUsagePercent = 99;
-    const result = await hub.inject({
-      method: "POST",
-      url: "/api/agent/ingest",
-      headers: { Authorization: "Bearer " + accessKey },
-      payload
-    });
-    if (result.statusCode !== 200 || !result.json().ok) throw Error("Seed failed");
+    const now = Date.now();
+    for (let index = suite === "ui" ? 69 : 0; index >= 0; index--) {
+      if ((index >= 9 && index <= 12) || (index >= 52 && index <= 56)) continue;
+      const age = index <= 25 ? index * 10_000 : (index - 20) * 60_000;
+      const payload = createHubContractPayload({ deviceId: deviceID, timestamp: now - age });
+      if (suite === "ui") {
+        payload.networkRate.totalRxBytes += (69 - index) * 2_000_000;
+        payload.networkRate.totalTxBytes += (69 - index) * 500_000;
+      }
+      payload.cpuUsagePercent = index === 0 ? 99 : Math.round(50 + 28 * Math.sin(index / 3));
+      payload.memory.usedBytes += Math.round(Math.cos(index / 4) * 1024 ** 3);
+      const result = await hub.inject({
+        method: "POST",
+        url: "/api/agent/ingest",
+        headers: { Authorization: "Bearer " + accessKey },
+        payload
+      });
+      if (result.statusCode !== 200 || !result.json().ok) throw Error("Seed failed");
+    }
   });
   hub.addHook("onResponse", async (request, reply) => {
     if (!expected.size) return;

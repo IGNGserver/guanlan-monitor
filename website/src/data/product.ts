@@ -53,7 +53,7 @@ export const ASSETS: AssetSpec[] = [
     key: 'winSetup',
     platform: 'Windows',
     label: '安装程序（x64）',
-    pattern: /^(?:guanlan-windows-setup|DeviceStateConsole-Windows-Setup)-v[\d.]+(?:-x64)?\.exe$/,
+    pattern: /^(?:guanlan-windows-setup-x64-v[\d.]+|(?:guanlan-windows-setup|DeviceStateConsole-Windows-Setup)-v[\d.]+(?:-x64)?)\.exe$/,
     note: 'Windows 10/11 x64 安装程序（新版本为 -x64 命名，历史版本为无后缀命名）；安装到 %ProgramFiles%\\DeviceStateConsoleAgent，创建快捷方式并注册开机自启的机器级 Agent 服务；支持 /S 静默安装、guanlan-agent update 升级与卸载。Windows ARM64 设备请到 Releases 下载 -arm64.exe。',
     primary: true,
   },

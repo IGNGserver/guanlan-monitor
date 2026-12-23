@@ -34,7 +34,9 @@ class WidgetConfigViewModel(application: Application) : AndroidViewModel(applica
   fun loadDevices() {
     viewModelScope.launch {
       _state.update { it.copy(loading = true, error = null) }
+      val generation = store.generation()
       val cached = store.read()?.devices.orEmpty()
+      if (generation != store.generation()) return@launch
       if (cached.isNotEmpty()) {
         _state.update { current ->
           current.copy(
@@ -48,7 +50,7 @@ class WidgetConfigViewModel(application: Application) : AndroidViewModel(applica
       runCatching { loader.loadDevicesOnly() }
         .onSuccess { devices ->
           if (devices.isNotEmpty()) {
-            store.update { snapshot ->
+            store.update(generation) { snapshot ->
               snapshot.copy(
                 devices = devices,
                 updatedAt = snapshot.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
@@ -56,6 +58,10 @@ class WidgetConfigViewModel(application: Application) : AndroidViewModel(applica
                 lastError = null
               )
             }
+          }
+          if (generation != store.generation()) {
+            _state.value = WidgetConfigUiState(loading = false)
+            return@launch
           }
           _state.update {
             it.copy(

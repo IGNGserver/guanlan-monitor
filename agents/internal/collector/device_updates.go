@@ -245,9 +245,9 @@ func selectDeviceRelease(source []deviceRelease, current, channel, goos, goarch 
 		var candidates []string
 		switch {
 		case goos == "windows" && goarch == "amd64":
-			candidates = []string{"guanlan-windows-setup-v" + version + "-x64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-x64.exe"}
+			candidates = []string{"guanlan-windows-setup-x64-v" + version + ".exe", "guanlan-windows-setup-v" + version + "-x64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-x64.exe"}
 		case goos == "windows" && goarch == "arm64":
-			candidates = []string{"guanlan-windows-setup-v" + version + "-arm64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-arm64.exe"}
+			candidates = []string{"guanlan-windows-setup-arm64-v" + version + ".exe", "guanlan-windows-setup-v" + version + "-arm64.exe", "DeviceStateConsole-Windows-Setup-v" + version + "-arm64.exe"}
 		case goos == "linux" && goarch == "amd64":
 			candidates = []string{"guanlan-linux-v" + version + ".deb", "DeviceStateConsole-Linux-Install-v" + version + ".deb"}
 		}

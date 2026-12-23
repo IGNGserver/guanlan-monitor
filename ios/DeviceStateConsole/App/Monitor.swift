@@ -18,7 +18,90 @@ final class Monitor {
 
     private(set) var session: HubSession?
     private(set) var preferences = Preferences(scope: UUID())
-    private(set) var fleet = FleetHealth()
+    private(set) var fleet = FleetHealth() {
+        didSet {
+            detailReadings = detailReadings.filter { fleet[$0.key]?.state == .online }
+            failedChecks = failedChecks.filter { fleet[$0]?.state == .online }
+            rebuildAttention()
+        }
+    }
+    private(set) var attention = AppAttention()
+    private(set) var detailReadings = [DeviceKey: AttentionReading]()
+    private(set) var failedChecks = Set<DeviceKey>()
+    private(set) var detailRetry: Date?
+    var coverage: Int {
+        let now = Date.now
+        return detailReadings.filter { !failedChecks.contains($0.key) && $0.value.isFresh(at: now) }.count
+    }
+
+    private func rebuildAttention() {
+        attention = AppAttention(fleet, details: detailReadings)
+    }
+
+    func checkDetails(all: Bool) async {
+        guard let scope = session?.id, confirmed, !accessDenied else { return }
+        guard (detailRetry ?? .distantPast) <= .now else { return }
+        detailRetry = nil
+        let budget = constrained ? 120 : 240
+        let ordered = fleet.devices.filter { $0.state == .online }.sorted {
+            let rank: (DeviceSummary) -> Int = { device in
+                if self.preferences.isPinned(device.key) { return 0 }
+                return self.attention.affected.contains(device.key) ? 1 : 2
+            }
+            return rank($0) < rank($1)
+        }
+        let limit = all ? ordered.count : (constrained ? 4 : 12)
+        let devices = ordered.prefix(limit).filter { device in
+            all || failedChecks.contains(device.key) || detailReadings[device.key].map {
+                Date.now.timeIntervalSince($0.date) >= 60
+            } != false
+        }
+        let width = constrained ? 1 : 2
+        let window = HistoryWindow.fiveMinutes.rawValue
+        for start in stride(from: 0, to: devices.count, by: width) {
+            guard !Task.isCancelled, session?.id == scope, confirmed, !accessDenied else { return }
+            let keys = devices.dropFirst(start).prefix(width).map(\.key)
+            let outcomes = await withTaskGroup(of: (DeviceKey, Result<AttentionReading, HubError>?).self) { group in
+                for key in keys {
+                    group.addTask { [hub, reads] in
+                        do {
+                            let report = try await reads.read(scope: scope, key: .metrics(key, window, budget)) {
+                                try await hub.metrics(scope: scope, deviceId: key.rawValue, window: window, pointBudget: budget)
+                            }
+                            guard report.status == "online" else { return (key, .failure(.invalidResponse)) }
+                            return (key, .success(AttentionReading.evaluate(report, at: .now)))
+                        } catch is CancellationError { return (key, nil) }
+                        catch { return (key, .failure(error as? HubError ?? .offline)) }
+                    }
+                }
+                var results = [(DeviceKey, Result<AttentionReading, HubError>?)]()
+                for await outcome in group { results.append(outcome) }
+                return results
+            }
+            guard !Task.isCancelled, session?.id == scope, confirmed, !accessDenied else { return }
+            for (key, result) in outcomes where fleet[key]?.state == .online {
+                switch result {
+                case .success(let reading):
+                    detailReadings[key] = reading
+                    failedChecks.remove(key)
+                case .failure(let error):
+                    failedChecks.insert(key)
+                    if error == .expired || error == .forbidden {
+                        await handle(error, scope: scope)
+                        return
+                    }
+                    if case .rateLimited(let seconds) = error {
+                        let deadline = Date.now.addingTimeInterval(TimeInterval(max(1, seconds)))
+                        detailRetry = max(detailRetry ?? .distantPast, deadline)
+                    }
+                case nil: return
+                }
+            }
+            rebuildAttention()
+            if detailRetry != nil { return }
+        }
+    }
+
     private(set) var checkedAt: Date?
     private(set) var attemptedAt: Date?
     private(set) var confirmed = false
@@ -51,7 +134,7 @@ final class Monitor {
     @ObservationIgnored private var requestID = UUID()
     @ObservationIgnored private var reminderRevision = UUID()
 
-    var badge: Int { confirmed ? fleet.concerns.count : 0 }
+    var badge: Int { confirmed ? attention.count : 0 }
     var accessDenied: Bool { problem == .forbidden }
 
     @ObservationIgnored private var attempt: RestoreAttempt?
@@ -205,6 +288,7 @@ final class Monitor {
         guard let scope = session?.id else { return }
         // Close the view hierarchy and invalidate queued work before awaiting any actors.
         session = nil
+        detailRetry = nil
         problem = expired ? .expired : nil
         connecting = true
         poll?.cancel()

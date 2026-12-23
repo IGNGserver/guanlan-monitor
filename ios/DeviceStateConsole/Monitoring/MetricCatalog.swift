@@ -130,24 +130,75 @@ extension MetricsResponse {
 }
 
 enum FleetMetric: String, CaseIterable, Sendable {
-    case cpu = "CPU", memory = "Memory used", disk = "Disk used", received = "Received", sent = "Sent"
+    case cpu = "CPU", memory = "Memory", disk = "Disk", network = "Network"
+    case received = "Received", sent = "Sent"
 
     var unit: ReadingUnit {
         switch self {
-        case .cpu: .percent
-        case .memory, .disk: .bytes
-        case .received, .sent: .rate
+        case .cpu, .memory, .disk: .percent
+        case .network, .received, .sent: .rate
         }
     }
 
-    func samples(_ device: OverviewInstanceSeries) -> [SamplePoint] {
-        let (metric, points): (String, [SamplePoint]) = switch self {
-        case .cpu: ("cpuUsage", device.cpuUsagePercent)
-        case .memory: ("memoryUsage", device.memoryUsedBytes)
-        case .disk: ("diskUsage", device.diskUsedBytes)
-        case .received: ("networkRxRate", device.networkRxBytesPerSec)
-        case .sent: ("networkTxRate", device.networkTxBytesPerSec)
+    var resource: Resource {
+        switch self {
+        case .cpu: .cpu
+        case .memory: .memory
+        case .disk: .disk
+        case .network, .received, .sent: .network
         }
-        return device.unavailableMetrics.contains(metric) ? [] : points
+    }
+
+    struct Readings: Sendable {
+        var points: [SamplePoint] = []
+        var missingCapacity = false
+        var partial = false
+    }
+
+    func samples(_ row: OverviewInstanceSeries, summary: DeviceSummary? = nil) -> [SamplePoint] {
+        readings(row, summary: summary).points
+    }
+
+    func readings(_ row: OverviewInstanceSeries, summary: DeviceSummary?) -> Readings {
+        guard summary == nil || summary?.key == DeviceKey(row.deviceId) else { return Readings() }
+        func valid(_ metric: String, _ points: [SamplePoint]) -> [SamplePoint] {
+            guard !row.unavailableMetrics.contains(metric) else { return [] }
+            return points.filter { $0.value.isFinite && $0.value >= 0 && $0.timestamp.timeIntervalSinceReferenceDate.isFinite }
+        }
+        func percentages(_ points: [SamplePoint], total: Double?) -> Readings {
+            guard let total, total.isFinite, total > 0 else { return Readings(missingCapacity: !points.isEmpty) }
+            return Readings(points: points.compactMap { point in
+                guard point.value <= total else { return nil }
+                return SamplePoint(timestamp: point.timestamp, value: point.value / total * 100)
+            })
+        }
+        switch self {
+        case .cpu: return Readings(points: valid("cpuUsage", row.cpuUsagePercent).filter { $0.value <= 100 })
+        case .memory: return percentages(valid("memoryUsage", row.memoryUsedBytes), total: summary?.memoryTotalBytes)
+        case .disk: return percentages(valid("diskUsage", row.diskUsedBytes), total: summary?.diskTotalBytes)
+        case .received: return Readings(points: valid("networkRxRate", row.networkRxBytesPerSec))
+        case .sent: return Readings(points: valid("networkTxRate", row.networkTxBytesPerSec))
+        case .network:
+            var rates = [Date: (rx: Double?, tx: Double?)]()
+            for point in valid("networkRxRate", row.networkRxBytesPerSec) {
+                rates[point.timestamp, default: (nil, nil)].rx = point.value
+            }
+            for point in valid("networkTxRate", row.networkTxBytesPerSec) {
+                rates[point.timestamp, default: (nil, nil)].tx = point.value
+            }
+            var result = Readings()
+            for date in rates.keys.sorted() {
+                guard let entry = rates[date] else { continue }
+                let value: Double
+                if let rx = entry.rx, let tx = entry.tx {
+                    value = rx + tx
+                } else if let single = entry.rx ?? entry.tx {
+                    result.partial = true
+                    value = single
+                } else { continue }
+                if value.isFinite { result.points.append(SamplePoint(timestamp: date, value: value)) }
+            }
+            return result
+        }
     }
 }

@@ -24,7 +24,7 @@ struct Workspace: View {
         let budget = 120
         let query = ReadKey.overview(window, budget)
         let active = phase == .active && router.area == .overview && router.currentDestination == nil
-            && (router.selection == .fleet || router.trendCards) && monitor.confirmed
+            && router.wantsOverview && monitor.confirmed
             && !monitor.fleet.devices.isEmpty && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview)
         shell.background {
             // The keyboard may cover the list, but must not replace the search field's stack.
@@ -35,14 +35,20 @@ struct Workspace: View {
             }
             .ignoresSafeArea(.keyboard)
         }
-        .onChange(of: monitor.fleet.devices.map(\.key)) { _, keys in
-            if monitor.confirmed, let key = router.currentDestination?.deviceKey, !keys.contains(key) {
+        .onChange(of: monitor.confirmed ? Set(monitor.fleet.devices.map { $0.group ?? "" }) : nil,
+                  initial: true) { _, groups in
+            if let groups { router.retainGroups(groups) }
+        }
+        .onChange(of: monitor.confirmed ? monitor.fleet.devices.map(\.key) : nil, initial: true) { _, keys in
+            guard let keys else { return }
+            router.investigation.retainDevices(Set(keys))
+            if let key = router.currentDestination?.deviceKey, !keys.contains(key) {
                 router.revealMaster()
             }
         }
         .task(id: QueryTask(key: query, active: active, retry: state.overviewRetry)) {
             guard active else { return }
-            await state.overview.load(query, monitor: monitor, repeatEvery: window.pollSeconds) { hub, scope in
+            await state.overview.load(query, monitor: monitor, repeatEvery: window.pollSeconds, retry: state.overviewRetry) { hub, scope in
                 try await hub.overview(scope: scope, window: window.rawValue, pointBudget: budget)
             }
         }
@@ -108,7 +114,7 @@ struct Workspace: View {
                 router.sidebarItem = value
             }
         )
-        let groups = monitor.fleet.devices.compactMap(\.group).filter { !$0.isEmpty }
+        let groups = Dictionary(grouping: monitor.fleet.devices) { $0.group ?? "" }
         return List(selection: sidebarSelection) {
             Section {
                 ForEach(CollectionTab.allCases, id: \.self) { tab in
@@ -121,9 +127,14 @@ struct Workspace: View {
             }
             if !groups.isEmpty {
                 Section("Groups", isExpanded: $router.groupsExpanded) {
-                    ForEach(Set(groups).sorted(), id: \.self) { group in
-                        Label(group, systemImage: "folder")
-                            .tag(SidebarItem.directory(.group(group)))
+                    ForEach(groups.keys.sorted(), id: \.self) { group in
+                        let filter: DirectoryFilter = group.isEmpty ? .ungrouped : .group(group)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(filter.label, systemImage: group.isEmpty ? "tray" : "folder")
+                            GroupTally(devices: groups[group] ?? [], affected: monitor.attention.affected)
+                        }
+                        .tag(SidebarItem.directory(filter))
+                        .hoverEffect(.highlight)
                     }
                 }
             }
@@ -170,6 +181,16 @@ struct Workspace: View {
                     }
                     .readablePanel(DesignMetrics.wideMaxWidth)
                     .navigationTitle("Trends")
+                } else if tab == .devices, let group = router.compareGroup {
+                    let groups = router.groups(in: monitor.fleet, preferences: monitor.preferences,
+                                               affected: monitor.attention.affected)
+                    if let selection = groups.first(where: { $0.id == group }) {
+                        List { FleetTrendView(deviceKeys: selection.devices.map(\.key)) }
+                            .readablePanel(DesignMetrics.wideMaxWidth)
+                            .navigationTitle(group.isEmpty ? String(localized: "Ungrouped") : group)
+                    } else {
+                        ContentUnavailableView("No matching devices", systemImage: "magnifyingglass")
+                    }
                 } else {
                     ContentUnavailableView("Select a device", systemImage: "desktopcomputer",
                                            description: Text("Choose a device or a reading to inspect it here."))

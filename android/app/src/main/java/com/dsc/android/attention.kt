@@ -2,6 +2,16 @@ package com.dsc.android
 
 import java.time.Instant
 
+/** Keep previous success timestamps for stale readings, never count those as fresh checks. */
+data class AttentionCoverage(
+  val running: Boolean = false,
+  val checked: Set<String> = emptySet(),
+  val failed: Set<String> = emptySet(),
+  val lastSuccess: Map<String, String> = emptyMap()
+) {
+  fun complete(onlineIds: Collection<String>) = onlineIds.all { it in checked && it !in failed }
+}
+
 /**
  * 「需要关注」规则（纯函数，单测覆盖）。
  *
@@ -15,7 +25,10 @@ import java.time.Instant
 enum class AttentionSeverity(val rank: Int, val label: String) {
   Critical(0, "严重"),
   Warning(1, "警告"),
-  Offline(2, "离线")
+  Offline(2, "离线"),
+  Unknown(3, "状态未知");
+
+  val isAlert: Boolean get() = this == Critical || this == Warning
 }
 
 data class AttentionItem(
@@ -37,6 +50,7 @@ object AttentionThresholds {
   const val MEMORY_CRITICAL = 97.0
   const val DISK_WARNING = 85.0
   const val DISK_CRITICAL = 95.0
+  const val GPU_CORE_WARNING = 90.0
   const val GPU_MEMORY_WARNING = 95.0
   const val SWAP_WARNING = 80.0
   const val POOL_WARNING = 85.0
@@ -72,7 +86,11 @@ fun summaryAttention(device: DeviceSummaryDto, nowMillis: Long = System.currentT
     add(AttentionItem(device.deviceId, host, severity, block, "${device.deviceId}:$key", title, detail))
 
   if (device.status != "online") {
-    item(AttentionSeverity.Offline, null, "offline", "设备离线", lastSeenDetail(device.lastSeenAt, nowMillis))
+    if (device.status == "offline") {
+      item(AttentionSeverity.Offline, null, "offline", "设备离线", lastSeenDetail(device.lastSeenAt, nowMillis))
+    } else {
+      item(AttentionSeverity.Unknown, null, "unknown", "状态未知", lastSeenDetail(device.lastSeenAt, nowMillis))
+    }
     return@buildList
   }
   val seen = device.lastSeenAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -88,7 +106,10 @@ fun summaryAttention(device: DeviceSummaryDto, nowMillis: Long = System.currentT
   tiered(device.diskUsagePercent, AttentionThresholds.DISK_WARNING, AttentionThresholds.DISK_CRITICAL)?.let {
     item(it, DeviceBlockKey.Disk, "disk", "硬盘占用 ${pct(device.diskUsagePercent!!)}", "可用空间不足，高于 ${pct(if (it == AttentionSeverity.Critical) AttentionThresholds.DISK_CRITICAL else AttentionThresholds.DISK_WARNING)}")
   }
-  device.gpuMemoryUsagePercent?.takeIf { it >= AttentionThresholds.GPU_MEMORY_WARNING }?.let {
+  device.gpuUsagePercent?.takeIf { it in AttentionThresholds.GPU_CORE_WARNING..100.0 }?.let {
+    item(AttentionSeverity.Warning, DeviceBlockKey.Gpu, "gpu-core", "GPU 核心占用 ${pct(it)}", "核心负载较高")
+  }
+  device.gpuMemoryUsagePercent?.takeIf { it in AttentionThresholds.GPU_MEMORY_WARNING..100.0 }?.let {
     item(AttentionSeverity.Warning, DeviceBlockKey.Gpu, "gpu-memory", "GPU 内存占用 ${pct(it)}", "接近显存上限")
   }
 }
@@ -184,6 +205,7 @@ private fun sensorLimits(role: String, highC: Double?, criticalC: Double?): Pair
 
 private fun lastSeenDetail(lastSeenAt: String?, nowMillis: Long): String {
   val seen = lastSeenAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return "没有上报记录"
+  if (seen > nowMillis) return "上报时间晚于本机时间，请检查时钟"
   return "最后上报于 ${relativeAge(nowMillis - seen)}"
 }
 
@@ -209,7 +231,7 @@ fun collectAttention(
   devices.forEach { device ->
     summaryAttention(device, nowMillis).forEach { byKey.putIfAbsent(it.key, it) }
     if (device.status == "online") {
-      metricsByDevice[device.deviceId]?.let { metrics ->
+      metricsByDevice[device.deviceId]?.takeIf { it.device.deviceId == device.deviceId }?.let { metrics ->
         metricsAttention(metrics).forEach { byKey.putIfAbsent(it.key, it) }
       }
     }
