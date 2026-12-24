@@ -27,8 +27,10 @@ struct DashboardSnapshot: Sendable {
     }
 
     let cards: [Card]
+    let response: MetricsResponse
 
     init(response: MetricsResponse, budget: Int) {
+        self.response = response
         let range = response.rangeStart...response.rangeEnd
         let bucket = HistoryWindow(wire: response.window)?.bucketSeconds
         let latest = response.latest

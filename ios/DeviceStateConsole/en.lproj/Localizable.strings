@@ -248,3 +248,15 @@
 "Affected devices" = "Affected devices";
 "Issues" = "Issues";
 "%lld devices · %lld issues" = "%lld devices · %lld issues";
+"Checked at %@" = "Checked at %@";
+"Last checked %@" = "Last checked %@";
+"Checked %@" = "Checked %@";
+"0 online alerts · %lld offline" = "0 online alerts · %lld offline";
+"1 device" = "1 device";
+"1 alert" = "1 alert";
+"%lld alerts" = "%lld alerts";
+"Just now" = "Just now";
+"Time anomaly" = "Time anomaly";
+"Record %@" = "Recorded %@";
+"No record time" = "No record time";
+"No processes" = "No processes";

@@ -162,7 +162,7 @@ final class MonitoringTests: XCTestCase {
             """.utf8)
             let sample = try HubJSON.decode(LiveSnapshot.self, from: data)
             return buffer.accept(sample, for: DeviceKey("x"), topic: .docker, session: session,
-                                 started: clock.addingTimeInterval(-elapsed), now: clock)
+                                 started: clock.addingTimeInterval(-elapsed), now: clock, interval: 2)
         }
         XCTAssertTrue(try append(1, 10))
         XCTAssertFalse(try append(1, 111))
@@ -177,5 +177,19 @@ final class MonitoringTests: XCTestCase {
         XCTAssertTrue(try append(7, 80, session: "b", engine: "new"))
         XCTAssertTrue(buffer.rates.isEmpty)
         XCTAssertTrue(buffer.expired(at: now.addingTimeInterval(13), interval: 1))
+        buffer.suspend()
+        XCTAssertEqual(buffer.last?.requestId, "7")
+        XCTAssertTrue(buffer.expired(at: now.addingTimeInterval(8), interval: 1))
+        XCTAssertTrue(try append(8, 90, session: "b", engine: "new"))
+        XCTAssertTrue(buffer.rates.isEmpty)
+        XCTAssertFalse(buffer.suspended)
+        XCTAssertTrue(try append(9, 100, session: "b", engine: "new"))
+        XCTAssertEqual(buffer.rates["one"]?.rx, 10)
+        let trace = buffer.traceID
+        XCTAssertTrue(try append(15, 160, session: "b", engine: "new", elapsed: 6))
+        XCTAssertTrue(buffer.rates.isEmpty)
+        XCTAssertNotEqual(buffer.traceID, trace)
+        XCTAssertTrue(try append(16, 170, session: "b", engine: "new"))
+        XCTAssertEqual(buffer.rates["one"]?.rx, 10)
     }
 }

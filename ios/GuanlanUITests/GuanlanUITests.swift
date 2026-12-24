@@ -16,6 +16,12 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(app.buttons["login.connect"].waitForExistence(timeout: 5))
     }
 
+    // A field's accessibility frame can include its caption. Aim at the
+    // editable line, including on a cold simulator during keyboard startup.
+    @MainActor private func focus(_ field: XCUIElement) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.63)).tap()
+    }
+
     // Only call on empty forms or synthetic loopback views. Never attach credentials.
     @MainActor private func capture(_ name: String) {
         let photo = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -33,11 +39,11 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         settleSessionCheck(app)
         capture("login")
-        address.tap()
+        focus(address)
         address.typeText("http://example.invalid:0")
         let key = app.secureTextFields["login.key"]
         XCTAssertTrue(key.waitForExistence(timeout: 5))
-        key.tap()
+        focus(key)
         let error = app.descendants(matching: .any).matching(identifier: "login.address.error").firstMatch
         XCTAssertTrue(error.waitForExistence(timeout: 5))
         let visibility = app.buttons["login.key.visibility"]
@@ -58,7 +64,7 @@ final class GuanlanUITests: XCTestCase {
         let address = app.textFields["login.address"]
         XCTAssertTrue(address.waitForExistence(timeout: 2))
         XCTAssertTrue(address.isHittable && address.isEnabled)
-        address.tap()
+        focus(address)
         address.typeText("example.invalid")
         settleSessionCheck(app)
         XCTAssertTrue((address.value as? String)?.contains("example.invalid") == true)
@@ -99,29 +105,90 @@ final class GuanlanUITests: XCTestCase {
             return element
         }
 
+        @MainActor func reveal(_ id: String, in list: String, towardTop: Bool = false) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            let pane = find(list)
+            for _ in 0..<18 {
+                if element.exists, !element.frame.isEmpty, element.frame.intersects(pane.frame),
+                   element.isHittable { return element }
+                if list != "device.detail" {
+                    if towardTop { pane.swipeDown(velocity: .slow) }
+                    else { pane.swipeUp(velocity: .slow) }
+                    continue
+                }
+                // Stay outside the interactive chart scrubbing area.
+                let lower = pane.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.83))
+                let upper = pane.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.24))
+                (towardTop ? upper : lower).press(forDuration: 0.05, thenDragTo: towardTop ? lower : upper,
+                                                 withVelocity: .fast, thenHoldForDuration: 0.08)
+            }
+            XCTFail("Could not reveal \(id) in \(list)")
+            return element
+        }
+
         let address = app.textFields["login.address"]
         XCTAssertTrue(address.waitForExistence(timeout: 25))
-        address.tap()
+        focus(address)
         address.typeText(fixture.baseURL)
         settleSessionCheck(app)
         let key = app.secureTextFields["login.key"]
         XCTAssertTrue(key.waitForExistence(timeout: 10))
-        key.tap()
-        key.typeText(fixture.accessKey + "\n")
+        focus(key)
+        key.typeText(fixture.accessKey)
+        let connect = app.buttons["login.connect"]
+        XCTAssertTrue(connect.isEnabled)
+        connect.tap()
 
-        let summary = find("fleet.attention", timeout: 30)
-        _ = find("overview.range")
+        _ = find("fleet.attention", timeout: 30)
+        let wide = app.windows.firstMatch.frame.width >= 740 && app.windows.firstMatch.frame.height >= 480
         capture("overview")
-        summary.tap()
-        let cpu = find("issue.\(fixture.deviceID).cpu")
+        let trends = wide ? "fleet.trends" : "collection.fleet"
+        let overviewRange = reveal("overview.range", in: trends)
+        XCTAssertTrue(overviewRange.isHittable)
+        if wide {
+            reveal("issue.sleep-0.offline", in: "collection.fleet", towardTop: true).tap()
+            _ = find("device.summary")
+            find("overview.returnToTrends").tap()
+            _ = reveal("overview.range", in: trends)
+        }
+        reveal("fleet.attention", in: "collection.fleet", towardTop: true).tap()
+        let counts = find("attention.counts")
+        if !wide { XCTAssertLessThan(counts.frame.height, 120, "The KPI strip should fit on one row") }
+        XCTAssertTrue(counts.label.contains("Critical") && counts.label.contains("Warning"))
+        XCTAssertTrue(counts.label.contains("3 devices"))
         capture("attention")
+        let attention = "collection.attention"
+        _ = reveal("issue.\(fixture.deviceID).cpu", in: attention)
+        _ = reveal("issue.\(fixture.deviceID).memory", in: attention)
+        for index in 0...2 {
+            let deviceID = "sleep-\(index)"
+            let row = reveal("device." + deviceID, in: attention)
+            XCTAssertEqual(app.buttons.matching(identifier: "device." + deviceID).count, 1)
+            XCTAssertTrue(row.label.contains("Station \(index)"))
+            XCTAssertTrue(row.label.contains("Linux"))
+            XCTAssertFalse(app.buttons["issue.\(deviceID).offline"].exists)
+        }
+        capture("offline-rows")
+        app.buttons["device.sleep-2"].tap()
+        let header = find("device.summary")
+        let spoken = header.label + " " + (header.value as? String ?? "")
+        XCTAssertEqual(spoken.components(separatedBy: "Offline").count, 2)
+        XCTAssertEqual(spoken.components(separatedBy: "No record time").count, 2)
+        if !wide { XCTAssertFalse(app.tabBars.buttons["Settings"].isHittable) }
+        capture("offline-detail")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        _ = find("device.summary")
+        app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
+        if !wide { XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 10)) }
+        let cpu = reveal("issue.\(fixture.deviceID).cpu", in: attention, towardTop: true)
         cpu.tap()
         _ = find("history.range")
+        if !wide { XCTAssertFalse(app.tabBars.buttons["Settings"].isHittable) }
         _ = find("history.metric")
         let device = XCUIDevice.shared
         let previous = device.orientation
         defer { if previous.isLandscape { device.orientation = previous } }
-        let wide = app.windows.firstMatch.frame.width >= 740 && app.windows.firstMatch.frame.height >= 480
         if wide {
             find("history.chooseRange").tap()
             find("history.choose.5m").tap()
@@ -139,19 +206,40 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertEqual(find("history.range").value as? String, range)
 
         app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
-        find("device.\(fixture.deviceID)").tap()
-        let traffic = find("device.traffic")
+        reveal("device.\(fixture.deviceID)", in: attention, towardTop: true).tap()
+        _ = find("dashboard.kpi.cpu", timeout: 25)
+        let live = find("dashboard.live")
         capture("device")
-        traffic.tap()
+        live.tap()
+        _ = find("device.live.metrics")
+        _ = find("device.live.docker")
+        find("device.live.processes").tap()
+        let pause = find("live.pause")
+        _ = find("live.process.empty")
+        pause.tap()
+        XCTAssertEqual(pause.label, "Resume")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertEqual(find("live.pause").label, "Resume")
+        _ = find("live.process.empty")
+        if !wide { XCTAssertFalse(app.tabBars.buttons["Settings"].isHittable) }
+        capture("live")
+        pause.tap()
+        XCTAssertEqual(pause.label, "Pause")
+        app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
+        reveal("device.\(fixture.deviceID)", in: attention, towardTop: true).tap()
+        _ = find("dashboard.kpi.cpu")
+        reveal("device.traffic", in: "device.detail").tap()
         _ = find("traffic.mode")
         _ = find("traffic.received")
+        if !wide { XCTAssertFalse(app.tabBars.buttons["Settings"].isHittable) }
         capture("traffic")
 
         // A KPI scrolls the traffic entry out of the lazy list. Test the calendar first
         // and reopen the device through the same deep link that a widget would use.
         if wide {
             app.open(try XCTUnwrap(URL(string: "guanlan://attention")))
-            find("device.\(fixture.deviceID)").tap()
+            reveal("device.\(fixture.deviceID)", in: attention, towardTop: true).tap()
             let kpi = find("dashboard.kpi.cpu", timeout: 25)
             capture("dashboard")
             kpi.tap()

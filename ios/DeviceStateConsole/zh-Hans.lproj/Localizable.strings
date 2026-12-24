@@ -248,3 +248,15 @@
 "Affected devices" = "受影响设备";
 "Issues" = "告警条数";
 "%lld devices · %lld issues" = "受影响 %lld 台 · %lld 条问题";
+"Checked at %@" = "核对于 %@";
+"Last checked %@" = "上次核对 %@";
+"Checked %@" = "细查 %@";
+"0 online alerts · %lld offline" = "0 条在线告警 · %lld 台离线";
+"1 device" = "1 台设备";
+"1 alert" = "1 条告警";
+"%lld alerts" = "%lld 条告警";
+"Just now" = "刚刚";
+"Time anomaly" = "时间异常";
+"Record %@" = "记录 %@";
+"No record time" = "暂无记录时间";
+"No processes" = "没有进程";

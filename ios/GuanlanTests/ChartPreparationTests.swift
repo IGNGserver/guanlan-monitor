@@ -52,7 +52,7 @@ final class ChartPreparationTests: XCTestCase {
         let session = UUID()
         func request(_ revision: UUID) -> ChartRequest {
             .init(session: session, device: DeviceKey("same"), revision: revision, window: .hour,
-                  metric: "CPU", sources: ["all:"], budget: 32)
+                  resource: .cpu, metric: "CPU", sources: ["all:"], budget: 32)
         }
         XCTAssertNotEqual(request(UUID()), request(UUID()))
     }
@@ -194,6 +194,24 @@ final class ChartPreparationTests: XCTestCase {
         state.retainDevices([other])
         XCTAssertNil(state.history[route])
         XCTAssertNil(state.dashboard(for: key).sources[.cpu])
+    }
+
+    func testChartRetentionIgnoresOnlyRevision() {
+        let session = UUID()
+        func query(_ scope: UUID, device: String = "a", resource: Resource = .cpu,
+                   window: HistoryWindow = .hour, metric: String = "Usage",
+                   source: String = "all:", budget: Int = 120) -> ChartRequest {
+            ChartRequest(session: scope, device: DeviceKey(device), revision: UUID(), window: window,
+                         resource: resource, metric: metric, sources: [source], budget: budget)
+        }
+        let first = query(session)
+        XCTAssertNotEqual(first, query(session))
+        XCTAssertTrue(first.sameQuery(as: query(session)))
+        for other in [query(UUID()), query(session, device: "b"), query(session, resource: .memory),
+                      query(session, window: .day), query(session, metric: "Frequency"),
+                      query(session, source: "core"), query(session, budget: 240)] {
+            XCTAssertFalse(first.sameQuery(as: other))
+        }
     }
 
     @MainActor

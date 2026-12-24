@@ -17,6 +17,7 @@ struct DirectoryMenu: View {
                 }
         } else {
             Menu { controls } label: { icon }
+                .accessibilityIdentifier("directory.filters")
         }
     }
 
@@ -41,12 +42,13 @@ struct DirectoryMenu: View {
             Text("Compact").tag(false)
             Text("Trend cards").tag(true)
         }
-        Picker("Status", selection: $router.status) {
+        Picker("Status", selection: Binding(get: { router.status }, set: { router.chooseStatus($0) })) {
             Text("Any Status").tag(nil as WidgetStatus?)
             ForEach(WidgetStatus.allCases, id: \.self) { state in
                 Text(state.label).tag(Optional(state))
             }
         }
+        .accessibilityIdentifier("directory.status")
         Picker("Resource", selection: $router.resource) {
             Text("Any Reading").tag(nil as Resource?)
             ForEach(Resource.monitored, id: \.self) { resource in
@@ -130,7 +132,11 @@ struct DeviceButton: View {
         Button {
             router.show(.device(device.key))
         } label: {
-            DeviceCard(device: device, showReading: showReading, pinned: pinned)
+            if showReading { DeviceCard(device: device, pinned: pinned) }
+            else {
+                FleetDeviceLabel(device: device, pinned: pinned,
+                                 checked: device.state == .online ? monitor.detailReadings[device.key]?.date : nil)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("device.\(device.deviceId)")
@@ -238,7 +244,7 @@ struct GroupTally: View {
                 .foregroundStyle(BrandColors.online)
                 .accessibilityLabel("\(online) online of \(devices.count)")
             if offline != 0 {
-                Label(offline.formatted(), systemImage: "bolt.slash")
+                Label(offline.formatted(), systemImage: WidgetStatus.offline.symbol)
                     .foregroundStyle(BrandColors.offline)
                     .accessibilityLabel("\(offline) offline")
             }

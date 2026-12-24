@@ -19,6 +19,84 @@ private actor Probe {
 }
 
 final class ReadCoordinatorTests: XCTestCase {
+    @MainActor func testManualRefreshJoinsOneAttemptAndWakesAnIdlePage() async throws {
+        let cycle = ReadCycle()
+        let gate = AsyncStream<Void>.makeStream()
+        var calls = 0
+        var completions = 0
+        let loop = Task {
+            await cycle.run(first: .now) {
+                calls += 1
+                for await _ in gate.stream { break }
+                return .now.advanced(by: .seconds(300))
+            }
+        }
+        defer { loop.cancel(); gate.continuation.finish() }
+        let first = Task { await cycle.refresh(); completions += 1 }
+        let second = Task { await cycle.refresh(); completions += 1 }
+        let limit = ContinuousClock.now.advanced(by: .seconds(3))
+        while (calls < 1 || cycle.waitingRefreshes < 2) && ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertEqual(cycle.waitingRefreshes, 2)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(completions, 0)
+        gate.continuation.yield()
+        while completions < 2 && ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertEqual(completions, 2)
+        XCTAssertEqual(calls, 1)
+        let third = Task { await cycle.refresh(); completions += 1 }
+        while (calls < 2 || cycle.waitingRefreshes < 1) && ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(completions, 2)
+        loop.cancel()
+        await loop.value
+        _ = await (first.value, second.value, third.value)
+        XCTAssertEqual(completions, 3)
+    }
+
+    @MainActor
+    func testCancellingOnePullDoesNotReleaseAnotherWaiter() async {
+        let cycle = ReadCycle()
+        let gate = AsyncStream<Void>.makeStream()
+        var attempts = 0
+        let loop = Task {
+            await cycle.run(first: nil) {
+                attempts += 1
+                for await _ in gate.stream { break }
+                return nil
+            }
+        }
+        defer { loop.cancel(); gate.continuation.finish() }
+        let cancelled = Task { await cycle.refresh() }
+        let waiting = Task { await cycle.refresh() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (attempts == 0 || cycle.waitingRefreshes != 2) && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertEqual(cycle.waitingRefreshes, 2)
+        cancelled.cancel()
+        await cancelled.value
+        XCTAssertEqual(cycle.waitingRefreshes, 1)
+        gate.continuation.yield()
+        await waiting.value
+        XCTAssertEqual(cycle.waitingRefreshes, 0)
+        XCTAssertEqual(attempts, 1)
+        cycle.finish()
+        await loop.value
+    }
+
+    func testRateLimitSurvivesReattachmentButIsScoped() async throws {
+        let reads = ReadCoordinator(), scope = UUID()
+        let key = ReadKey.overview(.hour, 120)
+        do {
+            let _: Int = try await reads.read(scope: scope, key: key) { throw HubError.rateLimited(seconds: 60) }
+            XCTFail("Expected the server cooldown")
+        } catch HubError.rateLimited {}
+        do {
+            let _: Int = try await reads.read(scope: scope, key: key) { XCTFail("Retried during cooldown"); return 0 }
+            XCTFail("Cooldown lost")
+        } catch HubError.rateLimited {}
+        let other = try await reads.read(scope: UUID(), key: key) { 1 }
+        XCTAssertEqual(other, 1)
+    }
+
     func testConcurrentWindowsShareAReadAndCanLeaveIndependently() async throws {
         let reads = ReadCoordinator(), scope = UUID(), probe = Probe()
         let first = Task { try await reads.read(scope: scope, key: .inventory) { try await probe.load() } }

@@ -9,80 +9,88 @@ struct DeviceView: View {
     private var dashboard: DashboardState { router.investigation.dashboard(for: key) }
     private var page: ReadPage<MetricsResponse> { dashboard.page }
     @Environment(\.dynamicTypeSize) private var type
-    @State private var paneWidth: CGFloat = 0
-
-    private var columns: Int {
-        WorkspaceLayout.summaryColumns(width: paneWidth, accessibility: type.isAccessibilitySize)
-    }
+    @Environment(\.displayConfirmed) private var verified
+    @State private var pulling = false
 
     private var active: Bool {
         phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .device(key)
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            detail(proxy)
+        GeometryReader { pane in
+            ScrollViewReader { proxy in
+                detail(proxy, width: pane.size.width)
+            }
         }
+        .readablePanel(DesignMetrics.wideMaxWidth)
     }
 
-    private func detail(_ proxy: ScrollViewProxy) -> some View {
-        List {
+    private func detail(_ proxy: ScrollViewProxy, width: CGFloat) -> some View {
+        let window = dashboard.window
+        let target = monitor.metricsKey(key, window)
+        let scope = monitor.session?.id
+        let matching = page.matches(target, scope: scope)
+        let columns = WorkspaceLayout.summaryColumns(width: width, accessibility: type.isAccessibilitySize)
+        return List {
             if let device = monitor.fleet[key] {
-                Section {
-                    DeviceCard(device: device, showReading: false, pinned: monitor.preferences.isPinned(key))
-                        .accessibilityIdentifier("device.summary")
-                    if let date = device.lastSeenAt {
-                        ReadingRow(device.state == .offline ? tr("Hub record updated") : tr("Last report"),
-                                   date.formatted(date: .abbreviated, time: .standard))
-                    }
-                    if let issue = monitor.attention.byDevice[key]?.leading {
-                        Label(issue.label, systemImage: issue.symbol)
-                    }
-                }
+                DeviceSummaryHeader(device: device)
                 Picker("Device", selection: Binding(
                     get: { router.investigation.panels[key] ?? .overview },
-                    set: { panel in
-                        if panel == .live { router.push(.live(key)) }
-                        else { router.investigation.panels[key] = panel }
-                    }
+                    set: { router.investigation.panels[key] = $0 }
                 )) {
-                    Text("Overview").tag(DevicePanel.overview)
+                    Text(tr("Device overview")).tag(DevicePanel.overview)
                     Text("Hardware").tag(DevicePanel.hardware)
-                    Text("Live").tag(DevicePanel.live)
                 }
                 .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
                 .accessibilityIdentifier("device.panel")
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
                 if router.investigation.panels[key] == .hardware {
-                    ReadStatus(failure: page.failure, waiting: page.value == nil) { dashboard.retry += 1 }
-                    if let report = page.value, DeviceKey(report.device.deviceId) == key {
+                    let report = page.metrics(for: key, window: dashboard.window, monitor: monitor)
+                    if matching, let failure = page.failure {
+                        ReadStatus(page: page, failure: failure, retained: report != nil) { dashboard.retry += 1 }
+                    }
+                    if let report {
                         host(report)
                         ForEach([Resource.cpu, .gpu, .memory, .disk, .storage, .network, .temperature, .fan, .system], id: \.self) { resource in
                             HardwareDetails(response: report, resource: resource)
                         }
+                    } else if !matching || page.failure == nil {
+                        Section(tr("Host")) {
+                            ReadingRow(tr("Platform"), device.systemName ?? "—")
+                            ReadingRow("CPU", "—")
+                            ReadingRow(tr("Agent"), device.agentVersion ?? "—")
+                            LoadingRow(title: tr("Loading readings"), busy: matching && page.loading && !pulling)
+                        }
                     }
                 } else {
-                    NavigationLink(value: Destination.traffic(key)) {
-                        Label(tr("Traffic calendar"), systemImage: "calendar")
-                    }
-                    .accessibilityIdentifier("device.traffic")
-                    HStack {
-                        liveLink(.processes, title: tr("Processes"), symbol: "list.bullet.rectangle")
-                        Divider()
-                        liveLink(.docker, title: "Docker", symbol: "shippingbox")
-                    }
-                    .buttonStyle(.borderless)
-                    DeviceDashboardContent(key: key, state: dashboard, paneWidth: paneWidth, proxy: proxy)
-                    historyLinks(device)
+                    DeviceDashboardContent(key: key, state: dashboard, paneWidth: width, proxy: proxy, pulling: pulling)
+                    historyLinks(device, columns: columns)
                 }
             } else {
                 ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
-        .readablePanel(DesignMetrics.wideMaxWidth)
-        .navigationTitle(monitor.fleet[key]?.displayName ?? tr("Device"))
+        .accessibilityIdentifier("device.detail")
+        .navigationTitle(monitor.fleet[key].map { monitor.fleet.name(of: $0) } ?? tr("Device"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if !verified {
+                        Text(tr("Waiting for Hub validation"))
+                    } else if monitor.fleet[key]?.state != .online {
+                        Text(tr("Live inspection requires an online device."))
+                    } else {
+                        liveLink(.metrics, title: tr("Live metrics"), symbol: "waveform.path.ecg")
+                        liveLink(.processes, title: tr("Processes"), symbol: "list.bullet.rectangle")
+                        liveLink(.docker, title: tr("Containers"), symbol: "shippingbox")
+                    }
+                } label: {
+                    Label(tr("Live inspection"), systemImage: "waveform.path.ecg")
+                }
+                .accessibilityIdentifier("dashboard.live")
+            }
             ToolbarItem(placement: .primaryAction) {
                 let pinned = monitor.preferences.isPinned(key)
                 Button {
@@ -96,8 +104,14 @@ struct DeviceView: View {
             }
         }
         .refreshable {
+            guard active, !pulling else { return }
+            pulling = true
+            defer { pulling = false }
             await monitor.refresh()
-            dashboard.retry += 1
+            guard active, !Task.isCancelled, monitor.session?.id == scope, monitor.confirmed,
+                  monitor.fleet[key] != nil, !monitor.accessDenied else { return }
+            guard dashboard.window == window else { return }
+            await page.refresh(monitor.metricsKey(key, window), scope: scope)
         }
         .readMetrics(page, monitor: monitor, device: key, window: dashboard.window,
                      active: active && monitor.fleet[key] != nil, retry: dashboard.retry)
@@ -105,10 +119,11 @@ struct DeviceView: View {
 
     private func liveLink(_ topic: LiveTopic, title: String, symbol: String) -> some View {
         Button {
+            guard monitor.confirmed, monitor.fleet[key]?.state == .online else { return }
             var settings = router.investigation.live[key] ?? LivePreferences()
             if settings.topic != topic {
                 settings.cursor = nil
-                settings.interval = 2
+                settings.interval = topic == .metrics ? 1 : 2
             }
             settings.topic = topic
             router.investigation.live[key] = settings
@@ -120,47 +135,60 @@ struct DeviceView: View {
         .accessibilityIdentifier("device.live." + topic.rawValue)
     }
 
-    private func historyLinks(_ device: DeviceSummary) -> some View {
-        Section {
+    private func historyLinks(_ device: DeviceSummary, columns: Int) -> some View {
+        let routes = Resource.allCases.flatMap { resource -> [Destination] in
+            let history = Destination.history(key, resource)
+            return resource == .network ? [history, .traffic(key)] : [history]
+        }
+        return Section {
             if columns == 2 {
-                let resources = Array(Resource.allCases)
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                    ForEach(Array(stride(from: 0, to: resources.count, by: 2)), id: \.self) { index in
+                    ForEach(Array(stride(from: 0, to: routes.count, by: 2)), id: \.self) { index in
                         GridRow {
-                            historyLink(resources[index], device: device)
-                            if index + 1 < resources.count {
-                                historyLink(resources[index + 1], device: device)
+                            historyLink(routes[index], device: device, tiled: true)
+                            if index + 1 < routes.count {
+                                historyLink(routes[index + 1], device: device, tiled: true)
                             }
                         }
                     }
                 }
-                .buttonStyle(.borderless)
             } else {
-                ForEach(Resource.allCases, id: \.self) { resource in
-                    historyLink(resource, device: device)
+                ForEach(routes, id: \.self) { route in
+                    historyLink(route, device: device, tiled: false)
                 }
             }
         } header: { Text(tr("Reported history")) }
-          footer: {
-            if !device.hasRecentReport(at: .now) {
-                Text(tr("Readings reflect the last report and may be out of date."))
-            }
-        }
     }
 
-    private func historyLink(_ resource: Resource, device: DeviceSummary) -> some View {
-        NavigationLink(value: Destination.history(key, resource)) {
-            LabeledContent {
-                if device.state == .online, let reading = device.percentage(resource) {
-                    Text(ReadingUnit.percent.format(reading)).monospacedDigit()
-                }
-            } label: { Label(resource.title, systemImage: resource.symbol) }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, columns == 2 ? 12 : 0)
-            .background(columns == 2 ? BrandColors.group : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DesignMetrics.insetRadius))
+    private func historyLink(_ route: Destination, device: DeviceSummary, tiled: Bool) -> some View {
+        let resource: Resource?
+        if case .history(_, let item) = route { resource = item } else { resource = nil }
+        let label = LabeledContent {
+            if let resource, verified, device.state == .online, device.hasRecentReport(at: .now),
+               let reading = device.percentage(resource) {
+                Text(ReadingUnit.percent.format(reading)).monospacedDigit()
+            }
+        } label: {
+            Label(resource?.title ?? tr("Traffic calendar"), systemImage: resource?.symbol ?? "calendar")
         }
-        .accessibilityIdentifier("history." + resource.rawValue)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .padding(.horizontal, tiled ? 12 : 0)
+        .background(tiled ? BrandColors.group : Color.clear,
+                    in: RoundedRectangle(cornerRadius: DesignMetrics.insetRadius))
+        .contentShape(Rectangle())
+        let identifier = resource.map { "history." + $0.rawValue } ?? "device.traffic"
+        return Group {
+            if tiled {
+                // Multiple NavigationLinks in one List row share its activation
+                // target. Each grid tile must push only its own route.
+                Button { router.push(route) } label: { label }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier(identifier)
+            } else {
+                NavigationLink(value: route) { label }
+                    .accessibilityIdentifier(identifier)
+            }
+        }
     }
 
     @ViewBuilder private func host(_ report: MetricsResponse) -> some View {
@@ -338,5 +366,30 @@ struct HardwareDetails: View {
         case .derived, .stale: detail = unit.format(value) + " · " + quality.title
         }
         return ReadingRow(tr(label), detail)
+    }
+}
+
+private struct DeviceSummaryHeader: View {
+    let device: DeviceSummary
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label([device.state.label, device.systemName].compactMap { $0 }.joined(separator: " · "),
+                  systemImage: device.state.symbol)
+                .font(.headline)
+                .foregroundStyle(device.state.color)
+            ReadingRow(device.state == .online ? tr("Last report") : tr("Hub record"),
+                       RecordTime.absolute(device.lastSeenAt, now: .now))
+                .font(.subheadline).foregroundStyle(.secondary)
+            if device.state == .online, let issue = monitor.attention.byDevice[device.key]?.leading {
+                Label(issue.label, systemImage: issue.symbol)
+                    .foregroundStyle(issue.severity == .critical ? BrandColors.critical : BrandColors.warning)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("device.summary")
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }

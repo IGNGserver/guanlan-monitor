@@ -203,6 +203,13 @@ private fun sensorLimits(role: String, highC: Double?, criticalC: Double?): Pair
   return warn to crit
 }
 
+/** Compact device rows describe the Hub record, not the duration of an outage. */
+internal fun recordAgeLabel(lastSeenAt: String?, nowMillis: Long): String {
+  val seen = lastSeenAt?.let(::parseTimestampMillis) ?: return "暂无记录时间"
+  if (seen > nowMillis) return "时间异常"
+  return "记录 " + relativeAge(nowMillis - seen)
+}
+
 private fun lastSeenDetail(lastSeenAt: String?, nowMillis: Long): String {
   val seen = lastSeenAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return "没有上报记录"
   if (seen > nowMillis) return "上报时间晚于本机时间，请检查时钟"

@@ -14,7 +14,11 @@ const marker = resolve(completion);
 if (existsSync(fixture) || existsSync(marker)) throw Error("Refusing to overwrite test inputs or markers");
 const sandbox = mkdtempSync(join(dirname(marker), "hub-"));
 const deviceID = "iOS-Bridge";
-const accessKey = randomBytes(18).toString("hex");
+// Keep the disposable input on one software keyboard layout. Switching
+// repeatedly between digits and letters can drop keystrokes on a cold iPad.
+const accessKey = Array.from(randomBytes(18), byte =>
+  String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))
+).join("");
 let ownsFixture = false;
 process.once("exit", () => {
   if (ownsFixture && existsSync(fixture)) unlinkSync(fixture);
@@ -36,21 +40,60 @@ process.env = {
   DSC_RELEASE_API_URL: "http://127.0.0.1:1/disabled"
 };
 
-const expected = new Set(["login", "session", "list", "logout"]);
+const expected = new Set(["login", "session", "list", "metrics", "traffic", "logout"]);
 if (suite === "unit") {
-  for (const step of ["conditional", "metrics", "traffic", "unauthorized"]) expected.add(step);
+  for (const step of ["conditional", "unauthorized"]) expected.add(step);
 }
 let hub;
 const initialization = channel("fastify.initialization");
 const observe = ({ fastify }) => {
   hub = fastify;
   hub.log.level = "silent";
+  if (suite === "ui") {
+    // Ingestion timestamps alone cannot make a freshly received agent offline.
+    // Append stable directory-only records to the UI fixture, including a
+    // missing timestamp. Conditional responses reuse this exact same list.
+    let offline;
+    let sequence = 0;
+    const live = "/api/devices/" + deviceID + "/live";
+    hub.addHook("onSend", async (request, reply, payload) => {
+      // Only the UI suite substitutes the absent agent. Let the Hub perform
+      // authentication, and never turn a general network/permission failure into success.
+      if (request.url === live && reply.statusCode === 200) {
+        return JSON.stringify({ state: "ready", sessionId: "fixture", capabilities: ["processes"] });
+      }
+      if (request.url === live + "/processes" && reply.statusCode === 503 &&
+          typeof payload === "string" && JSON.parse(payload).error === "device_not_connected") {
+        const receivedAt = new Date().toISOString();
+        reply.code(200);
+        return JSON.stringify({
+          deviceId: deviceID, topic: "processes", sessionId: "fixture", requestId: String(++sequence), receivedAt,
+          data: { observedAt: receivedAt, cpuScale: "host", memoryKind: "rss", totalCount: 0, truncated: false, items: [] }
+        });
+      }
+      if (request.url === "/api/instances" && reply.statusCode === 200 && typeof payload === "string") {
+        // Start ages on first use, even when the simulator took minutes to boot.
+        const now = Date.now();
+        offline ??= [now - 10_000, now - 2 * 86_400_000, null].map((time, index) => ({
+          deviceId: "sleep-" + index, hostname: "Station " + index, os: "linux", status: "offline",
+          lastSeenAt: time === null ? null : new Date(time).toISOString()
+        }));
+        return JSON.stringify([...JSON.parse(payload), ...offline]);
+      }
+      return payload;
+    });
+  }
   // Simulator cold boots can outlast the 5m history window. Unit tests use a single
   // fresh point for conditional reads. The UI suite also exercises a gap and a trend.
+  let lastSeed = 0;
   hub.addHook("onRequest", async (request) => {
-    if (request.url !== "/api/auth/login") return;
     const now = Date.now();
-    for (let index = suite === "ui" ? 69 : 0; index >= 0; index--) {
+    const login = request.url === "/api/auth/login";
+    // Keep the online fixture inside the five-minute window on slow simulators.
+    const refresh = suite === "ui" && request.url === "/api/instances" && lastSeed && now - lastSeed >= 60_000;
+    if (!login && !refresh) return;
+    lastSeed = now;
+    for (let index = login && suite === "ui" ? 69 : 0; index >= 0; index--) {
       if ((index >= 9 && index <= 12) || (index >= 52 && index <= 56)) continue;
       const age = index <= 25 ? index * 10_000 : (index - 20) * 60_000;
       const payload = createHubContractPayload({ deviceId: deviceID, timestamp: now - age });
@@ -60,6 +103,7 @@ const observe = ({ fastify }) => {
       }
       payload.cpuUsagePercent = index === 0 ? 99 : Math.round(50 + 28 * Math.sin(index / 3));
       payload.memory.usedBytes += Math.round(Math.cos(index / 4) * 1024 ** 3);
+      if (suite === "ui" && index === 0) payload.memory.usedBytes = Math.floor(payload.memory.totalBytes * 0.92);
       const result = await hub.inject({
         method: "POST",
         url: "/api/agent/ingest",

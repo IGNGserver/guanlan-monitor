@@ -20,6 +20,17 @@ import org.junit.Test
 
 class DeviceGroupModelsTest {
   @Test
+  fun recordAgeDoesNotInventAReportOrAnOutageDuration() {
+    val now = java.time.Instant.parse("2026-01-03T00:00:00Z").toEpochMilli()
+    assertEquals("暂无记录时间", recordAgeLabel(null, now))
+    assertEquals("暂无记录时间", recordAgeLabel("bad", now))
+    assertEquals("时间异常", recordAgeLabel("2026-01-03T00:00:01Z", now))
+    assertEquals("记录 刚刚", recordAgeLabel("2026-01-03T00:00:00Z", now))
+    assertEquals("记录 2 天前", recordAgeLabel("2026-01-01T08:00:00+08:00", now))
+    assertEquals("状态未知", com.dsc.android.ui.screens.connectionLabel("unknown"))
+  }
+
+  @Test
   fun platformLabelsDoNotTreatDarwinAsWindows() {
     assertEquals("macOS", com.dsc.android.ui.screens.osLabel("Darwin"))
     assertEquals("Windows", com.dsc.android.ui.screens.osLabel("win32"))

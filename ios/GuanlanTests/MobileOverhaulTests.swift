@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import DeviceStateConsole
 
@@ -41,6 +42,57 @@ final class MobileOverhaulTests: XCTestCase {
         XCTAssertEqual(legacy.critical + legacy.warning, legacy.affected)
         XCTAssertLessThanOrEqual(legacy.offline, legacy.critical)
         XCTAssertEqual(legacy.affected, 2)
+    }
+
+    func testScopedCountsSeparateAlertsOfflineDevicesAndUnknowns() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func device(_ id: String, _ group: String, _ status: String, cpu: Double? = nil) -> DeviceSummary {
+            DeviceSummary(deviceId: id, hostname: "Lab", os: "linux", status: status, lastSeenAt: now,
+                          cpuUsagePercent: cpu, memoryUsagePercent: 92, group: group)
+        }
+        let devices = [device("a", "A", "online", cpu: 99), device("b", "B", "online", cpu: 20),
+                       device("c", "A", "offline"), device("d", "B", "offline"), device("e", "B", "offline"),
+                       device("f", "B", "unknown")]
+        let fleet = FleetHealth(devices)
+        let attention = AppAttention(fleet, now: now)
+        let readings = [devices[0].key: AttentionReading(date: now.addingTimeInterval(-180), issues: []),
+                        devices[1].key: AttentionReading(date: now, issues: [])]
+        func summary(_ group: String?) -> AttentionSummary {
+            AttentionSummary(fleet: fleet, attention: attention, group: group, details: readings,
+                             failures: [devices[1].key], now: now)
+        }
+        let all = summary(nil), a = summary("A"), b = summary("B")
+        XCTAssertEqual([all.critical, all.warning, all.offline, all.unknown], [1, 2, 3, 1])
+        XCTAssertEqual([a.critical, a.warning, a.offline, a.checked], [1, 1, 1, 1])
+        XCTAssertEqual([b.critical, b.warning, b.offline, b.checked], [0, 1, 2, 0])
+        XCTAssertTrue(a.complete)
+        XCTAssertFalse(a.failed)
+        XCTAssertTrue(b.failed)
+        XCTAssertFalse(b.complete)
+        XCTAssertEqual(attention.count, all.critical + all.warning)
+        XCTAssertEqual(attention.affected.count, 2)
+        XCTAssertEqual(Set(a.queue.compactMap { $0.device.systemName }), ["Linux"])
+        XCTAssertEqual(Set(devices.map { fleet.name(of: $0) }).count, devices.count)
+    }
+
+    func testRecordTimesAndFreshnessUseIndependentBoundaries() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(RecordTime(nil, now: now), .missing)
+        XCTAssertEqual(RecordTime(now.addingTimeInterval(30), now: now), .recent)
+        XCTAssertEqual(RecordTime(now.addingTimeInterval(31), now: now), .future)
+        for age in [180, 181, 299, 300] {
+            let date = now.addingTimeInterval(-Double(age))
+            let sample = DeviceSummary(deviceId: "sample", hostname: "Sample", status: "online", lastSeenAt: date)
+            XCTAssertEqual(sample.hasRecentReport(at: now), age < 300)
+            XCTAssertEqual(AppAttention(FleetHealth([sample]), now: now).count, age > 180 ? 1 : 0)
+            XCTAssertEqual(AttentionReading(date: date, issues: []).isFresh(at: now), age <= 180)
+        }
+    }
+
+    @MainActor func testOfflineSymbolAndFallback() {
+        XCTAssertNotNil(UIImage(systemName: WidgetStatus.offline.symbol))
+        XCTAssertNotNil(UIImage(systemName: "minus.circle"))
+        XCTAssertEqual(WidgetStatus.offline.symbol, UIImage(systemName: "network.slash") == nil ? "minus.circle" : "network.slash")
     }
 
     func testStaleBoundaryAndInvalidLimits() {

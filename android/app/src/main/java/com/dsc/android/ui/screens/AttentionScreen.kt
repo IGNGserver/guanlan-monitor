@@ -42,6 +42,7 @@ import com.dsc.android.RemoteDataSource
 import com.dsc.android.ui.oneui.OneUiNotice
 import com.dsc.android.ui.oneui.OneUiNoticeTone
 import com.dsc.android.collectAttention
+import com.dsc.android.recordAgeLabel
 import com.dsc.android.ui.oneui.OneUiEmptyState
 import com.dsc.android.ui.oneui.OneUiFilterChip
 import com.dsc.android.ui.oneui.OneUiGroup
@@ -84,7 +85,7 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
   val devices = remember(state.devices) {
     state.devices.sortedWith(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })
   }
-  val deviceGroupsById = remember(devices) { devices.associate { it.deviceId to it.normalizedGroup() } }
+  val devicesById = remember(devices) { devices.associateBy { it.deviceId } }
   val allGroupSections = remember(devices) { buildDeviceGroupSections(devices, emptyMap()) }
   val hasNamedGroups = remember(allGroupSections) { allGroupSections.any { !it.isUngrouped } }
   var groupFilter by rememberSaveable { mutableStateOf(GROUP_FILTER_ALL) }
@@ -94,15 +95,9 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
     groupFilter
   }
   val allItems = remember(state.devices, state.attentionMetrics, now / 30_000) { collectAttention(devices, state.attentionMetrics, now) }
-  val items = remember(allItems, activeGroupFilter, deviceGroupsById) {
-    if (activeGroupFilter == GROUP_FILTER_ALL) {
-      allItems
-    } else {
-      allItems.filter { item ->
-        val g = deviceGroupsById[item.deviceId]
-        if (activeGroupFilter == GROUP_KEY_UNGROUPED) g == null else g == activeGroupFilter
-      }
-    }
+  val items = remember(allItems, activeGroupFilter, devicesById) {
+    if (activeGroupFilter == GROUP_FILTER_ALL) allItems
+    else allItems.filter { devicesById[it.deviceId]?.matchesGroup(activeGroupFilter) == true }
   }
   val groups = remember(items) { items.groupBy { it.severity } }
   val scopeDevices = remember(devices, activeGroupFilter) { devices.filter { it.matchesGroup(activeGroupFilter) } }
@@ -123,6 +118,7 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
           scopeDevices.isEmpty() -> "暂无设备"
           !complete -> progress
           items.isEmpty() -> "没有需要处理的问题"
+          alerts.isEmpty() -> groups.entries.joinToString(" · ") { (severity, entries) -> "${entries.size} 台${severity.label}" }
           else -> "$affected 台设备 · ${alerts.size} 条告警 · ${relativeTimeLabel(state.attentionCheckedAt ?: state.cacheSavedAt, now)}"
         },
         collapse = collapse,
@@ -164,8 +160,7 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
             )
             allGroupSections.forEach { section ->
               val sectionIssues = allItems.count { item ->
-                val g = deviceGroupsById[item.deviceId]
-                if (section.isUngrouped) g == null else g == section.key
+                devicesById[item.deviceId]?.matchesGroup(section.key) == true
               }
               OneUiFilterChip(
                 label = "${section.name} ($sectionIssues)",
@@ -243,9 +238,14 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
                 } else {
                   OneUiGroup(modifier = Modifier.weight(1f)) {
                     val stale = issue.deviceId in onlineIds && (issue.deviceId !in coverage.checked || state.dataSource != RemoteDataSource.Live)
+                    val device = devicesById[issue.deviceId]
+                    val offline = issue.severity == AttentionSeverity.Offline
                     AttentionRow(
                       issue = issue,
-                      groupName = if (activeGroupFilter == GROUP_FILTER_ALL) deviceGroupsById[issue.deviceId] else null,
+                      groupName = device?.normalizedGroup()?.takeIf {
+                        activeGroupFilter == GROUP_FILTER_ALL || (offline && issue.hostname.isBlank())
+                      },
+                      record = if (offline) recordAgeLabel(device?.lastSeenAt, now) else null,
                       staleLabel = if (stale && issue.deviceId in state.attentionMetrics) {
                         "上次检查 ${relativeTimeLabel(coverage.lastSuccess[issue.deviceId] ?: state.cacheSavedAt, now)}"
                       } else null,
@@ -260,13 +260,10 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
 
         item(key = "coverage") {
           OneUiText(
-            text = buildString {
-              append("规则说明：占用率取最新上报值；温度优先用传感器自报阈值，缺省按 CPU 85/95 °C、显卡 83/90 °C、硬盘 55/65 °C 判定。")
-              if (onlineIds.isNotEmpty()) append("$progress。")
-            },
+            text = "占用率取最新值，温度优先用传感器阈值。默认警告/严重温度为 CPU 85/95、显卡 83/90、硬盘 55/65 °C。",
             role = OneUiTextRole.ChartLabel,
             color = colors.textTertiary,
-            maxLines = 6,
+            maxLines = Int.MAX_VALUE,
             modifier = Modifier.padding(horizontal = metrics.spaceXs)
           )
         }
@@ -301,20 +298,21 @@ private fun SeverityCounts(critical: Int, warning: Int, offline: Int) {
 }
 
 @Composable
-private fun AttentionRow(issue: AttentionItem, groupName: String? = null, staleLabel: String? = null, onClick: () -> Unit) {
+private fun AttentionRow(
+  issue: AttentionItem,
+  groupName: String?,
+  record: String?,
+  staleLabel: String?,
+  onClick: () -> Unit
+) {
   val colors = OneUiTheme.colors
   val metrics = OneUiTheme.metrics
   OneUiListItem(
-    title = issue.title,
-    subtitle = buildString {
-      append(issue.hostname)
-      if (!groupName.isNullOrBlank()) {
-        append(" · ")
-        append(groupName)
-      }
-      append(" · ")
-      append(issue.detail)
-      staleLabel?.let { append(" · $it") }
+    title = if (record != null) issue.hostname.ifBlank { "未命名设备" } else issue.title,
+    subtitle = if (record != null) {
+      listOfNotNull(groupName, record).joinToString(" · ")
+    } else {
+      listOfNotNull(issue.hostname, groupName, issue.detail, staleLabel).joinToString(" · ")
     },
     onClick = onClick,
     leading = {
@@ -351,6 +349,6 @@ private fun AttentionRow(issue: AttentionItem, groupName: String? = null, staleL
 private fun severityHint(severity: AttentionSeverity): String = when (severity) {
   AttentionSeverity.Critical -> "已越过临界值，建议立即处理"
   AttentionSeverity.Warning -> "接近上限或状态需注意"
-  AttentionSeverity.Offline -> "没有新的上报，恢复后自动消失"
+  AttentionSeverity.Offline -> "恢复上报后移除"
   AttentionSeverity.Unknown -> "中枢没有提供明确的在线状态"
 }

@@ -3,6 +3,30 @@ import XCTest
 
 final class WindowTests: XCTestCase {
     @MainActor
+    func testReturnToTrendsOnlyClosesTheActiveSplitRoot() {
+        let router = WindowRouter()
+        let device = Destination.device(DeviceKey("a"))
+        router.paths[.attention] = [device]
+        router.resize(to: .double)
+        router.show(device)
+        let revision = router.layoutRevision
+        router.returnToTrends(tab: .attention, revision: revision)
+        XCTAssertEqual(router.currentDestination, device)
+        router.returnToTrends(tab: .fleet, revision: revision)
+        XCTAssertNil(router.currentDestination)
+        XCTAssertEqual(router.paths[.attention], [device])
+        router.compare("Group")
+        router.show(device)
+        router.returnToTrends(tab: .devices, revision: revision)
+        XCTAssertNil(router.currentDestination)
+        XCTAssertEqual(router.compareGroup, "Group")
+        router.resize(to: .compact)
+        router.show(device)
+        router.returnToTrends(tab: .devices, revision: revision)
+        XCTAssertEqual(router.currentDestination, device)
+    }
+
+    @MainActor
     func testResizeRejectsStaleBindingsAndPreservesInvestigation() async {
         let router = WindowRouter()
         let key = DeviceKey("a")

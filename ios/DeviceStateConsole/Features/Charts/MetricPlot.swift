@@ -195,7 +195,9 @@ private struct ChartPointer: View {
         .contentShape(Rectangle())
         .onTapGesture(coordinateSpace: .local) { location in select(location.x) }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
+            // Give the enclosing List first chance to recognize vertical
+            // scrolling. A chart scrub only takes over after a horizontal drag.
+            DragGesture(minimumDistance: 24)
                 .updating($horizontal) { value, horizontal, _ in
                     if horizontal == nil { horizontal = abs(value.translation.width) > abs(value.translation.height) }
                 }

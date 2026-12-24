@@ -35,6 +35,7 @@ actor ReadCoordinator {
 
     private var jobs = [Request: Work]()
     private var pending = [Request]()
+    private var cooldowns = [Request: ContinuousClock.Instant]()
     private var running = 0
     private var limit = 2
 
@@ -47,6 +48,12 @@ actor ReadCoordinator {
         scope: UUID, key: ReadKey, _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let request = Request(scope: scope, key: key, resultType: ObjectIdentifier(T.self))
+        // Reattaching a view or pulling manually must not bypass Retry-After.
+        let now = ContinuousClock.now
+        cooldowns = cooldowns.filter { $0.value > now }
+        if let until = cooldowns[request] {
+            throw HubError.rateLimited(seconds: Int(now.duration(to: until).components.seconds) + 1)
+        }
         let waiter = UUID()
         let value: any Sendable = try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -74,6 +81,7 @@ actor ReadCoordinator {
             for waiter in work.waiters.values { waiter.resume(throwing: CancellationError()) }
         }
         pending.removeAll { $0.scope == scope }
+        cooldowns = cooldowns.filter { $0.key.scope != scope }
     }
 
     private func leave(_ request: Request, waiter: UUID) {
@@ -100,6 +108,10 @@ actor ReadCoordinator {
                 }
                 running -= 1
                 if jobs[request]?.id == id, let finished = jobs.removeValue(forKey: request) {
+                    if case .failure(let error) = result,
+                       case .rateLimited(let seconds) = error as? HubError {
+                        cooldowns[request] = .now.advanced(by: .seconds(max(1, seconds)))
+                    }
                     for consumer in finished.waiters.values { consumer.resume(with: result) }
                 }
                 drain()

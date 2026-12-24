@@ -3,16 +3,19 @@ import SwiftUI
 /// The live panel owns its own selection. Recompute only on a new observation,
 /// never as a result of inspecting the existing buffer.
 struct LiveMetricChart: View {
+    let device: DeviceKey
+    let traceID: UUID
     let history: [LiveMetrics]
     let thresholds: Threshold?
     @Binding var cursor: Date?
-    @Environment(WindowRouter.self) private var router
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(Monitor.self) private var monitor
     @State private var result: (input: Input, chart: ChartPresentation)?
 
     private struct Input: Hashable {
         let session: UUID?
-        let device: DeviceKey?
+        let device: DeviceKey
+        let traceID: UUID
         let first: Date?
         let last: Date?
         let value: Double?
@@ -20,18 +23,21 @@ struct LiveMetricChart: View {
     }
 
     var body: some View {
-        let request = Input(session: monitor.session?.id, device: router.currentDestination?.deviceKey,
+        let request = Input(session: monitor.session?.id, device: device, traceID: traceID,
                             first: history.first?.observedAt, last: history.last?.observedAt,
                             value: history.last?.cpuPercent, count: history.count)
         Group {
             if let result, result.input.session == request.session,
-               result.input.device == request.device, request.count > 0 {
+               result.input.device == request.device, result.input.traceID == traceID, request.count > 0 {
                 TraceChart(data: result.chart, thresholds: thresholds, cursor: $cursor)
             } else {
-                Label(tr("Waiting for a sample"), systemImage: "clock")
+                Color.clear.frame(height: LoadingPresentation.chartHeight(
+                    compact: false, accessibility: type.isAccessibilitySize
+                )).accessibilityHidden(true)
             }
         }
         .task(id: request) {
+            guard !history.isEmpty else { result = nil; return }
             let values = history
             let prepared = await Task.detached(priority: .userInitiated) {
                 let points = values.compactMap { sample -> SamplePoint? in

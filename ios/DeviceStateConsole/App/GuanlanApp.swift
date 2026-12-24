@@ -127,7 +127,6 @@ private struct WindowRoot: View {
         }
         .environment(router)
         .task { await monitor.bootstrapIfNeeded() }
-        .overlay { PrivacyCover() }
         .onAppear { router.restoreArea(restoredTab) }
         .onChange(of: router.restoredArea) { _, area in restoredTab = area }
         .onChange(of: monitor.session?.id) { old, new in
@@ -168,19 +167,6 @@ private struct WindowRoot: View {
     private func acceptReminder() {
         if phase == .active, let id = monitor.reminderRequest, monitor.consumeReminder(id) {
             pending = .attention
-        }
-    }
-}
-
-private struct PrivacyCover: View {
-    @Environment(\.scenePhase) private var phase
-
-    var body: some View {
-        if phase == .background {
-            ZStack {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                Label("Guanlan", systemImage: "lock.fill").font(.headline)
-            }
         }
     }
 }
