@@ -221,6 +221,7 @@
 "All" = "全部";
 "Hide comparison" = "收起比较";
 "Compare devices" = "比较设备";
+"%lld offline" = "%lld 台离线";
 "%lld online of %lld" = "%lld 台在线，共 %lld 台";
 "Checked %lld of %lld online devices" = "已检查 %lld / %lld 台在线设备";
 "Some readings could not be refreshed" = "部分数据未能更新";

@@ -221,6 +221,7 @@
 "All" = "All";
 "Hide comparison" = "Hide comparison";
 "Compare devices" = "Compare devices";
+"%lld offline" = "%lld offline";
 "%lld online of %lld" = "%lld online of %lld";
 "Checked %lld of %lld online devices" = "Checked %lld of %lld online devices";
 "Some readings could not be refreshed" = "Some readings could not be refreshed";

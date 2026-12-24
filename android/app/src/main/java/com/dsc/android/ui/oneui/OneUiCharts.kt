@@ -543,7 +543,7 @@ private fun ChartReadout(
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       OneUiText(
-        text = if (live) "最新 · $timeLabel" else "$timeLabel · 最新",
+        text = if (live) "最新 · $timeLabel" else "$timeLabel · 回到最新",
         role = OneUiTextRole.ChartLabel,
         color = if (live) colors.textTertiary else colors.accentSoftContent,
         weight = if (live) null else FontWeight.SemiBold,

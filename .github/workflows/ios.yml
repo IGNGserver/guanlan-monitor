@@ -40,13 +40,10 @@ jobs:
           persist-credentials: false
       - name: Validate SDK and toolchain
         run: bash ios/scripts/select-xcode.sh
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-        with:
-          version: 10.33.0
+      # verify-version uses Node built-ins. An archive never creates a pnpm store.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-          cache: pnpm
       - name: Prepare versioned resources and verify target boundaries
         run: |
           python3 ios/scripts/prepare.py
@@ -66,7 +63,7 @@ jobs:
   simulators:
     # The Intel device SDK host cannot execute iOS 27 simulator runtimes.
     name: iPhone and iPad loopback tests
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -104,4 +101,13 @@ jobs:
           pnpm --filter @dsc/server... install --frozen-lockfile
           pnpm --filter @dsc/server... build
       - name: Test against disposable Hubs on iPhone and iPad
+        env:
+          GUANLAN_SURFACE_PROOFS: ${{ runner.temp }}/guanlan-surfaces
         run: bash ios/scripts/test.sh
+      - name: Save synthetic empty field comparisons
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guanlan-empty-form-comparisons
+          path: ${{ runner.temp }}/guanlan-surfaces/*/*.png
+          retention-days: 3
+          if-no-files-found: error

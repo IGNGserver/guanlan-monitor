@@ -68,6 +68,9 @@ if summary["skippedTests"] or summary["failedTests"] or not summary["passedTests
     raise SystemExit("Incomplete simulator checks")
 ' "$unit" "$ui"
   if (( result )); then exit "$result"; fi
+  if [[ -n "${GUANLAN_SURFACE_PROOFS:-}" ]]; then
+    python3 ios/scripts/export-surfaces.py "$output/Tests.xcresult" "$GUANLAN_SURFACE_PROOFS/$label"
+  fi
   test -s "$output/unit" && test -s "$output/ui" || { echo "Incomplete loopback coverage"; exit 1; }
   xcrun simctl shutdown "$udid"
 )

@@ -104,9 +104,13 @@ struct DirectorySections: View {
                             DeviceButton(device: device)
                         }
                     } label: {
-                        Text(group.id.isEmpty ? String(localized: "Ungrouped") : group.id)
-                        Spacer()
-                        GroupTally(devices: group.devices, affected: monitor.attention.affected)
+                        let name = Text(group.id.isEmpty ? String(localized: "Ungrouped") : group.id)
+                        let tally = GroupTally(devices: group.devices, affected: monitor.attention.affected)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { name; Spacer(minLength: 0); tally }
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 4) { name; tally }
+                        }
                     }
                 }
             }
@@ -216,18 +220,34 @@ struct GroupTally: View {
 
     var body: some View {
         let online = devices.lazy.filter { $0.state == .online }.count
+        let offline = devices.lazy.filter { $0.state == .offline }.count
         let issues = devices.lazy.filter { affected.contains($0.key) }.count
-        HStack(spacing: 8) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { counts(online: online, offline: offline, issues: issues) }
+            VStack(alignment: .leading, spacing: 4) { counts(online: online, offline: offline, issues: issues) }
+        }
+        // The sidebar can supply an icon-only label style. Counts must stay visible.
+        .labelStyle(.titleAndIcon)
+        .font(.caption.monospacedDigit())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func counts(online: Int, offline: Int, issues: Int) -> some View {
+        Group {
             Label("\(online)/\(devices.count)", systemImage: "checkmark.circle")
                 .foregroundStyle(BrandColors.online)
                 .accessibilityLabel("\(online) online of \(devices.count)")
+            if offline != 0 {
+                Label(offline.formatted(), systemImage: "bolt.slash")
+                    .foregroundStyle(BrandColors.offline)
+                    .accessibilityLabel("\(offline) offline")
+            }
             if issues != 0 {
                 Label(issues.formatted(), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(BrandColors.warning)
                     .accessibilityLabel("\(issues) need attention")
             }
         }
-        .font(.caption.monospacedDigit())
-        .accessibilityElement(children: .combine)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

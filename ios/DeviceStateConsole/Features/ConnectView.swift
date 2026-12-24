@@ -82,7 +82,7 @@ struct ConnectView: View {
         MonitorSurface(focused: focus != nil, inset: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 ConnectionField(title: "Hub address", symbol: "network", focused: focus == .address) {
-                    TextField("Hub address", text: $address, prompt: Text("https://hub.example.org").foregroundColor(Color("TextTertiary")))
+                    TextField("Hub address", text: $address, prompt: Text(verbatim: "https://hub.example.org").foregroundColor(Color("TextTertiary")))
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .focused($focus, equals: .address)

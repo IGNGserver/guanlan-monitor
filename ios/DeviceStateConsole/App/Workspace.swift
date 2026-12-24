@@ -73,15 +73,6 @@ struct Workspace: View {
                     }
                 }
                 .navigationSplitViewColumnWidth(min: 280, ideal: router.layout == .double ? 290 : 320, max: 360)
-                .toolbar {
-                    if router.columns != .all {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { router.toggleSidebar() } label: {
-                                Label("Toggle Sidebar", systemImage: "sidebar.left")
-                            }.accessibilityIdentifier("sidebar.toggle")
-                        }
-                    }
-                }
             } detail: {
                 if router.showingSettings {
                     SettingsView()

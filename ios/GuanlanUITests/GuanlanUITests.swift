@@ -133,6 +133,7 @@ final class GuanlanUITests: XCTestCase {
         capture("history")
         device.orientation = .landscapeLeft
         XCTAssertEqual(find("history.range").value as? String, range)
+        capture("history-landscape")
         device.orientation = .portrait
         _ = find("history.metric")
         XCTAssertEqual(find("history.range").value as? String, range)
@@ -155,15 +156,26 @@ final class GuanlanUITests: XCTestCase {
             capture("dashboard")
             kpi.tap()
             _ = find("dashboard.metric.cpu")
+            let primary = find("chart.plot")
+            primary.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+            let followers = app.buttons.matching(identifier: "chart.latest").allElementsBoundByIndex
+            XCTAssertFalse(followers.isEmpty)
+            XCTAssertTrue(followers.allSatisfy(\.isEnabled))
             capture("charts")
         }
 
         app.open(try XCTUnwrap(URL(string: "guanlan://fleet")))
         _ = find("fleet.attention")
-        let toggle = app.buttons["sidebar.toggle"]
-        if toggle.exists && toggle.isHittable { toggle.tap() }
         let settings = app.buttons["Settings"].firstMatch
+        if wide && !(settings.exists && settings.isHittable) {
+            let toggle = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS[c] 'sidebar' OR identifier CONTAINS[c] 'sidebar'"
+            )).firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+            toggle.tap()
+        }
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        if wide { capture("sidebar") }
         settings.tap()
         find("settings.logout").tap()
         // SwiftUI's confirmation dialog can expose the same action through

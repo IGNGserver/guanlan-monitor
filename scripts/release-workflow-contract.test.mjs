@@ -343,6 +343,17 @@ test("ci keeps stable job IDs wired to the unchanged gate profile", () => {
   assert.equal(legacyWindowsGui.includes("matrix."), false);
 });
 
+test("iOS archives verify versions without saving an unused pnpm cache", () => {
+  for (const file of ["ios", "release-test"]) {
+    const archive = jobBlock(read(".github/workflows/" + file + ".yml"), "ios");
+    assert.match(archive, /node scripts\/verify-version\.mjs/);
+    assert.doesNotMatch(archive, /cache: pnpm|pnpm\/action-setup/);
+  }
+  const tests = jobBlock(read(".github/workflows/ios.yml"), "simulators");
+  assert.match(tests, /pnpm --filter @dsc\/server\.\.\. install --frozen-lockfile/);
+  assert.match(tests, /cache: pnpm/);
+});
+
 test("route Apple workloads by measured load and isolate installation on disposable hosts", () => {
   const selector = read(".github/workflows/apple-runner.yml");
   assert.match(selector, /sysctl -n vm\.loadavg/);
@@ -353,7 +364,9 @@ test("route Apple workloads by measured load and isolate installation on disposa
   assert.match(mac, /macos-latest["']+\s+arch: arm64/);
   assert.match(stepBlock(mac, "Install and verify LaunchDaemon lifecycle on ephemeral runner"),
     /runner\.environment == 'github-hosted'/);
-  assert.match(jobBlock(mac, "lifecycle"), /runs-on: macos-26/);
+  assert.match(jobBlock(mac, "lifecycle"), /runs-on: macos-latest/);
+  assert.match(jobBlock(read(".github/workflows/ios.yml"), "simulators"), /runs-on: macos-latest/);
+  assert.match(selector, /labels='"macos-26"'/);
   for (const file of ["ios", "release-test", "macos-native"]) {
     assert.match(read(".github/workflows/" + file + ".yml"), /uses: \.\/.github\/workflows\/apple-runner\.yml/);
   }

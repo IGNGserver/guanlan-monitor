@@ -10,6 +10,7 @@ import com.dsc.android.ui.oneui.OneUiTheme
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
@@ -238,6 +239,17 @@ class ScreenRenderTest {
   }
 
   @Test
+  fun offlineDirectoryKeepsTheAgeOfTheLastSnapshot() = render("11b-offline-cache", interact = {
+    compose.onNodeWithContentDescription("离线缓存 15 分钟前", substring = true).assertExists()
+  }) {
+    DeviceListScreen(
+      state = baseState.copy(authenticated = false, dataSource = RemoteDataSource.Cache, cacheSavedAt = ago(900)),
+      actions = actions,
+      embedded = false
+    )
+  }
+
+  @Test
   fun partialCoverage() = render("12-partial-coverage") {
     AttentionScreen(state = baseState.copy(currentScreen = AppScreen.Attention, attentionCoverage = AttentionCoverage(
       checked = setOf("ws"), failed = setOf("nas"), lastSuccess = mapOf("ws" to ago(20))
@@ -248,6 +260,19 @@ class ScreenRenderTest {
   @Config(sdk = [34], qualifiers = "w400dp-h320dp-xhdpi")
   fun noHistoricalReadings() = render("13-empty-chart") {
     OneUiTrendChart(listOf(ChartSeriesModel("CPU", emptyList())), chartWindow(), { "—" }, "CPU")
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w400dp-h320dp-xhdpi")
+  fun singleSeriesKeepsGapsAndTheLatestZero() = render("13b-single-series", interact = {
+    compose.onNodeWithText("0%").assertExists()
+  }) {
+    val samples = wave(60, 60, 50.0, 25.0).filterIndexed { i, _ -> i !in 17..24 }
+    val mostRecent = samples.dropLast(1) + samples.last().copy(value = 0.0)
+    OneUiTrendChart(
+      listOf(ChartSeriesModel("CPU", mostRecent)), chartWindow(),
+      { value -> value?.let { "${it.toInt()}%" } ?: "—" }, "CPU", fixedMaxValue = 100.0
+    )
   }
 
   private fun chartWindow() = ChartWindow(MetricWindow.OneHour, now.toEpochMilli() - 3_600_000L, now.toEpochMilli())
@@ -266,6 +291,7 @@ class ScreenRenderTest {
       }
       compose.waitForIdle()
       org.junit.Assert.assertTrue(historical)
+      compose.onNodeWithText("回到最新", substring = true).assertExists()
     }) {
       OneUiTrendChart(series, chartWindow(), { value -> value?.let { "${it.toInt()}%" } ?: "—" }, "负载对比",
         fixedMaxValue = 100.0, onCursorChange = { _, _, live -> historical = !live })

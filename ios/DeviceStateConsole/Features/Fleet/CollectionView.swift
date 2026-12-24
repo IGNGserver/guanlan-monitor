@@ -23,7 +23,7 @@ struct CollectionView: View {
                 list
             }
         }
-        .navigationTitle(tab == .attention ? tab.label : String(localized: "Overview"))
+        .navigationTitle(tab == .attention || (split && tab == .devices) ? tab.label : String(localized: "Overview"))
         .toolbar {
             if tab == .devices { ToolbarItem { DirectoryMenu() } }
             ToolbarItem {

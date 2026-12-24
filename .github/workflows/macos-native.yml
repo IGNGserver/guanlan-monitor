@@ -152,7 +152,8 @@ jobs:
     name: Verify self-hosted x64 package on disposable macOS
     needs: [scope, macos_runner, native]
     if: ${{ needs.scope.outputs.mode == 'full' && contains(needs.macos_runner.outputs.runner, 'self-hosted') }}
-    runs-on: macos-26
+    # Exercise the downloaded x64 package on a disposable Apple Silicon host.
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
