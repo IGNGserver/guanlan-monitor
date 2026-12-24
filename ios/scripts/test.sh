@@ -5,6 +5,12 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d "$RUNNER_TEMP/guanlan-tests.XXXXXXXX")
 unit=ios/GuanlanTests/Loopback.json
 ui=ios/GuanlanUITests/Loopback.json
+chart=ios/GuanlanTests/ChartFixture.json
+fleet=ios/GuanlanTests/FleetFixture.json
+test ! -e "$chart" && test ! -e "$fleet" || { echo "Existing test fixture, refusing to overwrite"; exit 1; }
+trap 'rm -f "$chart" "$fleet"' EXIT
+cp tests/mobile-contracts/fleet.json "$fleet"
+cp tests/mobile-contracts/charts.json "$chart"
 
 run_tests() (
   set -euo pipefail
@@ -62,6 +68,9 @@ if summary["skippedTests"] or summary["failedTests"] or not summary["passedTests
     raise SystemExit("Incomplete simulator checks")
 ' "$unit" "$ui"
   if (( result )); then exit "$result"; fi
+  if [[ -n "${GUANLAN_SURFACE_PROOFS:-}" ]]; then
+    python3 ios/scripts/export-surfaces.py "$output/Tests.xcresult" "$GUANLAN_SURFACE_PROOFS/$label"
+  fi
   test -s "$output/unit" && test -s "$output/ui" || { echo "Incomplete loopback coverage"; exit 1; }
   xcrun simctl shutdown "$udid"
 )

@@ -55,9 +55,9 @@ test("macOS installer selection matches architecture and refuses missing/unknown
 });
 
 test("Windows installer selection requires an explicit x64/arm64 architecture and never guesses", () => {
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "x64"), "guanlan-windows-setup-v3.0.185-x64.exe");
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "amd64"), "guanlan-windows-setup-v3.0.185-x64.exe");
-  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm64"), "guanlan-windows-setup-v3.0.185-arm64.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "x64"), "guanlan-windows-setup-x64-v3.0.185.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "amd64"), "guanlan-windows-setup-x64-v3.0.185.exe");
+  assert.equal(assetNameFor("windows-gui", "3.0.185", "arm64"), "guanlan-windows-setup-arm64-v3.0.185.exe");
   // Legacy `/api/updates` callers may omit arch; refuse instead of guessing x64 or using the old un-suffixed name.
   assert.equal(assetNameFor("windows-gui", "3.0.185"), null);
   assert.equal(assetNameFor("windows-gui", "3.0.185", ""), null);

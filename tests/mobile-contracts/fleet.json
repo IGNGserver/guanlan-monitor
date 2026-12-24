@@ -1,0 +1,11 @@
+{
+  "now": 1000,
+  "devices": [
+    {"key":"lab-a","online":true,"seen":990,"cpu":95,"gpuCore":0,"vram":96},
+    {"key":"lab-b","online":false,"seen":100,"cpu":100,"gpuCore":99,"vram":null},
+    {"key":"lab-c","online":null,"seen":null,"cpu":null,"gpuCore":null,"vram":null},
+    {"key":"lab-d","online":true,"seen":819,"cpu":0,"gpuCore":0,"vram":0}
+  ],
+  "limits":{"cpu":90,"gpuCore":90,"vram":95},
+  "expected":{"issues":3,"affectedOnline":2,"offline":1,"unknown":1,"checked":2}
+}

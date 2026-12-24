@@ -1,0 +1,16 @@
+[
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"preview","releases":[{"version":"3.0.193","prerelease":false,"apk":true}],"expected":"3.0.193"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"prerelease","releases":[{"version":"3.0.193","prerelease":false,"apk":true}],"expected":"3.0.193"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"stable","releases":[{"version":"3.0.193","prerelease":false,"apk":true}],"expected":"3.0.193"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"stable","subscription":"stable","releases":[{"version":"3.0.194","prerelease":true,"apk":true}],"expected":null},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"stable","subscription":"preview","releases":[{"version":"3.0.193","prerelease":false,"apk":true},{"version":"3.0.194","prerelease":true,"apk":true}],"expected":"3.0.194"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"test","releases":[{"version":"3.0.194","prerelease":true,"apk":true},{"version":"3.0.195","prerelease":false,"apk":true}],"expected":"3.0.195"},
+  {"installed":"3.0.194","installedCode":3000194,"channel":"test","subscription":"stable","releases":[{"version":"3.0.193","prerelease":false,"apk":true}],"expected":null},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"stable","releases":[{"version":"3.0.192","prerelease":false,"apk":true}],"expected":null},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"preview","releases":[{"version":"3.0.195","prerelease":true,"apk":false},{"version":"3.0.193","prerelease":false,"apk":true}],"expected":"3.0.193"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"stable","releases":[{"version":"3.0.193-rc.1","prerelease":false,"apk":true}],"expected":null},
+  {"installed":"3.0.192","installedCode":3000194,"channel":"test","subscription":"stable","releases":[{"version":"3.0.194","prerelease":false,"apk":true}],"expected":null},
+  {"installed":"3.0.9999","installedCode":3009999,"channel":"test","subscription":"stable","releases":[{"version":"3.1.0","prerelease":false,"apk":true}],"expected":"3.1.0"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"stable","releases":[{"version":"3.0.10000","prerelease":false,"apk":true},{"version":"3.0.193","prerelease":false,"apk":true}],"expected":"3.0.193"},
+  {"installed":"3.0.192","installedCode":3000192,"channel":"test","subscription":"preview","releases":[{"version":"3.0.195","prerelease":false,"apk":true},{"version":"3.0.194","prerelease":true,"apk":true}],"expected":"3.0.195"}
+]

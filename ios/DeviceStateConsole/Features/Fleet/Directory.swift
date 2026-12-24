@@ -31,7 +31,9 @@ struct DirectoryMenu: View {
         Picker("Show", selection: Binding(get: { router.filter }, set: { router.setDirectory($0) })) {
             Text("All Devices").tag(DirectoryFilter.all)
             Text("Pinned").tag(DirectoryFilter.pinned)
-            ForEach(Set(monitor.fleet.devices.compactMap(\.group)).sorted(), id: \.self) { name in
+            Text("Attention").tag(DirectoryFilter.attention)
+            Text("Ungrouped").tag(DirectoryFilter.ungrouped)
+            ForEach(Set(monitor.fleet.devices.compactMap(\.group).filter { !$0.isEmpty }).sorted(), id: \.self) { name in
                 Text(name).tag(DirectoryFilter.group(name))
             }
         }
@@ -55,6 +57,8 @@ struct DirectoryMenu: View {
             Text("Hub Order").tag(DirectoryOrder.hub)
             Text("Name").tag(DirectoryOrder.name)
             Text("Attention").tag(DirectoryOrder.issues)
+            Text("CPU").tag(DirectoryOrder.cpu)
+            Text("Memory").tag(DirectoryOrder.memory)
         }
         Button("Clear Filters") { router.resetFilters() }
     }
@@ -64,50 +68,8 @@ struct DirectorySections: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
 
-    private struct DirectoryGroup: Identifiable {
-        let id: String
-        var devices: [DeviceSummary]
-    }
-
-    private var groups: [DirectoryGroup] {
-        let fleet = monitor.fleet
-        let query = router.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        var matches = fleet.devices.filter { device in
-            if let status = router.status, status != device.state { return false }
-            if let resource = router.resource, device.percentage(resource) == nil { return false }
-            if !query.isEmpty, ![device.displayName, device.deviceId, device.group ?? ""].contains(where: {
-                $0.localizedStandardContains(query)
-            }) { return false }
-            switch router.filter {
-            case .all: return true
-            case .pinned: return monitor.preferences.isPinned(device.key)
-            case .group(let name): return device.group == name
-            }
-        }
-        switch router.order {
-        case .hub: break
-        case .name:
-            matches.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        case .issues:
-            let ranking = Dictionary(uniqueKeysWithValues: fleet.concerns.enumerated().map { ($0.element.id, $0.offset) })
-            matches.sort { (ranking[$0.key] ?? .max) < (ranking[$1.key] ?? .max) }
-        }
-        var result = [DirectoryGroup]()
-        var indices = [String: Int]()
-        for device in matches {
-            let name = device.group ?? ""
-            if let index = indices[name] {
-                result[index].devices.append(device)
-            } else {
-                indices[name] = result.count
-                result.append(DirectoryGroup(id: name, devices: [device]))
-            }
-        }
-        if let index = indices[""] {
-            let ungrouped = result.remove(at: index)
-            result.append(ungrouped)
-        }
-        return result
+    private var groups: [WindowRouter.DirectoryGroup] {
+        router.groups(in: monitor.fleet, preferences: monitor.preferences, affected: monitor.attention.affected)
     }
 
     var body: some View {
@@ -128,13 +90,27 @@ struct DirectorySections: View {
                             else { router.collapsedGroups.insert(group.id) }
                         }
                     )) {
+                        Button {
+                            router.compare(group.id)
+                        } label: {
+                            Label(router.compareGroup == group.id ? "Hide comparison" : "Compare devices",
+                                  systemImage: "chart.xyaxis.line")
+                        }
+                        .accessibilityIdentifier("directory.compare")
+                        if !router.layout.split, router.compareGroup == group.id {
+                            FleetTrendView(deviceKeys: group.devices.map(\.key))
+                        }
                         ForEach(group.devices, id: \.key) { device in
                             DeviceButton(device: device)
                         }
                     } label: {
-                        Text(group.id.isEmpty ? String(localized: "Ungrouped") : group.id)
-                        Spacer()
-                        Text(group.devices.count.formatted()).foregroundStyle(.secondary)
+                        let name = Text(group.id.isEmpty ? String(localized: "Ungrouped") : group.id)
+                        let tally = GroupTally(devices: group.devices, affected: monitor.attention.affected)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { name; Spacer(minLength: 0); tally }
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 4) { name; tally }
+                        }
                     }
                 }
             }
@@ -156,6 +132,7 @@ struct DeviceButton: View {
         } label: {
             DeviceCard(device: device, showReading: showReading, pinned: pinned)
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("device.\(device.deviceId)")
         .tag(device.key)
         .id(device.key)
@@ -165,6 +142,7 @@ struct DeviceButton: View {
                     value: [device.key: proxy.frame(in: .named("directory-scroll")).minY])
             }
         }
+        .hoverEffect(.highlight)
         .contextMenu { pinButton }
         .swipeActions(edge: .leading) { pinButton }
         .accessibilityAction(named: Text(pinAction)) { togglePin() }
@@ -176,4 +154,100 @@ struct DeviceButton: View {
     }
 
     private func togglePin() { monitor.edit { $0.togglePin(device.key) } }
+}
+
+extension WindowRouter {
+    struct DirectoryGroup: Identifiable {
+        let id: String
+        var devices: [DeviceSummary]
+    }
+
+    func groups(in fleet: FleetHealth, preferences: Preferences, affected: Set<DeviceKey>) -> [DirectoryGroup] {
+        let query = self.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var matches = fleet.devices.filter { device in
+            if let status = self.status, status != device.state { return false }
+            if let resource = self.resource, device.percentage(resource) == nil { return false }
+            if !query.isEmpty, ![device.displayName, device.deviceId, device.group ?? "", device.os, device.platform ?? "", device.arch ?? ""].contains(where: {
+                $0.localizedStandardContains(query)
+            }) { return false }
+            switch self.filter {
+            case .all: return true
+            case .ungrouped: return (device.group ?? "").isEmpty
+            case .attention: return affected.contains(device.key)
+            case .pinned: return preferences.isPinned(device.key)
+            case .group(let name): return device.group == name
+            }
+        }
+        switch self.order {
+        case .hub: break
+        case .name:
+            matches.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        case .cpu, .memory:
+            let metric: Resource = self.order == .cpu ? .cpu : .memory
+            matches.sort { ($0.percentage(metric) ?? -1) > ($1.percentage(metric) ?? -1) }
+        case .issues:
+            let ranking = Dictionary(fleet.concerns.enumerated().map { ($0.element.id, $0.offset) },
+                                     uniquingKeysWith: { first, _ in first })
+            matches.sort { a, b in
+                let alerted = affected.contains(a.key)
+                if alerted != affected.contains(b.key) { return alerted }
+                return (ranking[a.key] ?? .max) < (ranking[b.key] ?? .max)
+            }
+        }
+        var result = [DirectoryGroup]()
+        var indices = [String: Int]()
+        for device in matches {
+            let name = device.group ?? ""
+            if let index = indices[name] {
+                result[index].devices.append(device)
+            } else {
+                indices[name] = result.count
+                result.append(DirectoryGroup(id: name, devices: [device]))
+            }
+        }
+        if let index = indices[""] {
+            let ungrouped = result.remove(at: index)
+            result.append(ungrouped)
+        }
+        return result
+    }
+
+}
+
+struct GroupTally: View {
+    let devices: [DeviceSummary]
+    let affected: Set<DeviceKey>
+
+    var body: some View {
+        let online = devices.lazy.filter { $0.state == .online }.count
+        let offline = devices.lazy.filter { $0.state == .offline }.count
+        let issues = devices.lazy.filter { affected.contains($0.key) }.count
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { counts(online: online, offline: offline, issues: issues) }
+            VStack(alignment: .leading, spacing: 4) { counts(online: online, offline: offline, issues: issues) }
+        }
+        // The sidebar can supply an icon-only label style. Counts must stay visible.
+        .labelStyle(.titleAndIcon)
+        .font(.caption.monospacedDigit())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func counts(online: Int, offline: Int, issues: Int) -> some View {
+        Group {
+            Label("\(online)/\(devices.count)", systemImage: "checkmark.circle")
+                .foregroundStyle(BrandColors.online)
+                .accessibilityLabel("\(online) online of \(devices.count)")
+            if offline != 0 {
+                Label(offline.formatted(), systemImage: "bolt.slash")
+                    .foregroundStyle(BrandColors.offline)
+                    .accessibilityLabel("\(offline) offline")
+            }
+            if issues != 0 {
+                Label(issues.formatted(), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(BrandColors.warning)
+                    .accessibilityLabel("\(issues) need attention")
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
 }

@@ -15,7 +15,7 @@ import androidx.compose.runtime.Immutable
 @Immutable
 data class GuanlanActions(
   val onSaveServerConfig: (String, String) -> Unit,
-  val onLogin: () -> Unit,
+  val onRetrySettings: () -> Unit,
   val onLogout: () -> Unit,
   val onSystemBack: () -> Unit,
   val onOpenDevice: (String, DeviceBlockKey?) -> Unit,
@@ -27,7 +27,6 @@ data class GuanlanActions(
   val onSetCollapsedGroups: (Set<String>) -> Unit = {},
   val onSetCompactDeviceList: (Boolean) -> Unit = {},
   val onSetGroupScopedSort: (Boolean) -> Unit = {},
-  val onDismissUpdateNotice: (String) -> Unit = {},
   val onClearFocusedBlock: () -> Unit,
   val onOpenTraffic: (String) -> Unit,
   val onOpenDeviceEditor: (String) -> Unit,
@@ -48,17 +47,12 @@ data class GuanlanActions(
   val onToggleInstanceMetric: (String, String) -> Unit,
   val onSaveMetricConfig: () -> Unit,
   val onRefresh: () -> Unit,
-  val onCheckUpdate: () -> Unit,
-  val onDownloadUpdate: () -> Unit,
-  val onLaunchUpdateInstaller: (String) -> Unit,
-  val onUpdateInstallerLaunched: () -> Unit,
   val onConsumeMessage: () -> Unit,
   val onStartLive: (String, LiveTopic) -> Unit = { _, _ -> },
   val onStopLive: () -> Unit = {},
   val onSetLivePaused: (Boolean) -> Unit = {},
   val onSetLiveInterval: (Int) -> Unit = {},
   val onResetLiveCredentials: () -> Unit = {},
-  val onSetUpdateChannel: (String) -> Unit = {},
   val onSetNetworkMode: (String) -> Unit = {},
   val onSetTwoPaneActive: (Boolean) -> Unit = {}
 )

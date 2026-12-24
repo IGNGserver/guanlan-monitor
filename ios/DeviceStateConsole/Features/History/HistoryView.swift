@@ -7,19 +7,20 @@ struct HistoryView: View {
     @Environment(WindowRouter.self) private var router
     @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
-    @State private var page = ReadPage<MetricsResponse>()
+    private var page: ReadPage<MetricsResponse> {
+        let dashboard = router.investigation.dashboard(for: key)
+        return dashboard.window == selection.window ? dashboard.page : router.investigation.historyPage
+    }
     @State private var retry = 0
-    @State private var traces: [Trace] = []
+    @State private var preparation = ChartPreparation<ChartRequest, ChartPresentation>()
 
     @State private var choosingRange = false
 
     private var destination: Destination { .history(key, resource) }
-    private var selection: HistorySelection {
-        get { router.investigation.history[destination] ?? HistorySelection() }
-        nonmutating set { router.investigation.history[destination] = newValue }
-    }
+    private var selection: HistorySelection { router.investigation.selection(for: destination) }
     private var active: Bool {
         phase == .active && visibleStack && !router.showingSettings && router.currentDestination == destination
+            && monitor.fleet[key] != nil
     }
 
     var body: some View {
@@ -35,18 +36,16 @@ struct HistoryView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Picker(tr("Time range"), selection: Binding(
+                ChartRangePicker(window: Binding(
                     get: { selection.window }, set: { selection.window = $0; selection.cursor = nil }
-                )) {
-                    ForEach(HistoryWindow.allCases, id: \.self) { range in
-                        Text(range.rawValue).tag(range)
-                    }
-                }
-                .accessibilityIdentifier("history.range")
-                .accessibilityValue(Text(verbatim: selection.window.rawValue))
+                ), advanced: true)
             }
-            ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
-            if let response = page.value, DeviceKey(response.device.deviceId) == key,
+            if monitor.fleet[key] == nil {
+                ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+            } else {
+                ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
+            }
+            if monitor.fleet[key] != nil, let response = page.value, DeviceKey(response.device.deviceId) == key,
                HistoryWindow(wire: response.window) == selection.window {
                 content(response)
             }
@@ -96,9 +95,11 @@ struct HistoryView: View {
             let sources = choice.selected(selection.sources)
             let threshold = choice.name == "Usage" && sources.first?.instance == nil
                 ? monitor.preferences.thresholds[resource] : nil
+            let request = ChartRequest(session: monitor.session?.id, device: key, revision: page.revisionNumber,
+                                       window: selection.window, metric: choice.id, sources: sources.map(\.id),
+                                       budget: monitor.constrained ? 120 : 240)
             Section {
                 Picker(tr("Metric"), selection: Binding(get: { choice.id }, set: { metric in
-                    traces = []
                     selection.metric = metric
                     selection.sources = []
                     selection.cursor = nil
@@ -109,8 +110,12 @@ struct HistoryView: View {
                 if sources.isEmpty {
                     Text(tr("This hardware is no longer available. Select another source."))
                 } else {
-                    TraceChart(traces: traces, unit: choice.unit, thresholds: threshold,
-                               cursor: Binding(get: { selection.cursor }, set: { selection.cursor = $0 }))
+                    if let prepared = preparation.ready, prepared.request.sameQuery(as: request) {
+                        TraceChart(data: prepared.data, thresholds: threshold,
+                                   cursor: Binding(get: { selection.cursor }, set: { selection.cursor = $0 }))
+                    } else {
+                        ProgressView(tr("Preparing chart"))
+                    }
                     ForEach(sources) { source in
                         ReadingRow(source.instance == nil ? tr(source.name) : source.name, source.condition.title)
                     }
@@ -126,15 +131,11 @@ struct HistoryView: View {
                 Text(cadence + " · " + response.rangeStart.formatted(date: .abbreviated, time: .shortened)
                      + " – " + response.rangeEnd.formatted(date: .abbreviated, time: .shortened))
             }
-            .task(id: TraceRequest(end: response.rangeEnd, window: response.window,
-                                   metric: choice.id, sources: sources.map(\.id))) {
-                let prepared = await Task.detached(priority: .userInitiated) {
-                    sources.map { source in
-                        Trace(id: source.id, name: source.instance == nil ? tr(source.name) : source.name,
-                              points: source.samples)
-                    }
-                }.value
-                if !Task.isCancelled { traces = prepared }
+            .task(id: request) {
+                guard request.session == monitor.session?.id, request.revision == page.revisionNumber else { return }
+                await preparation.load(request) {
+                    response.historyChart(choice: choice, sources: sources, budget: request.budget)
+                }
             }
             if choice.sources.count > 1 || !selection.sources.isEmpty {
                 Section {
@@ -144,7 +145,6 @@ struct HistoryView: View {
                             var next = sources.map(\.id)
                             if selected { next.removeAll { $0 == source.id } }
                             else { next.append(source.id) }
-                            traces = []
                             selection.sources = next
                             selection.cursor = nil
                         } label: {
@@ -172,107 +172,27 @@ struct HistoryView: View {
         }
     }
 
-    private struct TraceRequest: Hashable {
-        let end: Date
-        let window, metric: String
-        let sources: [String]
-    }
 }
 
-struct FleetTrendView: View {
-    @Environment(Monitor.self) private var monitor
-    @Environment(WindowRouter.self) private var router
-    private var page: ReadPage<OverviewMetricsResponse> { state.overview }
-    @State private var traces: [Trace] = []
+struct ChartRangePicker: View {
+    @Binding var window: HistoryWindow
+    var advanced = false
+    @Environment(\.dynamicTypeSize) private var type
+    private let main: [HistoryWindow] = [.fiveMinutes, .hour, .sixHours, .day, .week]
 
-    @State private var choosingDevices = false
-    private var state: Investigation { router.investigation }
     var body: some View {
-        @Bindable var state = self.state
-        Section {
-            if monitor.fleet.devices.count > 30 && !state.requestedLargeOverview {
-                Button(tr("Load comparison")) { state.requestedLargeOverview = true }
-            } else if !monitor.fleet.devices.isEmpty {
-                Picker(tr("Metric"), selection: $state.fleetMetric) {
-                    ForEach(FleetMetric.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
-                }
-                .onChange(of: state.fleetMetric) { _, _ in
-                    traces = []
-                    state.fleetCursor = nil
-                }
-                if let value = page.value, value.window == state.overviewWindow.rawValue {
-                    let devices = value.instances.filter { monitor.fleet[DeviceKey($0.deviceId)] != nil }
-                    let preferred = monitor.preferences.pins.map(\.key)
-                    let selected = selection(in: devices, preferred: preferred)
-                    TraceChart(traces: traces, unit: state.fleetMetric.unit, thresholds: nil, cursor: $state.fleetCursor)
-                        .task(id: ChartID(revision: page.revisionNumber, metric: state.fleetMetric, devices: selected)) {
-                            let metric = state.fleetMetric
-                            let fleet = monitor.fleet
-                            let prepared = await Task.detached(priority: .userInitiated) {
-                                selected.compactMap { key -> Trace? in
-                                    guard let row = devices.first(where: { DeviceKey($0.deviceId) == key }),
-                                          let device = fleet[key] else { return nil }
-                                    return Trace(id: Data(key.rawValue.utf8).base64EncodedString(),
-                                                 name: fleet.name(of: device), points: metric.samples(row))
-                                }
-                            }.value
-                            if !Task.isCancelled { traces = prepared }
-                        }
-                    if !router.layout.split {
-                        Menu(tr("Compare devices")) { deviceChoices(devices, selected: selected) }
-                    }
-                }
-            }
-        } header: { Text(state.overviewWindow.rawValue) }
-        .onChange(of: state.overviewWindow) { traces = [] }
-        .toolbar {
-            if router.layout.split, let value = page.value, value.window == state.overviewWindow.rawValue {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { choosingDevices = true } label: {
-                        Label(tr("Compare devices"), systemImage: "rectangle.on.rectangle")
-                    }
-                    .accessibilityIdentifier("overview.compare")
-                    .popover(isPresented: $choosingDevices) {
-                        let devices = value.instances.filter { monitor.fleet[DeviceKey($0.deviceId)] != nil }
-                        let selected = selection(in: devices, preferred: monitor.preferences.pins.map(\.key))
-                        List { deviceChoices(devices, selected: selected) }
-                            .frame(idealWidth: 340, idealHeight: 420)
-                            .presentationCompactAdaptation(.sheet)
+        Picker(tr("Time range"), selection: $window) {
+            ForEach(main, id: \.self) { item in Text(item.rawValue).tag(item) }
+            if advanced {
+                Section(tr("More ranges")) {
+                    ForEach(HistoryWindow.allCases.filter { !main.contains($0) }, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
                     }
                 }
             }
         }
+        .designChoicePicker(accessibilitySize: advanced || type.isAccessibilitySize)
+        .accessibilityIdentifier(advanced ? "history.range" : "dashboard.range")
+        .accessibilityValue(Text(verbatim: window.rawValue))
     }
-
-    @ViewBuilder private func deviceChoices(_ devices: [OverviewInstanceSeries], selected: [DeviceKey]) -> some View {
-        ForEach(devices, id: \.key) { row in
-            let included = selected.contains(row.key)
-            Button {
-                state.comparison = included ? selected.filter { $0 != row.key } : selected + [row.key]
-                state.fleetCursor = nil
-            } label: {
-                let name = monitor.fleet[row.key].map { monitor.fleet.name(of: $0) } ?? row.hostname
-                if included { Label(name, systemImage: "checkmark") } else { Text(name) }
-            }
-            .disabled(included ? selected.count == 1 : selected.count >= 3)
-        }
-    }
-
-    private func selection(in rows: [OverviewInstanceSeries], preferred: [DeviceKey]) -> [DeviceKey] {
-        let available = rows.map(\.key)
-        let requested = state.comparison.filter { available.contains($0) }
-        if !requested.isEmpty { return requested }
-        let pins = preferred.filter { available.contains($0) }
-        return Array((pins.isEmpty ? available : pins).prefix(2))
-    }
-
-    private struct ChartID: Hashable {
-        let revision: UUID
-        let metric: FleetMetric
-        let devices: [DeviceKey]
-    }
-}
-
-private extension OverviewInstanceSeries {
-    var key: DeviceKey { DeviceKey(deviceId) }
 }

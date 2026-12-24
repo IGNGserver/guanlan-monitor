@@ -5,10 +5,10 @@ permissions:
 
 on:
   pull_request:
-    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
+    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', '.github/workflows/apple-runner.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
   push:
     branches: [main]
-    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
+    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', '.github/workflows/apple-runner.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
   workflow_dispatch:
 
 concurrency:
@@ -42,29 +42,37 @@ jobs:
           node scripts/verify-version.mjs
           node scripts/check-release-notes-layout.mjs --require-current
 
-  native:
-    name: macOS ${{ matrix.arch }} native tests and unsigned package
+  macos_runner:
     needs: scope
     if: ${{ needs.scope.outputs.mode == 'full' }}
-    runs-on: ${{ matrix.runner }}
+    uses: ./.github/workflows/apple-runner.yml
+
+  native:
+    name: macOS ${{ matrix.arch }} native tests and unsigned package
+    needs: [scope, macos_runner]
+    if: ${{ needs.scope.outputs.mode == 'full' }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
+          - runner: ${{ needs.macos_runner.outputs.runner || '"macos-26"' }}
             arch: x64
             goarch: amd64
-          - runner: macos-15
+          - runner: '"macos-latest"'
             arch: arm64
             goarch: arm64
     env:
+      GOARCH: ${{ matrix.goarch }}
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       CGO_CFLAGS: '-mmacosx-version-min=13.0'
       CGO_LDFLAGS: '-mmacosx-version-min=13.0'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
           version: 10.33.0
@@ -78,6 +86,11 @@ jobs:
       - name: Native architecture and Go tests
         run: |
           set -euo pipefail
+          if [[ "$(uname -m)" == arm64 && "$GOARCH" == amd64 ]]; then
+            echo "CC=clang -arch x86_64" >> "$GITHUB_ENV"
+            export CC="clang -arch x86_64" CGO_ENABLED=1
+            echo "CGO_ENABLED=1" >> "$GITHUB_ENV"
+          fi
           test "$(go env GOARCH)" = '${{ matrix.goarch }}'
           go -C agents test ./...
           go -C agents vet ./...
@@ -121,6 +134,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/guanlan-playwright" --no-save playwright@1.55.0
           NODE_PATH="$RUNNER_TEMP/guanlan-playwright/node_modules" pnpm test:electron-visual "$RUNNER_TEMP/guanlan-macos-artifacts/visual"
       - name: Install and verify LaunchDaemon lifecycle on ephemeral runner
+        if: runner.environment == 'github-hosted'
         run: |
           set -euo pipefail
           package="$(find "$RUNNER_TEMP/guanlan-macos-artifacts" -name '*-UNSIGNED.pkg' -print -quit)"
@@ -134,12 +148,35 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  lifecycle:
+    name: Verify self-hosted x64 package on disposable macOS
+    needs: [scope, macos_runner, native]
+    if: ${{ needs.scope.outputs.mode == 'full' && contains(needs.macos_runner.outputs.runner, 'self-hosted') }}
+    # Exercise the downloaded x64 package on a disposable Apple Silicon host.
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-x64-UNSIGNED-validation
+          path: ${{ runner.temp }}/package
+      - name: Test the x64 LaunchDaemon on an ephemeral host only
+        run: |
+          package=$(find "$RUNNER_TEMP/package" -name '*-UNSIGNED.pkg' -print -quit)
+          bash deploy/verify-macos-package-lifecycle.sh "$package" "$RUNNER_TEMP/lifecycle"
+
   gate:
     name: Verify planned checks
     runs-on: ubuntu-latest
-    needs: [scope, native]
+    needs: [scope, native, macos_runner, lifecycle]
     if: ${{ always() }}
     steps:
+      - name: Require isolated lifecycle verification when routed to self-hosted
+        if: contains(needs.macos_runner.outputs.runner, 'self-hosted')
+        run: test "${{ needs.lifecycle.result }}" = success
       - name: Checkout gate verifier
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 

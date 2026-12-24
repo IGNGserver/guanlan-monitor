@@ -1,7 +1,8 @@
 package com.dsc.android
 
 import android.app.Application
-import androidx.core.content.FileProvider
+import com.dsc.android.update.UpdateController
+import com.dsc.android.update.UpdateCoordinator
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,21 +10,19 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import java.time.Instant
 import java.time.ZonedDateTime
-import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,8 +45,7 @@ class MainViewModel(
   private val updateSource: DeviceUpdateSource? = null,
   private val createApi: (String) -> Triple<DeviceStateApi, InMemoryCookieJar, OkHttpClient> = ApiFactory(application)::create
 ) : AndroidViewModel(application) {
-  private val deviceUpdates by lazy { updateSource ?: DeviceUpdates(application) }
-  private val apiFactory = ApiFactory(application)
+  val updates: UpdateController = UpdateCoordinator(application, viewModelScope, updateSource ?: DeviceUpdates(application))
   // 按设备缓存指标与流量：离线切换设备时，设备页/流量页仍能展示最近一次成功读到的数据（交）
   private val deviceMetricsCache = mutableMapOf<String, MetricsDto>()
   private val deviceTrafficCache = mutableMapOf<String, TrafficCalendarDto>()
@@ -60,8 +58,7 @@ class MainViewModel(
       AppState(
         collapsedGroups = prefs.collapsedGroups,
         compactDeviceList = prefs.compactDeviceList,
-        groupScopedSort = prefs.groupScopedSort,
-        dismissedUpdateVersion = prefs.dismissedUpdateVersion
+        groupScopedSort = prefs.groupScopedSort
       )
     }
   )
@@ -83,6 +80,13 @@ class MainViewModel(
   private var appInForeground = false
   private var twoPaneActive = false
   private var connectionGeneration = 0L
+  private fun newSessionScope() = CoroutineScope(
+    viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job])
+  )
+  // Includes jobs waiting for a mutex or permit. They must never pick up a later account's API.
+  private var sessionScope = newSessionScope()
+  private var settingsJob: Job? = null
+  private var saveJob: Job? = null
   private var remoteSession = RemoteSession()
   private var loginJob: Job? = null
   private var summaryJob: Job? = null
@@ -107,70 +111,102 @@ class MainViewModel(
   )
 
   init {
-    viewModelScope.launch {
+    observeSettings()
+  }
+
+  private fun observeSettings() {
+    if (settingsJob?.isActive == true) return
+    settingsJob = viewModelScope.launch {
+      val timeout = launch {
+        delay(8_000)
+        if (_state.value.loading) {
+          _state.update {
+            it.copy(loading = false, connectionFailure = ConnectionFailure("读取安全配置超时，请重试", storageUnavailable = true))
+          }
+          settingsJob?.cancel()
+          settingsJob = null
+        }
+      }
       settingsRepository.settings().catch {
-        _state.update { it.copy(loading = false, message = "无法读取安全连接配置，请重新打开应用后重试") }
-      }.collectLatest { config ->
+        timeout.cancel()
+        _state.update { state ->
+          state.copy(
+            loading = false, savingConfig = false,
+            connectionFailure = ConnectionFailure("无法读取安全连接配置，请重试", storageUnavailable = true)
+          )
+        }
+      }.collect { config ->
+        timeout.cancel()
         val previous = _state.value.serverConfig
-        val changed = previous.baseUrl != config.baseUrl || previous.accessKey != config.accessKey || previous.cacheIdentity != config.cacheIdentity
-        if (!changed && api != null) {
-          _state.update { it.copy(serverConfig = config, loading = false) }
+        val sameIdentity = previous.baseUrl == config.baseUrl && previous.accessKey == config.accessKey &&
+          previous.cacheIdentity == config.cacheIdentity
+        if (sameIdentity && !_state.value.loading) {
+          _state.update { it.copy(serverConfig = config, savingConfig = false) }
           if (previous.networkMode != config.networkMode) {
             cancelOptionalReads()
             optionalReads = Semaphore(readPolicy().concurrency)
             loadForCurrentScreen()
           }
-          return@collectLatest
+          return@collect
         }
-        ++connectionGeneration
-        stopRemoteActivity(clearCache = false)
-        cacheReadJob?.cancel()
-        deviceMetricsCache.clear(); deviceTrafficCache.clear()
-        remoteSession = RemoteSession(); liveAccepted = false
-        summaryDurationMs = 0.0; readFailures = 0; optionalFailures.clear()
-        clearScreenBackStack()
-        val preservedPrefs = uiPreferencesStore.read()
-        _state.value = AppState(
-          serverConfig = config,
-          loading = false,
-          currentScreen = if (config.baseUrl.isBlank()) AppScreen.Login else AppScreen.DeviceList,
-          collapsedGroups = preservedPrefs.collapsedGroups,
-          compactDeviceList = preservedPrefs.compactDeviceList,
-          groupScopedSort = preservedPrefs.groupScopedSort,
-          dismissedUpdateVersion = preservedPrefs.dismissedUpdateVersion
-        )
-        api = null; httpClient = null
-        if (previous.baseUrl.isNotBlank() && cacheScope(previous) != cacheScope(config)) {
-          remoteResult { remoteSnapshotCache.clear() }
-        }
+        val replacing = previous.baseUrl.isNotBlank() && !sameIdentity
+        resetSession(clearCache = replacing, keepWidgetDestination = !replacing)
+        if (replacing) clearWidgetData()
+        _state.value = disconnectedState(config)
         optionalReads = Semaphore(readPolicy().concurrency)
-        if (config.baseUrl.isNotBlank() && configureApiClient(config.baseUrl)) {
+        if (config.baseUrl.isNotBlank() && config.accessKey.isNotBlank() && configureApiClient(config.baseUrl)) {
           val generation = connectionGeneration
-          cacheReadJob = viewModelScope.launch {
+          cacheReadJob = sessionScope.launch {
             remoteSnapshotCache.read(cacheScope(config))?.let { cached ->
               if (generation == connectionGeneration && !liveAccepted) applyCachedSnapshot(cached)
             }
           }
-          if (config.accessKey.isNotBlank()) login()
+          login()
         }
       }
     }
   }
 
-  fun setUpdateChannel(value: String) {
-    deviceUpdates.channel = value
-    _state.update { it.copy(updateChannel = value, updateInfo = null) }
-    checkForUpdate(reportResult = true)
+  private fun disconnectedState(config: ServerConfig, failure: ConnectionFailure? = null): AppState {
+    val prefs = uiPreferencesStore.read()
+    return AppState(
+      serverConfig = config, sessionGeneration = connectionGeneration, loading = false,
+      currentScreen = AppScreen.Login, connectionFailure = failure,
+      collapsedGroups = prefs.collapsedGroups, compactDeviceList = prefs.compactDeviceList,
+      groupScopedSort = prefs.groupScopedSort
+    )
+  }
+
+  private fun resetSession(clearCache: Boolean, keepWidgetDestination: Boolean = false) {
+    ++connectionGeneration
+    sessionScope.cancel()
+    sessionScope = newSessionScope()
+    if (!keepWidgetDestination) pendingWidgetDestination = null
+    stopRemoteActivity(clearCache)
+    cacheReadJob = null
+    deviceMetricsCache.clear()
+    deviceTrafficCache.clear()
+    api = null
+    httpClient?.dispatcher?.cancelAll()
+    httpClient = null
+    remoteSession = RemoteSession()
+    liveAccepted = false
+    livePreviousDocker = null
+    trafficAnchor = todayAnchor()
+    trafficSelectedStart = null
+    summaryDurationMs = 0.0
+    readFailures = 0
+    optionalFailures.clear()
   }
 
   fun onAppForeground() {
-    checkForUpdate()
+    updates.check(manual = false)
     appInForeground = true
     if (_state.value.live?.paused == false) launchLiveLoop()
     if (_state.value.authenticated) {
       startRefreshLoop()
       refresh()
-    } else if (_state.value.serverConfig.accessKey.isNotBlank()) {
+    } else if (!_state.value.needsCredentials && !_state.value.savingConfig && _state.value.serverConfig.accessKey.isNotBlank()) {
       login()
     }
   }
@@ -219,7 +255,7 @@ class MainViewModel(
 
   fun resetLiveCredentials() {
     val live = _state.value.live ?: return
-    viewModelScope.launch {
+    sessionScope.launch {
       _state.update { state -> state.copy(live = state.live?.copy(resetState = LiveResetState.Pending)) }
       val ok = remoteResult { executeWithAuthRetry { it.resetLiveCredentials(live.deviceId) } }.isSuccess
       _state.update { state ->
@@ -235,7 +271,7 @@ class MainViewModel(
     liveJob?.cancel()
     val initial = _state.value.live ?: return
     if (!appInForeground || initial.paused) return
-    liveJob = viewModelScope.launch {
+    liveJob = sessionScope.launch {
       var disconnected = false
       while (isActive) {
         val live = _state.value.live ?: break
@@ -329,50 +365,55 @@ class MainViewModel(
     super.onCleared()
   }
 
-  fun saveServerConfig(baseUrl: String, accessKey: String) {
-    viewModelScope.launch {
-      _state.update { it.copy(savingConfig = true, message = null) }
-      val normalizedBaseUrl = baseUrl.trim()
-      if (normalizedBaseUrl.isBlank()) {
-        _state.update { it.copy(savingConfig = false, message = "请输入中枢地址") }
-        return@launch
-      }
-      val resolvedBaseUrl = runCatching { apiFactory.resolveApiBaseUrl(normalizedBaseUrl) }
-        .getOrElse { error ->
-          _state.update {
-            it.copy(
-              savingConfig = false,
-              message = userFacingError(error, "中枢地址格式不正确")
-            )
-          }
-          return@launch
-        }
-      if (resolvedBaseUrl.contains(":4000/") || resolvedBaseUrl.contains(":3101/")) {
-        _state.update {
-          it.copy(
-            savingConfig = false,
-            message = "移动端请填写服务端地址，例如 http://your-server-host:38472"
-          )
-        }
-        return@launch
-      }
-
-      val canonicalBaseUrl = resolvedBaseUrl.removeSuffix("/")
-      val previousBaseUrl = _state.value.serverConfig.baseUrl
-      if (remoteResult { settingsRepository.save(_state.value.serverConfig.copy(baseUrl = canonicalBaseUrl, accessKey = accessKey)) }.isFailure) {
-        _state.update { it.copy(savingConfig = false, message = "保存配置失败") }
-        return@launch
-      }
-      // 中枢变了，旧组件的读数就不再属于当前账号；清掉而不是让桌面继续显示上一台中枢的主机名。
-      if (canonicalBaseUrl != previousBaseUrl) {
-        clearWidgetData()
-      }
-
-      // Login is the meaningful result of this form; a separate saved message
-      // made a successful connection look like two unrelated steps.
-      _state.update { it.copy(savingConfig = false, message = null) }
-      // The atomic settings emission owns client replacement and login.
+  /** Shared by the button and IME. A repeated value is deliberately silent in the settings flow. */
+  fun connectOrRetry(baseUrl: String, accessKey: String) {
+    val current = _state.value
+    if (current.connectionFailure?.storageUnavailable == true) {
+      retrySettings()
+      return
     }
+    if (current.loading || current.savingConfig || current.loggingIn || loginJob?.isActive == true || saveJob?.isActive == true) return
+    fun reject(field: ConnectionField, message: String) {
+      _state.update { it.copy(connectionFailure = ConnectionFailure(message, field)) }
+    }
+    val parsed = try {
+      ServerUrlPolicy.parse(baseUrl)
+    } catch (error: InvalidServerUrlException) {
+      reject(ConnectionField.Address, error.message ?: "中枢地址格式不正确")
+      return
+    }
+    if (parsed.port == 4000 || parsed.port == 3101) {
+      reject(ConnectionField.Address, "请填写中枢服务端地址，默认端口为 38472")
+      return
+    }
+    if (accessKey.isBlank()) {
+      reject(ConnectionField.AccessKey, "请输入访问密钥")
+      return
+    }
+    // Match the repository's legacy port migration before comparing the identity.
+    val canonical = (if (parsed.port == 3100) parsed.newBuilder().port(38472).build() else parsed)
+      .toString().removeSuffix("/")
+    if (canonical == current.serverConfig.baseUrl && accessKey == current.serverConfig.accessKey) {
+      if (current.authenticated) refresh() else login()
+      return
+    }
+    _state.update { it.copy(savingConfig = true, connectionFailure = null, message = null) }
+    saveJob = viewModelScope.launch {
+      // The settings emission owns client replacement, so a fast login result cannot be overwritten here.
+      remoteResult { settingsRepository.save(current.serverConfig.copy(baseUrl = canonical, accessKey = accessKey)) }
+        .onSuccess { observeSettings() }
+        .onFailure {
+          _state.update { state ->
+            state.copy(savingConfig = false, connectionFailure = ConnectionFailure("无法保存安全连接配置，请重试"))
+          }
+        }
+    }
+  }
+
+  fun retrySettings() {
+    if (settingsJob?.isActive == true) return
+    _state.update { it.copy(loading = true, connectionFailure = null) }
+    observeSettings()
   }
 
   private fun configureApiClient(baseUrl: String): Boolean {
@@ -389,7 +430,7 @@ class MainViewModel(
           it.copy(
             authenticated = false,
             loggingIn = false,
-            message = "中枢地址格式不正确"
+            connectionFailure = ConnectionFailure("中枢地址格式不正确", ConnectionField.Address)
           )
         }
       }
@@ -398,82 +439,40 @@ class MainViewModel(
 
   fun logout() {
     val previousApi = api
-    pendingWidgetDestination = null
-    ++connectionGeneration
-    stopRemoteActivity(clearCache = true)
-    cacheReadJob?.cancel()
-    remoteSession = RemoteSession(); liveAccepted = true
-    api = null; httpClient = null
+    saveJob?.cancel()
+    resetSession(clearCache = true)
     val resetPrefs = uiPreferencesStore.read().copy(collapsedGroups = emptySet())
     uiPreferencesStore.write(resetPrefs)
-    _state.value = AppState(
-      loading = false,
-      currentScreen = AppScreen.Login,
-      message = "已登出",
-      compactDeviceList = resetPrefs.compactDeviceList,
-      groupScopedSort = resetPrefs.groupScopedSort,
-      dismissedUpdateVersion = resetPrefs.dismissedUpdateVersion
-    )
+    _state.value = disconnectedState(ServerConfig()).copy(message = "已登出")
     clearWidgetData()
     viewModelScope.launch {
+      val generation = connectionGeneration
       remoteResult { settingsRepository.clear() }.onFailure {
-        _state.update { it.copy(message = "本机会话已退出，但安全配置清除失败，请重试登出") }
+        if (generation == connectionGeneration) {
+          _state.update { it.copy(message = "本机会话已退出，但安全配置清除失败，请重试登出") }
+        }
       }
       remoteResult { previousApi?.logout() }
     }
   }
 
-  fun login() {
+  private fun login() {
     val current = _state.value
-    val currentApi = api ?: run {
-      _state.update { it.copy(message = "请先填写中枢地址") }
-      return
-    }
-
-    if (current.serverConfig.accessKey.isBlank()) {
-      _state.update { it.copy(message = "请输入访问密钥") }
-      return
-    }
-
-    if (loginJob?.isActive == true) return
+    if (current.authenticated || loginJob?.isActive == true) return
+    if (current.serverConfig.baseUrl.isBlank() || current.serverConfig.accessKey.isBlank()) return
+    if (api == null && !configureApiClient(current.serverConfig.baseUrl)) return
+    _state.update { it.copy(loggingIn = true, connectionFailure = null, message = null) }
     val generation = connectionGeneration
-    val session = remoteSession
-    loginJob = viewModelScope.launch {
-      _state.update { it.copy(loggingIn = true, message = null) }
+    loginJob = sessionScope.launch {
       remoteResult {
         val started = SystemClock.elapsedRealtime()
-        session.ensure({ generation == connectionGeneration && api === currentApi }) {
-          currentApi.login(LoginRequestDto(current.serverConfig.accessKey))
-        }
         val devices = executeRead { it.devices() }
         summaryDurationMs = (SystemClock.elapsedRealtime() - started).toDouble()
         devices
       }.onSuccess { devices ->
         currentCoroutineContext().ensureActive()
         if (generation != connectionGeneration) return@onSuccess
-        liveAccepted = true
-        val visibleDevices = devices
-          .sortedWith(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })
-        val selectedDeviceId = current.selectedDeviceId?.takeIf { id -> visibleDevices.any { it.deviceId == id } }
-          ?: visibleDevices.firstOrNull()?.deviceId
-        val hasCache = _state.value.devices.isNotEmpty() || _state.value.dataSource == RemoteDataSource.Cache
-        if (!hasCache) {
-          clearScreenBackStack()
-        }
-        _state.update {
-          it.copy(
-            authenticated = true,
-            loggingIn = false,
-            dataSource = RemoteDataSource.Live,
-            cacheSavedAt = Instant.now().toString(),
-            devices = devices,
-            selectedDeviceId = selectedDeviceId,
-            currentScreen = if (it.currentScreen != AppScreen.Login) it.currentScreen else AppScreen.DeviceList,
-            transitionDirection = ScreenTransitionDirection.None,
-            message = null
-          )
-        }
-        checkForUpdate()
+        acceptDevices(devices)
         WidgetRefreshScheduler.ensurePeriodic(getApplication())
         WidgetRefreshScheduler.requestImmediate(getApplication(), manual = false)
         startRefreshLoop()
@@ -487,7 +486,8 @@ class MainViewModel(
         persistRemoteSnapshot()
       }.onFailure { error ->
         if (generation != connectionGeneration) return@onFailure
-        if (isDenied(error)) { denyRemote(); return@onFailure }
+        // Authentication without a directory read is not a usable session.
+        remoteSession = RemoteSession()
         val hasCache = _state.value.devices.isNotEmpty() || _state.value.dataSource == RemoteDataSource.Cache
         if (!hasCache) {
           clearScreenBackStack()
@@ -496,99 +496,16 @@ class MainViewModel(
           it.copy(
             loggingIn = false,
             authenticated = false,
-            dataSource = if (it.devices.isEmpty()) RemoteDataSource.Empty else RemoteDataSource.Cache,
-            currentScreen = if (hasCache) it.currentScreen else AppScreen.Login,
+            dataSource = if (hasCache) RemoteDataSource.Cache else RemoteDataSource.Empty,
+            currentScreen = if (hasCache || it.currentScreen == AppScreen.Settings) it.currentScreen else AppScreen.Login,
             transitionDirection = ScreenTransitionDirection.None,
-            message = loginErrorMessage(error)
+            connectionFailure = ConnectionFailure(loginErrorMessage(error), state = ConnectionState.Offline)
           )
         }
       }
     }
   }
 
-  fun downloadUpdate() {
-    val update = _state.value.updateInfo ?: return
-    val assetUrl = update.assetUrl
-    val expectedSha256 = update.sha256
-    val expectedSize = update.assetSize
-    if (!update.available || assetUrl.isNullOrBlank() || expectedSha256.isNullOrBlank() || expectedSize == null || expectedSize <= 0) {
-      _state.update { it.copy(message = "更新包校验信息不完整，已阻止安装") }
-      return
-    }
-    if (_state.value.updateDownloading) return
-    val target = File(getApplication<Application>().cacheDir, "device-state-console-update.apk")
-    viewModelScope.launch {
-      _state.update { it.copy(updateDownloading = true, updateProgress = 0f, message = null) }
-      remoteResult {
-        withContext(Dispatchers.IO) {
-          deviceUpdates.openDownload(assetUrl).use { response ->
-            check(response.isSuccessful) { "下载更新失败：HTTP ${response.code}" }
-            val body = response.body ?: error("更新响应为空")
-            val total = body.contentLength()
-            check(total < 0 || total == expectedSize) { "更新包大小与清单不匹配" }
-            FileOutputStream(target).use { output ->
-              body.byteStream().use { input ->
-                val buffer = ByteArray(128 * 1024)
-                var copied = 0L
-                while (true) {
-                  val count = input.read(buffer)
-                  if (count <= 0) break
-                  copied += count
-                  check(copied <= expectedSize) { "更新包超出清单大小" }
-                  output.write(buffer, 0, count)
-                  if (total > 0) {
-                    _state.update { it.copy(updateProgress = copied.toFloat() / total.toFloat()) }
-                  }
-                }
-                check(copied == expectedSize) { "更新包下载不完整" }
-              }
-            }
-            val hasher = MessageDigest.getInstance("SHA-256")
-            target.inputStream().use { input ->
-              val buffer = ByteArray(128 * 1024)
-              while (true) { val count = input.read(buffer); if (count < 0) break; hasher.update(buffer, 0, count) }
-            }
-            val digest = hasher.digest().joinToString("") { byte -> "%02x".format(byte) }
-            check(digest.equals(expectedSha256, ignoreCase = true)) { "更新包校验失败" }
-            deviceUpdates.validatePackage(target, update)
-            val uri = FileProvider.getUriForFile(
-              getApplication<Application>(),
-              "${getApplication<Application>().packageName}.fileprovider",
-              target
-            )
-            uri.toString()
-          }
-        }
-      }.onSuccess { uri ->
-        _state.update { it.copy(updateDownloading = false, updateProgress = 1f, updateInstallerUri = uri, message = "更新包已下载，正在打开系统安装器") }
-      }.onFailure { error ->
-        target.delete()
-        _state.update { it.copy(updateDownloading = false, updateProgress = 0f, message = userFacingError(error, "更新失败")) }
-      }
-    }
-  }
-
-  fun clearUpdateInstallerUri() {
-    _state.update { it.copy(updateInstallerUri = null) }
-  }
-
-  /**
-   * 设备直接检查仓库更新，不依赖中枢登录。
-   *
-   * 登录后的自动检查保持静默（`reportResult = false`）；只有用户在「设置 › 版本与更新」
-   * 里主动点「检查更新」时，才把「已是最新 / 检查失败」的结论说出来（交）。
-   */
-  fun checkForUpdate(reportResult: Boolean = false) {
-    viewModelScope.launch {
-      val result = runCatching { deviceUpdates.check(reportResult) }
-      result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-      val update = result.getOrNull()
-      _state.update {
-        it.copy(updateInfo = update, updateChannel = deviceUpdates.channel,
-          message = if (!reportResult) it.message else update?.message ?: if (update?.available == true) "发现新版本 v${update.latestVersion}" else "更新服务暂不可用，请稍后重试")
-      }
-    }
-  }
   fun openDevice(deviceId: String, focusBlock: DeviceBlockKey? = null) {
     if (_state.value.currentScreen != AppScreen.DeviceDetail) {
       pushCurrentScreen()
@@ -605,7 +522,9 @@ class MainViewModel(
         currentScreen = AppScreen.DeviceDetail,
         transitionDirection = ScreenTransitionDirection.Forward,
         // 顶栏标题取自已加载的快照，换设备时必须先清掉，否则会短暂显示上一台的名字（交）
-        metrics = if (switchingDevice) cachedMetrics else it.metrics,
+        metrics = if (switchingDevice) cachedMetrics else it.metrics ?: cachedMetrics,
+        trafficCalendar = if (switchingDevice) null else it.trafficCalendar,
+        trafficError = if (switchingDevice) null else it.trafficError,
         metricsError = if (switchingDevice) null else it.metricsError,
         message = null
       )
@@ -621,6 +540,7 @@ class MainViewModel(
       cancelOptionalReads()
     }
     val switchingDevice = _state.value.selectedDeviceId != deviceId
+    if (switchingDevice) trafficSelectedStart = null
     val cachedTraffic = deviceTrafficCache[deviceId]?.takeIf { it.mode == _state.value.trafficMode.value && it.anchor == trafficAnchor }
     _state.update {
       it.copy(
@@ -628,7 +548,7 @@ class MainViewModel(
         currentScreen = AppScreen.Traffic,
         transitionDirection = ScreenTransitionDirection.Forward,
         // 换设备时不能把上一台的日历留在屏幕上，否则标题与数字对不上（交）
-        trafficCalendar = if (switchingDevice) cachedTraffic else it.trafficCalendar,
+        trafficCalendar = if (switchingDevice) cachedTraffic else it.trafficCalendar ?: cachedTraffic,
         metrics = if (switchingDevice) deviceMetricsCache[deviceId]?.takeIf { cached -> cached.window == it.selectedWindow.value } else it.metrics,
         trafficError = if (switchingDevice) null else it.trafficError,
         message = null
@@ -803,8 +723,8 @@ class MainViewModel(
 
   fun saveMetricConfig() {
     val editingDeviceId = _state.value.editingDeviceId ?: return
-    val currentApi = api ?: return
-    viewModelScope.launch {
+    if (api == null || !_state.value.authenticated) return
+    sessionScope.launch {
       _state.update { it.copy(savingMetricConfig = true, message = null) }
       remoteResult {
         executeWithAuthRetry {
@@ -846,14 +766,14 @@ class MainViewModel(
   }
 
   fun selectWindow(window: MetricWindow) {
-    _state.update { it.copy(selectedWindow = window, metrics = it.selectedDeviceId?.let { id -> deviceMetricsCache[id] }?.takeIf { cached -> cached.window == window.value }) }
+    _state.update { it.copy(selectedWindow = window, metricsError = null, metrics = it.selectedDeviceId?.let { id -> deviceMetricsCache[id] }?.takeIf { cached -> cached.window == window.value }) }
     _state.value.selectedDeviceId?.let { loadMetrics(it, window, showScreen = false) }
   }
 
   /** 首页趋势范围与设备页粒度互不影响。 */
   fun selectOverviewWindow(window: MetricWindow) {
     if (_state.value.overviewWindow == window) return
-    _state.update { it.copy(overviewWindow = window) }
+    _state.update { it.copy(overviewWindow = window, overviewMetrics = null, overviewError = null) }
     loadOverviewMetrics(window)
   }
 
@@ -874,7 +794,7 @@ class MainViewModel(
   fun selectTrafficMode(mode: TrafficCalendarMode) {
     trafficSelectedStart = null
     trafficAnchor = todayAnchor()
-    _state.update { it.copy(trafficMode = mode, trafficCalendar = null) }
+    _state.update { it.copy(trafficMode = mode, trafficCalendar = null, trafficError = null) }
     _state.value.selectedDeviceId?.let { loadTraffic(it, mode, showScreen = false) }
   }
 
@@ -885,13 +805,21 @@ class MainViewModel(
 
   fun shiftTrafficAnchor(direction: Int) {
     trafficAnchor = shiftAnchor(trafficAnchor, _state.value.trafficMode, direction)
-    _state.update { it.copy(trafficCalendar = null) }
+    _state.update { it.copy(trafficCalendar = null, trafficError = null) }
     _state.value.selectedDeviceId?.let { loadTraffic(it, _state.value.trafficMode, showScreen = false) }
   }
 
   fun refresh() {
-    if (summaryJob?.isActive == true) return
-    summaryJob = viewModelScope.launch { refreshOnce(showIndicator = true) }
+    val current = _state.value
+    if (current.savingConfig || current.loggingIn || current.loading) return
+    if (!current.authenticated) {
+      if (current.needsCredentials || current.serverConfig.accessKey.isBlank()) {
+        _state.update { it.copy(currentScreen = AppScreen.Login, screenBackStack = emptyList()) }
+      } else login()
+      return
+    }
+    if (summaryJob?.isActive == true || refreshMutex.isLocked) return
+    summaryJob = sessionScope.launch { refreshOnce(showIndicator = true) }
   }
 
   private fun refreshAfterWrite() {
@@ -913,42 +841,103 @@ class MainViewModel(
     val generation = connectionGeneration
     val config = _state.value.serverConfig
     val session = remoteSession
-    val current = { generation == connectionGeneration && currentApi === api }
+    val current = { generation == connectionGeneration && currentApi === api && session === remoteSession }
+    if (config.accessKey.isBlank() || (!_state.value.authenticated && !_state.value.loggingIn)) {
+      throw CancellationException("remote_not_authenticated")
+    }
     try {
       return session.execute(read, current, { (it as? HttpException)?.code() == 401 }, {
-        currentApi.login(LoginRequestDto(config.accessKey))
+        if (!currentApi.login(LoginRequestDto(config.accessKey)).ok) throw LoginRejectedException()
       }) { block(currentApi) }
     } catch (error: Throwable) {
       if (error is CancellationException) throw error
       if (!current()) throw CancellationException("remote_identity_changed")
-      if (isDenied(error)) denyRemote()
+      if (isDenied(error)) {
+        denyRemote(error)
+        // Session invalidation owns the result. A caller must never publish a second, stale error.
+        throw CancellationException("remote_access_revoked")
+      }
       throw error
     }
   }
 
-  private fun isDenied(error: Throwable) = (error as? HttpException)?.code() in setOf(401, 403)
+  private fun isDenied(error: Throwable) =
+    error is LoginRejectedException || (error as? HttpException)?.code() in setOf(401, 403)
 
-  private fun denyRemote() {
-    val config = _state.value.serverConfig
-    ++connectionGeneration
-    remoteSession = RemoteSession(); liveAccepted = true
-    stopRemoteActivity(clearCache = true)
-    cacheReadJob?.cancel()
-    val preservedPrefs = uiPreferencesStore.read()
-    _state.value = AppState(
-      serverConfig = config,
-      loading = false,
-      currentScreen = AppScreen.DeviceList,
-      message = "会话已失效，请重新连接",
-      collapsedGroups = preservedPrefs.collapsedGroups,
-      compactDeviceList = preservedPrefs.compactDeviceList,
-      groupScopedSort = preservedPrefs.groupScopedSort,
-      dismissedUpdateVersion = preservedPrefs.dismissedUpdateVersion
-    )
+  private fun denyRemote(error: Throwable) {
+    val current = _state.value
+    val failure = if ((error as? HttpException)?.code() == 403) {
+      ConnectionFailure("当前账号没有访问权限，请更换访问密钥或联系管理员", state = ConnectionState.AccessDenied)
+    } else {
+      ConnectionFailure(
+        if (current.authenticated) "会话已失效，请重新连接" else "访问密钥无效或已过期，请重新输入",
+        ConnectionField.AccessKey, ConnectionState.AuthenticationRequired
+      )
+    }
+    resetSession(clearCache = true)
+    _state.value = disconnectedState(current.serverConfig, failure)
+    clearWidgetData()
+  }
+
+  /** Apply the directory and its dependent projections atomically, including device removal. */
+  private fun acceptDevices(devices: List<DeviceSummaryDto>) {
+    liveAccepted = true
+    readFailures = 0
+    val ids = devices.mapTo(mutableSetOf()) { it.deviceId }
+    val online = devices.filter { it.status == "online" }.mapTo(mutableSetOf()) { it.deviceId }
+    deviceMetricsCache.keys.retainAll(ids)
+    deviceTrafficCache.keys.retainAll(ids)
+    val previous = _state.value
+    val selected = previous.selectedDeviceId?.takeIf { it in ids }
+      ?: devices.minWithOrNull(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })?.deviceId
+    val selectionChanged = selected != previous.selectedDeviceId
+    if (selectionChanged) {
+      stopLive()
+      trafficSelectedStart = null
+    }
+    val removed = previous.selectedDeviceId != null && selectionChanged
+    val closeDetail = removed && previous.currentScreen in setOf(AppScreen.DeviceDetail, AppScreen.Traffic)
+    val now = Instant.now().toString()
+    _state.update { state ->
+      val coverage = state.attentionCoverage
+      state.copy(
+        authenticated = true, loggingIn = false, refreshing = false, connectionFailure = null,
+        dataSource = RemoteDataSource.Live, cacheSavedAt = now, devices = devices, selectedDeviceId = selected,
+        metrics = state.metrics?.takeIf { it.device.deviceId == selected },
+        trafficCalendar = state.trafficCalendar.takeUnless { selectionChanged },
+        metricsError = state.metricsError.takeUnless { selectionChanged },
+        trafficError = state.trafficError.takeUnless { selectionChanged },
+        focusedBlock = state.focusedBlock.takeUnless { selectionChanged },
+        overviewMetrics = state.overviewMetrics?.let { overview ->
+          overview.copy(instances = overview.instances.filter { it.deviceId in ids })
+        },
+        editingDeviceId = state.editingDeviceId?.takeIf { it in ids },
+        attentionMetrics = state.attentionMetrics.filterKeys { it in online },
+        attentionCoverage = coverage.copy(
+          checked = coverage.checked.intersect(online), failed = coverage.failed.intersect(online),
+          lastSuccess = coverage.lastSuccess.filterKeys { it in online }
+        ),
+        currentScreen = if (closeDetail || state.currentScreen == AppScreen.Login) AppScreen.DeviceList else state.currentScreen,
+        screenBackStack = when {
+          closeDetail -> emptyList()
+          removed -> state.screenBackStack.filterNot { it == AppScreen.DeviceDetail || it == AppScreen.Traffic }
+          state.currentScreen == AppScreen.Settings && !state.canBrowse -> listOf(AppScreen.DeviceList)
+          else -> state.screenBackStack
+        },
+        transitionDirection = ScreenTransitionDirection.None,
+        message = if (removed) "设备已从中枢移除" else null
+      )
+    }
+    if (devices.isEmpty() && previous.devices.isNotEmpty()) {
+      remoteSnapshotCache.invalidate()
+      cacheWriteJob?.cancel()
+      cacheWriteJob = viewModelScope.launch { remoteResult { remoteSnapshotCache.clear() } }
+    }
   }
 
   private suspend fun refreshOnce(showIndicator: Boolean) = refreshMutex.withLock {
-    val currentApi = api ?: return@withLock
+    if (!_state.value.authenticated || api == null) return@withLock
+    val generation = connectionGeneration
     if (showIndicator) {
       _state.update { it.copy(refreshing = true, message = null) }
     }
@@ -957,33 +946,18 @@ class MainViewModel(
       val devices = executeRead { it.devices() }
       val duration = (SystemClock.elapsedRealtime() - started).toDouble()
       summaryDurationMs = if (summaryDurationMs == 0.0) duration else summaryDurationMs * 0.7 + duration * 0.3
-      readFailures = 0
-      liveAccepted = true
-      val visibleDevices = devices
-        .sortedWith(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })
-      val selectedDeviceId = _state.value.selectedDeviceId?.takeIf { id -> visibleDevices.any { it.deviceId == id } }
-        ?: visibleDevices.firstOrNull()?.deviceId
-      val savedAt = Instant.now().toString()
-      _state.update {
-        it.copy(
-          dataSource = RemoteDataSource.Live,
-          cacheSavedAt = savedAt,
-          devices = devices,
-          selectedDeviceId = selectedDeviceId,
-          refreshing = false,
-          message = null
-        )
-      }
+      acceptDevices(devices)
       persistRemoteSnapshot()
       WidgetRefreshScheduler.requestImmediateIfStale(getApplication())
       loadForCurrentScreen(silent = !showIndicator)
     } catch (error: Throwable) {
       if (error is CancellationException) throw error
-      if (isDenied(error)) return@withLock
+      if (generation != connectionGeneration || isDenied(error)) return@withLock
       readFailures = (readFailures + 1).coerceAtMost(4)
       _state.update {
         it.copy(
           dataSource = if (it.devices.isEmpty()) RemoteDataSource.Empty else RemoteDataSource.Cache,
+          connectionFailure = ConnectionFailure(userFacingError(error, "刷新失败，请检查中枢连接"), state = ConnectionState.Offline),
           refreshing = false,
           // 后台轮询失败不反复弹提示（页面上的离线缓存通知已经说明状态）；手动刷新才播报（交）
           message = if (showIndicator) userFacingError(error, "刷新失败，请检查中枢连接") else it.message
@@ -993,7 +967,7 @@ class MainViewModel(
   }
 
   fun deleteDevice(deviceId: String) {
-    viewModelScope.launch {
+    sessionScope.launch {
       remoteResult { executeWithAuthRetry { it.deleteDevice(deviceId) } }
         .onSuccess {
           refreshAfterWrite()
@@ -1005,7 +979,7 @@ class MainViewModel(
   }
 
   fun reorderDevices(deviceIds: List<String>) {
-    viewModelScope.launch {
+    sessionScope.launch {
       remoteResult { executeWithAuthRetry { it.reorderDevices(DeviceReorderPayloadDto(deviceIds)) } }
         .onSuccess {
           refreshAfterWrite()
@@ -1019,7 +993,7 @@ class MainViewModel(
   fun updateDeviceGroup(deviceIds: List<String>, group: String?) {
     if (deviceIds.isEmpty()) return
     val normalized = group?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
-    viewModelScope.launch {
+    sessionScope.launch {
       groupMutationMutex.withLock {
         remoteResult {
           executeWithAuthRetry {
@@ -1048,7 +1022,7 @@ class MainViewModel(
     val cleanAdded = addedIds.distinct()
     val cleanRemoved = removedIds.distinct().filterNot { it in cleanAdded }
     if (cleanAdded.isEmpty() && cleanRemoved.isEmpty()) return
-    viewModelScope.launch {
+    sessionScope.launch {
       groupMutationMutex.withLock {
         remoteResult {
           if (cleanAdded.isNotEmpty()) {
@@ -1116,23 +1090,13 @@ class MainViewModel(
     }
   }
 
-  fun dismissUpdateNotice(version: String) {
-    val trimmed = version.trim()
-    if (trimmed.isEmpty()) return
-    _state.update { current ->
-      val updated = current.copy(dismissedUpdateVersion = trimmed)
-      persistUiPreferences(updated)
-      updated
-    }
-  }
-
   private fun persistUiPreferences(snapshot: AppState) {
     uiPreferencesStore.write(
       UiPreferences(
         collapsedGroups = snapshot.collapsedGroups,
         compactDeviceList = snapshot.compactDeviceList,
         groupScopedSort = snapshot.groupScopedSort,
-        dismissedUpdateVersion = snapshot.dismissedUpdateVersion
+        dismissedUpdateVersion = uiPreferencesStore.read().dismissedUpdateVersion
       )
     )
   }
@@ -1140,13 +1104,14 @@ class MainViewModel(
   private fun loadMetrics(deviceId: String, window: MetricWindow, showScreen: Boolean, silent: Boolean = false) {
     metricsLoadJob?.cancel()
     if (!_state.value.authenticated || !appInForeground) return
-    metricsLoadJob = viewModelScope.launch {
+    metricsLoadJob = sessionScope.launch {
       // 静默路径（15 秒自动轮询）不进入可见加载态：页面不灰化、不挡交互（交）
-      if (!silent) {
+      if (!silent || _state.value.metrics == null) {
         _state.update { it.copy(loadingMetrics = true, message = null, metricsError = null) }
       }
       try {
         val metrics = optionalReads.withPermit { executeRead { it.metrics(deviceId, window.value, readPolicy().pointBudget) } }
+        check(metrics.device.deviceId == deviceId && metrics.window == window.value) { "metrics_scope_mismatch" }
         optionalFailures.remove("metrics")
         // 记入按设备缓存：离线浏览这台设备时仍能展示最近一次成功的数据（交）
         deviceMetricsCache[deviceId] = metrics
@@ -1156,7 +1121,6 @@ class MainViewModel(
           _state.update {
             it.copy(
               loadingMetrics = false,
-              dataSource = RemoteDataSource.Live,
               metrics = metrics,
               currentScreen = if (showScreen) AppScreen.DeviceDetail else it.currentScreen,
               metricsError = null,
@@ -1179,7 +1143,7 @@ class MainViewModel(
             it.copy(
               loadingMetrics = false,
               metrics = it.metrics ?: cached,
-              metricsError = if (it.metrics != null || cached != null) null else reason,
+              metricsError = reason,
               // 静默刷新失败不弹提示：页面上的离线缓存通知已经说明了状态（交）
               message = if (silent) it.message else reason
             )
@@ -1194,9 +1158,9 @@ class MainViewModel(
     val requestedSelectedStart = trafficSelectedStart
     trafficLoadJob?.cancel()
     if (!_state.value.authenticated || !appInForeground) return
-    trafficLoadJob = viewModelScope.launch {
+    trafficLoadJob = sessionScope.launch {
       // 静默路径（15 秒自动轮询）不进入可见加载态（交）
-      if (!silent) {
+      if (!silent || _state.value.trafficCalendar == null) {
         _state.update { it.copy(loadingTraffic = true, message = null, trafficError = null) }
       }
       try {
@@ -1215,7 +1179,6 @@ class MainViewModel(
           _state.update {
             it.copy(
               loadingTraffic = false,
-              dataSource = RemoteDataSource.Live,
               trafficCalendar = traffic,
               currentScreen = if (showScreen) AppScreen.Traffic else it.currentScreen,
               trafficError = null,
@@ -1236,7 +1199,7 @@ class MainViewModel(
             it.copy(
               loadingTraffic = false,
               trafficCalendar = it.trafficCalendar ?: cached,
-              trafficError = if (it.trafficCalendar != null || cached != null) null else reason,
+              trafficError = reason,
               // 静默刷新失败不弹提示：页面上的离线缓存通知已经说明了状态（交）
               message = if (silent) it.message else reason
             )
@@ -1249,14 +1212,16 @@ class MainViewModel(
   private fun loadOverviewMetrics(window: MetricWindow) {
     overviewLoadJob?.cancel()
     if (!_state.value.authenticated || !appInForeground) return
-    overviewLoadJob = viewModelScope.launch {
+    overviewLoadJob = sessionScope.launch {
+      _state.update { it.copy(loadingOverview = true) }
       try {
         val overview = optionalReads.withPermit { executeRead { it.overviewMetrics(window.value, readPolicy().pointBudget) } }
         optionalFailures.remove("overview")
         if (_state.value.overviewWindow == window) {
           _state.update {
             it.copy(
-              dataSource = RemoteDataSource.Live,
+              loadingOverview = false,
+              overviewError = null,
               overviewMetrics = overview,
               message = null
             )
@@ -1267,6 +1232,9 @@ class MainViewModel(
         if (error is CancellationException) throw error
         if (isDenied(error)) return@launch
         optionalFailed("overview")
+        if (_state.value.overviewWindow == window) {
+          _state.update { it.copy(loadingOverview = false, overviewError = userFacingError(error, "趋势数据暂不可用")) }
+        }
       }
     }
   }
@@ -1276,40 +1244,50 @@ class MainViewModel(
    * 失败的设备保留上一次的快照，规则宁可用稍旧的数据也不凭空清零。
    */
   private fun loadAttentionMetrics() {
-    if (_state.value.currentScreen != AppScreen.Attention || !_state.value.authenticated || !appInForeground) return
+    val current = _state.value
+    if (current.currentScreen != AppScreen.Attention || !current.authenticated || !appInForeground) return
     if (attentionLoadJob?.isActive == true) return
-    val online = _state.value.devices.filter { it.status == "online" }.map { it.deviceId }
+    val online = current.devices.filter { it.status == "online" }.map { it.deviceId }
+    _state.update {
+      it.copy(attentionCoverage = AttentionCoverage(running = online.isNotEmpty(), lastSuccess = it.attentionCoverage.lastSuccess))
+    }
     if (online.isEmpty()) return
-    attentionLoadJob = viewModelScope.launch {
-      val results = mutableListOf<Pair<String, MetricsDto>>()
+    attentionLoadJob = sessionScope.launch {
       val remaining = java.util.ArrayDeque(online)
       var failed = false
       kotlinx.coroutines.coroutineScope {
         repeat(minOf(readPolicy().concurrency, online.size)) {
           launch {
             while (remaining.isNotEmpty()) {
+              currentCoroutineContext().ensureActive()
               val deviceId = remaining.removeFirst()
-              try {
-                // Rules need full fidelity, never compute averages from extrema sampling.
-                results += optionalReads.withPermit { deviceId to executeRead { it.metrics(deviceId, MetricWindow.FiveMinutes.value) } }
-              } catch (error: Throwable) {
-                if (error is CancellationException) throw error
-                if (isDenied(error)) return@launch
-                failed = true
+              val snapshot = remoteResult {
+                // Rules need full fidelity. Server extrema are not a substitute for a current reading.
+                optionalReads.withPermit { executeRead { it.metrics(deviceId, MetricWindow.FiveMinutes.value) } }
+              }.getOrNull()?.takeIf { it.device.deviceId == deviceId && it.status == "online" && it.sampling == null }
+              if (snapshot == null) failed = true
+              val at = Instant.now().toString()
+              _state.update { state ->
+                val coverage = state.attentionCoverage
+                when {
+                  state.devices.none { it.deviceId == deviceId && it.status == "online" } -> state
+                  snapshot == null -> state.copy(attentionCoverage = coverage.copy(failed = coverage.failed + deviceId))
+                  else -> state.copy(
+                    attentionMetrics = state.attentionMetrics + (deviceId to snapshot),
+                    attentionCheckedAt = at,
+                    attentionCoverage = coverage.copy(
+                      checked = coverage.checked + deviceId,
+                      lastSuccess = coverage.lastSuccess + (deviceId to at)
+                    )
+                  )
+                }
               }
             }
           }
         }
       }
       if (failed) optionalFailed("attention") else optionalFailures.remove("attention")
-      if (results.isEmpty()) return@launch
-      _state.update { current ->
-        val alive = current.devices.map { it.deviceId }.toSet()
-        current.copy(
-          attentionMetrics = (current.attentionMetrics + results).filterKeys { it in alive },
-          attentionCheckedAt = Instant.now().toString()
-        )
-      }
+      _state.update { it.copy(attentionCoverage = it.attentionCoverage.copy(running = false)) }
     }
   }
 
@@ -1319,7 +1297,7 @@ class MainViewModel(
     instanceId: String? = null,
     showMessage: Boolean
   ) {
-    viewModelScope.launch {
+    sessionScope.launch {
       remoteResult { executeRead { it.metricConfig(deviceId) } }
         .onSuccess { config ->
           _state.update {
@@ -1346,10 +1324,15 @@ class MainViewModel(
     trafficLoadJob?.cancel(); trafficLoadJob = null
     overviewLoadJob?.cancel(); overviewLoadJob = null
     attentionLoadJob?.cancel(); attentionLoadJob = null
-    _state.update { it.copy(loadingMetrics = false, loadingTraffic = false) }
+    _state.update {
+      it.copy(loadingMetrics = false, loadingTraffic = false, loadingOverview = false,
+        attentionCoverage = it.attentionCoverage.copy(running = false))
+    }
   }
 
   private fun loadForCurrentScreen(silent: Boolean = false) {
+    // A periodic directory refresh must not starve the tail of a large fleet.
+    if (_state.value.currentScreen == AppScreen.Attention && attentionLoadJob?.isActive == true) return
     cancelOptionalReads()
     optionalReads = Semaphore(readPolicy().concurrency)
     if (!appInForeground || !_state.value.authenticated) return
@@ -1392,13 +1375,14 @@ class MainViewModel(
   }
 
   fun setNetworkMode(mode: String) {
+    if (_state.value.loading || _state.value.savingConfig || _state.value.connectionFailure?.storageUnavailable == true) return
     if (mode !in setOf("auto", "standard", "saver")) return
-    viewModelScope.launch { remoteResult { settingsRepository.save(_state.value.serverConfig.copy(networkMode = mode)) } }
+    sessionScope.launch { remoteResult { settingsRepository.save(_state.value.serverConfig.copy(networkMode = mode)) } }
   }
 
   private fun startRefreshLoop() {
     if (!appInForeground || !_state.value.authenticated || refreshLoopJob?.isActive == true) return
-    refreshLoopJob = viewModelScope.launch {
+    refreshLoopJob = sessionScope.launch {
       while (isActive) {
         delay(readPolicy().pollDelay(maxOf(readFailures, optionalFailures.values.maxOrNull() ?: 0)))
         if (appInForeground && _state.value.authenticated) {
@@ -1426,8 +1410,11 @@ class MainViewModel(
     _state.update {
       it.copy(
         refreshing = false,
+        loggingIn = false,
         loadingMetrics = false,
-        loadingTraffic = false
+        loadingTraffic = false,
+        loadingOverview = false,
+        attentionCoverage = it.attentionCoverage.copy(running = false)
       )
     }
     if (clearCache) {
@@ -1461,7 +1448,8 @@ class MainViewModel(
           attentionMetrics = cached.deviceMetrics.filterValues { it.sampling == null && it.window == MetricWindow.FiveMinutes.value },
           trafficCalendar = cached.trafficCalendar,
           trafficMode = trafficModeFor(cached.trafficCalendar?.mode),
-          currentScreen = if (current.currentScreen == AppScreen.Login && cached.devices.isNotEmpty()) AppScreen.DeviceList else current.currentScreen
+          currentScreen = if (current.currentScreen == AppScreen.Login && cached.devices.isNotEmpty()) AppScreen.DeviceList else current.currentScreen,
+          screenBackStack = if (current.currentScreen == AppScreen.Settings && cached.devices.isNotEmpty()) listOf(AppScreen.DeviceList) else current.screenBackStack
         )
       }
     }
@@ -1470,10 +1458,18 @@ class MainViewModel(
   /** 登出或换中枢时清空桌面快照，避免把上一账号的主机名留在桌面上。 */
   private fun clearWidgetData() {
     val app = getApplication<Application>()
-    WidgetRefreshScheduler.cancelAll(app)
-    viewModelScope.launch {
-      WidgetSnapshotStore(app).clear()
-      WidgetUpdater.updateAll(app)
+    val store = WidgetSnapshotStore(app)
+    val generation = store.invalidate()
+    // A cold or unavailable WorkManager must not interrupt authentication recovery.
+    // Invalidate before cancelling work so even a late worker cannot republish old data.
+    try {
+      WidgetRefreshScheduler.cancelAll(app)
+    } catch (unavailable: IllegalStateException) {
+      android.util.Log.w("GuanlanWidget", "Scheduler unavailable during session change")
+    }
+    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      store.clear(generation)
+      if (store.generation() == generation) WidgetUpdater.updateAll(app)
     }
   }
 
@@ -1489,7 +1485,7 @@ class MainViewModel(
       overviewMetrics = current.overviewMetrics, trafficCalendar = current.trafficCalendar,
       deviceMetrics = deviceMetricsCache.toMap(), deviceTraffic = deviceTrafficCache.toMap())
     cacheWriteJob?.cancel()
-    cacheWriteJob = viewModelScope.launch {
+    cacheWriteJob = sessionScope.launch {
       remoteResult { remoteSnapshotCache.write(snapshot, epoch) }
     }
   }
@@ -1603,4 +1599,5 @@ class MainViewModel(
   }
 }
 
+private class LoginRejectedException : Exception()
 private class LiveQueryException(val code: String) : IllegalStateException(code)

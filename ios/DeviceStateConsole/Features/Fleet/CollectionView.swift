@@ -23,7 +23,7 @@ struct CollectionView: View {
                 list
             }
         }
-        .navigationTitle(tab == .attention ? tab.label : String(localized: "Overview"))
+        .navigationTitle(tab == .attention || (split && tab == .devices) ? tab.label : String(localized: "Overview"))
         .toolbar {
             if tab == .devices { ToolbarItem { DirectoryMenu() } }
             ToolbarItem {
@@ -47,7 +47,7 @@ struct CollectionView: View {
             }
         )
         return ScrollViewReader { proxy in
-            List(selection: selected) {
+            List(selection: split && tab == .devices ? selected : nil) {
                 if tab != .attention { OverviewControls(tab: tab) }
                 CheckSection()
                 if monitor.checkedAt == nil {
@@ -107,10 +107,20 @@ private struct OverviewControls: View {
             }
             .designChoicePicker(accessibilitySize: type.isAccessibilitySize)
             .accessibilityIdentifier("overview.mode")
+            if tab == .devices {
+                Picker("Status", selection: Binding(get: { router.status }, set: { router.chooseStatus($0) })) {
+                    Text("All").tag(nil as WidgetStatus?)
+                    ForEach(WidgetStatus.allCases, id: \.self) { status in
+                        Text(status.label).tag(Optional(status))
+                    }
+                }
+                .designChoicePicker(accessibilitySize: type.isAccessibilitySize || router.layout.split)
+                .accessibilityIdentifier("directory.status")
+            }
             if tab == .devices && (router.filter != .all || router.status != nil || router.resource != nil) {
                 Button("Clear Filters") { router.resetFilters() }
             }
-            if !monitor.fleet.devices.isEmpty && (tab == .fleet || router.trendCards) {
+            if !monitor.fleet.devices.isEmpty && router.wantsOverview {
                 Picker("Overview range", selection: $state.overviewWindow) {
                     ForEach([HistoryWindow.fiveMinutes, .hour, .day], id: \.self) { window in
                         Text(window.rawValue).tag(window)
@@ -175,23 +185,31 @@ private struct FleetSections: View {
                 router.selection = .attention
                 router.paths[.attention] = []
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(fleet.devices.count) devices").font(.headline)
-                    Text("\(fleet.concerns.count) need attention")
-                        .font(.title2.bold())
-                        .monospacedDigit()
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Attention", systemImage: "exclamationmark.triangle")
+                            .font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 16) { counters.fixedSize(horizontal: true, vertical: false) }
+                        VStack(alignment: .leading, spacing: 10) { counters }
+                    }
                     Text("\(fleet.online) online · \(fleet.offline) offline")
-                        .font(.body)
-                        .foregroundStyle(.primary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     if fleet.unknown > 0 {
-                        Text("\(fleet.unknown) unknown")
-                            .foregroundStyle(.secondary)
+                        Text("\(fleet.unknown) unknown").foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("fleet.attention")
-            ForEach(fleet.concerns.prefix(3)) { concern in
+            ForEach(monitor.attention.concerns.prefix(3)) { concern in
                 let issue = IssueButton(device: concern.device, issue: concern.leading, showName: true)
                 if monitor.preferences.isPinned(concern.id) {
                     // The pinned row already owns this device’s scroll anchor.
@@ -210,33 +228,109 @@ private struct FleetSections: View {
                 }
             }
         }
-        if !split { FleetTrendView() }
+        if !split {
+            FleetDashboard()
+            FleetTrendView()
+        }
     }
+    @ViewBuilder private var counters: some View {
+        counter("Issues", count: monitor.attention.count,
+                color: monitor.attention.critical > 0 ? BrandColors.critical :
+                    (monitor.attention.count > 0 ? BrandColors.warning : .primary))
+        counter("Affected devices", count: monitor.attention.affected.count, color: .primary)
+    }
+
+    private func counter(_ title: LocalizedStringKey, count: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(count.formatted()).font(.title.bold()).foregroundStyle(color).monospacedDigit()
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
 }
 
 private struct AttentionSections: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var order = [DeviceKey]()
+    @State private var request = 0
+    @State private var consumed = 0
+    @State private var checking = false
+    @State private var generation = UUID()
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.visibleStack) private var visibleStack
+    private struct Check: Hashable {
+        let active: Bool
+        let request: Int
+        let online: [DeviceKey]
+    }
+    private var check: Check {
+        Check(active: phase == .active && visibleStack && router.area == .attention &&
+              (router.currentDestination == nil || (router.layout.split && router.columns != .detailOnly)) &&
+              monitor.confirmed && !monitor.accessDenied,
+              request: request, online: monitor.fleet.devices.filter { $0.state == .online }.map(\.key))
+    }
     @Environment(WindowRouter.self) private var router
     private var groups: [String] {
         Set(monitor.fleet.devices.compactMap(\.group)).sorted()
     }
     private var queue: [Concern] {
-        guard let group = router.attentionGroup, groups.contains(group) else { return monitor.fleet.concerns }
-        return monitor.fleet.concerns.filter { $0.device.group == group }
+        guard let group = router.attentionGroup, groups.contains(group) else { return monitor.attention.concerns }
+        return monitor.attention.concerns.filter { $0.device.group == group }
     }
     private var currentOrder: [DeviceKey] { queue.map(\.id) }
     private var ordered: [Concern] {
         if !voiceOver || order.isEmpty { return queue }
         let known = Set(order)
         let visible = Set(currentOrder)
-        return order.filter { visible.contains($0) }.compactMap { monitor.fleet.concern($0) }
+        return order.filter { visible.contains($0) }.compactMap { monitor.attention.byDevice[$0] }
             + queue.filter { !known.contains($0.id) }
     }
 
     var body: some View {
         @Bindable var router = router
+        let task = check
+        Section {
+            if monitor.fleet.online > 0 {
+                ProgressView(value: Double(monitor.coverage), total: Double(monitor.fleet.online)) {
+                    Text("Checked \(monitor.coverage) of \(monitor.fleet.online) online devices")
+                }
+                if let until = monitor.detailRetry, until > .now {
+                    Label("Check delayed. Retry after the server cool-down.", systemImage: "clock")
+                        .foregroundStyle(BrandColors.warning)
+                } else if !monitor.failedChecks.isEmpty {
+                    Label("Some readings could not be refreshed", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(BrandColors.warning)
+                }
+                Button {
+                    request += 1
+                } label: {
+                    if checking { ProgressView("Checking devices") }
+                    else { Label("Check all devices", systemImage: "arrow.clockwise") }
+                }
+                .disabled(checking || !monitor.confirmed)
+            }
+            if monitor.fleet.unknown > 0 {
+                Label("\(monitor.fleet.unknown) unknown", systemImage: "questionmark.circle")
+            }
+        } header: { Text("Detailed checks") }
+        .task(id: task) {
+            let id = UUID()
+            generation = id
+            checking = false
+            guard task.active else { return }
+            var full = task.request > consumed
+            consumed = task.request
+            while !Task.isCancelled {
+                checking = true
+                await monitor.checkDetails(all: full)
+                guard id == generation else { return }
+                checking = false
+                full = false
+                do { try await Task.sleep(for: .seconds(65)) } catch { return }
+            }
+        }
         if !groups.isEmpty {
             Picker("Groups", selection: $router.attentionGroup) {
                 Text("All groups").tag(nil as String?)
@@ -249,7 +343,7 @@ private struct AttentionSections: View {
         if queue.isEmpty {
             if !monitor.confirmed {
                 ContentUnavailableView("Check needed", systemImage: "clock")
-            } else if !monitor.fleet.hasReadings || monitor.fleet.unknown > 0 {
+            } else if !monitor.fleet.hasReadings || monitor.fleet.unknown > 0 || monitor.coverage < monitor.fleet.online {
                 ContentUnavailableView("Incomplete readings", systemImage: "questionmark.circle",
                                        description: Text("Some devices have no usable readings."))
             } else {
@@ -264,12 +358,16 @@ private struct AttentionSections: View {
             .onAppear { order = currentOrder }
             ForEach([WidgetSeverity.critical, .warning, nil], id: \.self) { severity in
                 let entries = ordered.filter {
-                    ($0.leading.resource == nil ? nil : $0.leading.severity) == severity
+                    ($0.device.state == .offline ? nil : $0.leading.severity) == severity
                 }
                 if !entries.isEmpty {
                     Section(severity?.label ?? String(localized: "Offline devices")) {
                         ForEach(entries) { concern in
                             DeviceButton(device: concern.device, showReading: false)
+                            if let last = monitor.detailReadings[concern.id]?.date {
+                                LabeledContent("Last detail check") { Text(last, style: .relative) }
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             ForEach(concern.issues) { issue in
                                 IssueButton(device: concern.device, issue: issue, showName: false)
                             }
@@ -303,10 +401,11 @@ private struct IssueButton: View {
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             } icon: {
                 Image(systemName: issue.symbol)
-                    .foregroundStyle(issue.resource == nil ? BrandColors.offline :
+                    .foregroundStyle(device.state == .offline ? BrandColors.offline :
                                      (issue.severity == .critical ? BrandColors.critical : BrandColors.warning))
             }
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("issue.\(device.deviceId).\(issue.id)")
     }
 }
@@ -317,7 +416,9 @@ struct ReportAge: View {
     var body: some View {
         Group {
             if let time = device.lastSeenAt {
-                if device.state != .online {
+                if time > Date.now.addingTimeInterval(30) {
+                    Text("Report time is in the future")
+                } else if device.state != .online {
                     Text("Hub record updated \(time, format: .dateTime.month().day().hour().minute())")
                 } else if !device.hasRecentReport(at: .now) {
                     Text("Last reading \(time, format: .dateTime.month().day().hour().minute())")

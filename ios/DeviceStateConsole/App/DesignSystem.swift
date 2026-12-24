@@ -101,11 +101,12 @@ enum DesignBannerTone: Sendable {
 }
 
 struct DesignGlassGroup<Content: View>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
+        if #available(iOS 26, *), !reduceTransparency {
             GlassEffectContainer {
                 content()
             }
@@ -148,53 +149,43 @@ struct ConnectBrandHeader: View {
     }
 }
 
-struct SecretField: View {
-    let title: LocalizedStringKey
-    @Binding var text: String
-    var submitLabel: SubmitLabel = .go
-    var accessibilityIdentifier: String? = nil
-    var onSubmit: () -> Void = {}
-    @State private var revealed = false
+/// Only the group owns a background. Text fields and content rows remain transparent.
+struct MonitorSurface<Content: View>: View {
+    var focused = false
+    var inset: CGFloat = 16
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(spacing: 8) {
-            Group {
-                if revealed {
-                    TextField(title, text: $text)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } else {
-                    SecureField(title, text: $text)
-                }
+        let shape = RoundedRectangle(cornerRadius: DesignMetrics.cardRadius, style: .continuous)
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(inset)
+            .background(BrandColors.group, in: shape)
+            .overlay {
+                shape.strokeBorder(focused ? BrandColors.focus : BrandColors.hairline,
+                                   lineWidth: focused ? 2 : 0.5)
+                    .allowsHitTesting(false)
             }
-            .textContentType(.password)
-            .submitLabel(submitLabel)
-            .onSubmit(onSubmit)
-            .modifier(OptionalAccessibilityIdentifier(id: accessibilityIdentifier))
-
-            Button {
-                revealed.toggle()
-            } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? Text("Hide password") : Text("Show password"))
-        }
     }
 }
 
-private struct OptionalAccessibilityIdentifier: ViewModifier {
-    let id: String?
+struct MonitorKPI: View {
+    let title: LocalizedStringKey
+    let value: String
+    let symbol: String
+    var tint: Color = BrandColors.accent
 
-    func body(content: Content) -> some View {
-        if let id {
-            content.accessibilityIdentifier(id)
-        } else {
-            content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary, tint)
+            Text(verbatim: value)
+                .font(.title3.bold().monospacedDigit())
+                .minimumScaleFactor(0.8)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -252,7 +243,7 @@ private struct DesignEnvironmentModifier: ViewModifier {
         let mode = DesignMotion(rawValue: motionRaw) ?? .system
         switch mode {
         case .reduced: return true
-        case .full: return false
+        case .full: return systemReduceMotion
         case .system: return systemReduceMotion
         }
     }
@@ -303,11 +294,11 @@ private struct PrimaryActionStyle: ButtonStyle {
         let brand = accent == .system
         configuration.label
             .font(.headline)
-            .foregroundStyle(brand ? BrandColors.actionLabel : Color.primary)
+            .foregroundStyle(!enabled ? Color("TextSecondary") : (brand ? BrandColors.actionLabel : Color.primary))
             .padding(.horizontal, 16)
             .frame(minHeight: 50)
-            .background(brand ? BrandColors.actionFill : accent.color.opacity(0.18), in: Capsule())
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.5)
+            .background(!enabled ? BrandColors.sunken : (brand ? BrandColors.actionFill : accent.color.opacity(0.18)), in: Capsule())
+            .opacity(configuration.isPressed ? 0.85 : 1)
             .contentShape(Capsule())
     }
 }
@@ -329,25 +320,12 @@ extension View {
     func designSecondaryAction() -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            self.buttonStyle(.glass)
+            modifier(SecondaryControlStyle())
         } else {
             self.buttonStyle(.bordered)
         }
         #else
         self.buttonStyle(.bordered)
-        #endif
-    }
-
-    @ViewBuilder
-    func designTextFieldStyle() -> some View {
-        #if compiler(>=6.4)
-        if #available(iOS 27, *) {
-            self.textFieldStyle(.bordered)
-        } else {
-            self.textFieldStyle(.roundedBorder)
-        }
-        #else
-        self.textFieldStyle(.roundedBorder)
         #endif
     }
 
@@ -375,3 +353,16 @@ extension View {
             .background(Color(uiColor: .systemGroupedBackground))
     }
 }
+
+#if compiler(>=6.2)
+@available(iOS 26, *)
+private struct SecondaryControlStyle: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduced || contrast == .increased { content.buttonStyle(.bordered) }
+        else { content.buttonStyle(.glass) }
+    }
+}
+#endif

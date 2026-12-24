@@ -36,12 +36,14 @@ enum CollectionTab: String, CaseIterable {
 }
 
 enum DirectoryFilter: Hashable {
-    case all, pinned, group(String)
+    case all, pinned, attention, ungrouped, group(String)
 
     var label: String {
         switch self {
         case .all: CollectionTab.devices.label
         case .pinned: String(localized: "Pinned")
+        case .attention: String(localized: "Attention")
+        case .ungrouped: String(localized: "Ungrouped")
         case .group(let name): name
         }
     }
@@ -52,7 +54,7 @@ enum SidebarItem: Hashable {
     case directory(DirectoryFilter)
 }
 
-enum DirectoryOrder: CaseIterable { case hub, name, issues }
+enum DirectoryOrder: CaseIterable { case hub, name, issues, cpu, memory }
 enum SettingsPage: Hashable { case widgets, pins, thresholds, reminders }
 
 /// All navigation state lives above the compact/regular branch and belongs to
@@ -72,6 +74,25 @@ final class WindowRouter {
     }
     var collapsedGroups = Set<String>()
     var trendCards = false
+    var compareGroup: String?
+    var wantsOverview: Bool { selection == .fleet || trendCards || compareGroup != nil }
+
+    func compare(_ group: String) {
+        if selection != .devices { selection = .devices }
+        compareGroup = compareGroup == group ? nil : group
+        investigation.comparison = []
+        investigation.fleetCursor = nil
+        paths[.devices] = []
+        revealMaster()
+    }
+
+    func chooseStatus(_ state: WidgetStatus?) {
+        status = state
+        paths[.devices] = []
+        scrollAnchors[.devices] = nil
+        revealMaster()
+    }
+
     var attentionGroup: String?
     var restoredArea: String { showingSettings ? "settings" : selection.rawValue }
 
@@ -167,8 +188,23 @@ final class WindowRouter {
         }
     }
 
+    /// Reconcile membership even when the set of devices was unchanged (a group
+    /// was renamed). A search or status filter is local to the window and survives.
+    func retainGroups(_ groups: Set<String>) {
+        if case .group(let group) = filter, !groups.contains(group) { filter = .all }
+        if filter == .ungrouped, !groups.contains("") { filter = .all }
+        if let group = attentionGroup, !groups.contains(group) { attentionGroup = nil }
+        if let group = compareGroup, !groups.contains(group) {
+            compareGroup = nil
+            investigation.comparison = []
+            investigation.fleetCursor = nil
+        }
+        collapsedGroups.formIntersection(groups)
+    }
+
     func setDirectory(_ filter: DirectoryFilter) {
         selection = .devices
+        if self.filter != filter { compareGroup = nil }
         self.filter = filter
         scrollAnchors[.devices] = nil
         revealMaster()
@@ -187,6 +223,7 @@ final class WindowRouter {
         status = nil
         resource = nil
         filter = .all
+        compareGroup = nil
     }
 
     func openSettings(_ page: SettingsPage? = nil) {

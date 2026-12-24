@@ -2,100 +2,178 @@ import SwiftUI
 
 struct ConnectView: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(\.scenePhase) private var phase
     @State private var address = HubClient.legacyAddress() ?? ""
     @State private var accessKey = ""
     @State private var remember = true
+    @State private var showingSettings = false
+    @State private var revealed = false
+    @State private var validateAddress = false
     @FocusState private var focus: Field?
     private enum Field { case address, key }
     private var destination: String? { try? HubAddress(address).normalized }
+    private var addressError: Bool { validateAddress && !address.isEmpty && destination == nil }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    ConnectBrandHeader(
-                        title: "Guanlan",
-                        subtitle: "Monitor your devices from your HTTPS Hub.",
-                        symbol: "waveform.path.ecg"
-                    )
-                }
-                .listRowBackground(Color.clear)
-
-                Section {
-                    TextField("Hub address", text: $address, prompt: Text("https://hub.example.org"))
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .designTextFieldStyle()
-                        .focused($focus, equals: .address)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .key }
-                        .accessibilityIdentifier("login.address")
-                    if let destination {
-                        Label {
-                            Text(verbatim: destination)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        } icon: {
-                            Image(systemName: "lock.shield.fill")
-                                .foregroundStyle(BrandColors.online)
-                        }
-                    } else if !address.isEmpty {
-                        DesignStatusBanner(message: HubError.invalidAddress.message, tone: .error)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ConnectBrandHeader(
+                            title: "Guanlan",
+                            subtitle: "Monitor your devices from your HTTPS Hub.",
+                            symbol: "waveform.path.ecg"
+                        )
+                        fields
+                        Text("Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                        connectionStatus
                     }
-                    SecretField(
-                        title: "Access key",
-                        text: $accessKey,
-                        submitLabel: .go,
-                        accessibilityIdentifier: "login.key",
-                        onSubmit: connect
-                    )
-                    .designTextFieldStyle()
-                    .focused($focus, equals: .key)
-                    Toggle("Remember session", isOn: $remember)
-                } header: {
-                    Text("Guanlan Hub")
-                } footer: {
-                    Text("Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device.")
+                    .frame(maxWidth: 580)
+                    .padding(20)
+                    .frame(maxWidth: .infinity)
                 }
-                .disabled(monitor.connecting)
-
-                if monitor.bootstrap == .checking || monitor.bootstrap == .pending {
-                    ProgressView("Checking session")
-                } else if monitor.bootstrap == .delayed {
-                    Label("Storage is taking longer than expected. You can keep editing.", systemImage: "clock")
-                    if monitor.retryQueued {
-                        Text("Retry queued")
-                    } else {
-                        Button("Retry session check") { Task { await monitor.bootstrapIfNeeded(retry: true) } }
-                    }
+                .onChange(of: focus) { previous, current in
+                    if previous == .address { validateAddress = true }
+                    if current == .key { scroll.scrollTo(Field.key, anchor: .center) }
                 }
-
-                if let problem = monitor.problem {
-                    Section {
-                        DesignStatusBanner(message: problem.message, tone: .error)
-                        if problem == .localNetworkDenied || problem == .timeout {
-                            SystemSettingsLink()
-                        }
-                    }
+                .onChange(of: monitor.problem) { _, error in
+                    if error != nil { scroll.scrollTo("status", anchor: .bottom) }
                 }
-
             }
+            .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 submission
+                    .frame(maxWidth: 580)
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                    .background(.bar)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(BrandColors.canvas, ignoresSafeAreaEdges: [])
             }
-            .frame(maxWidth: 600)
-            .designFormContainer()
-            .scrollDismissesKeyboard(.interactively)
+            .background(BrandColors.canvas)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        revealed = false
+                        focus = nil
+                        showingSettings = true
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .accessibilityLabel("Settings")
+                }
+            }
+            .sheet(isPresented: $showingSettings) { SettingsView(localOnly: true) }
+            .toolbarBackground(BrandColors.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Connect to Hub")
             .navigationBarTitleDisplayMode(.inline)
             .designHaptic(.error, trigger: monitor.problem)
+            .onChange(of: phase) { _, new in
+                if new != .active { revealed = false }
+            }
+            .onDisappear { revealed = false }
         }
+    }
+
+    private var fields: some View {
+        MonitorSurface(focused: focus != nil, inset: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                ConnectionField(title: "Hub address", symbol: "network", focused: focus == .address) {
+                    TextField("Hub address", text: $address, prompt: Text(verbatim: "https://hub.example.org").foregroundColor(Color("TextTertiary")))
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .focused($focus, equals: .address)
+                        .submitLabel(.next)
+                        .onChange(of: address) { validateAddress = false }
+                        .onSubmit {
+                            validateAddress = true
+                            focus = destination == nil ? .address : .key
+                        }
+                        .accessibilityIdentifier("login.address")
+                }
+                if addressError {
+                    DesignStatusBanner(message: HubError.invalidAddress.message)
+                        .accessibilityIdentifier("login.address.error")
+                        .padding(.bottom, 10)
+                } else if let destination, focus != .address {
+                    Label {
+                        Text(verbatim: destination).foregroundStyle(.secondary)
+                    } icon: {
+                        Image(systemName: "lock.shield.fill").foregroundStyle(BrandColors.online)
+                    }
+                    .font(.footnote)
+                    .padding(.bottom, 10)
+                }
+                Divider()
+                ConnectionField(title: "Access key", symbol: "key", focused: focus == .key) {
+                    HStack {
+                        Group {
+                            let prompt = Text("Enter access key").foregroundColor(Color("TextTertiary"))
+                            if revealed { TextField("Access key", text: $accessKey, prompt: prompt) }
+                            else { SecureField("Access key", text: $accessKey, prompt: prompt) }
+                        }
+                        .privacySensitive()
+                        .textContentType(.password)
+                        .focused($focus, equals: .key)
+                        .submitLabel(.go)
+                        .onSubmit(connect)
+                        .accessibilityIdentifier("login.key")
+                        Button {
+                            let restore = focus == .key
+                            revealed.toggle()
+                            if restore {
+                                Task { @MainActor in
+                                    await Task.yield()
+                                    focus = .key
+                                }
+                            }
+                        } label: {
+                            Image(systemName: revealed ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(revealed ? Text("Hide password") : Text("Show password"))
+                        .accessibilityIdentifier("login.key.visibility")
+                    }
+                }
+                .id(Field.key)
+                Divider()
+                Toggle("Remember session", isOn: $remember)
+                    .padding(.vertical, 14)
+                    .accessibilityIdentifier("login.remember")
+            }
+            .padding(.horizontal, 18)
+        }
+        .disabled(monitor.connecting)
+    }
+
+    private var connectionStatus: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if monitor.bootstrap == .checking || monitor.bootstrap == .pending {
+                ProgressView("Checking session")
+            } else if monitor.bootstrap == .delayed {
+                Label("Storage is taking longer than expected. You can keep editing.", systemImage: "clock")
+                if monitor.retryQueued {
+                    Text("Retry queued")
+                } else {
+                    Button("Retry session check") { Task { await monitor.bootstrapIfNeeded(retry: true) } }
+                        .designSecondaryAction()
+                }
+            }
+            if let problem = monitor.problem {
+                DesignStatusBanner(message: problem.message)
+                    .accessibilityIdentifier("login.connection.error")
+                if problem == .localNetworkDenied || problem == .timeout {
+                    SystemSettingsLink()
+                }
+            }
+        }
+        .id("status")
     }
 
     @ViewBuilder private var submission: some View {
@@ -131,6 +209,7 @@ struct ConnectView: View {
             HStack(spacing: 8) {
                 if monitor.connecting {
                     ProgressView()
+                        .accessibilityIdentifier("login.progress")
                 }
                 Text(monitor.connecting ? "Connecting" : "Connect")
                     .fontWeight(.semibold)
@@ -144,6 +223,8 @@ struct ConnectView: View {
     }
 
     private func connect() {
+        validateAddress = true
+        revealed = false
         guard monitor.bootstrap.canSubmit, let destination, !accessKey.isEmpty, !monitor.connecting, monitor.problem != .protectedData,
               (monitor.loginRetry ?? .distantPast) <= .now else { return }
         focus = nil

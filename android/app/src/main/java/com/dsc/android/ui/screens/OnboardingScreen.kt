@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.dsc.android.AppState
+import com.dsc.android.ConnectionField
+import com.dsc.android.ConnectionState
+import com.dsc.android.ServerUrlPolicy
 import com.dsc.android.ui.oneui.OneUiButton
 import com.dsc.android.ui.oneui.OneUiButtonSize
 import com.dsc.android.ui.oneui.OneUiButtonVariant
@@ -59,8 +62,17 @@ fun OnboardingScreen(
   val window = OneUiTheme.window
   var baseUrl by remember(state.serverConfig.baseUrl) { mutableStateOf(state.serverConfig.baseUrl) }
   var accessKey by remember(state.serverConfig.accessKey) { mutableStateOf(state.serverConfig.accessKey) }
-  val busy = state.savingConfig || state.loggingIn
-  val canSubmit = baseUrl.isNotBlank() && accessKey.isNotBlank() && !busy
+  val busy = state.savingConfig || state.loggingIn || state.loading
+  var edited by remember(state.connectionFailure) { mutableStateOf(false) }
+  val failure = state.connectionFailure?.takeIf { !edited || it.storageUnavailable }
+  val canSubmit = baseUrl.isNotBlank() && accessKey.isNotBlank() && !busy && failure?.storageUnavailable != true
+  val submit: () -> Unit = {
+    if (canSubmit) {
+      edited = false
+      actions.onSaveServerConfig(baseUrl, accessKey)
+    }
+  }
+  val scheme = remember(baseUrl) { runCatching { ServerUrlPolicy.parse(baseUrl).scheme }.getOrNull() }
 
   val topSpacer = if (window.useCompactTopBar) metrics.spaceL else metrics.spaceXxxl
   val formMaxWidth = if (window.isWide) 540.dp else metrics.contentMaxWidth
@@ -76,8 +88,8 @@ fun OnboardingScreen(
     Column(
       modifier = Modifier
         .weight(1f)
-        .fillMaxWidth()
         .widthIn(max = formMaxWidth)
+        .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .padding(horizontal = metrics.screenMargin),
       verticalArrangement = Arrangement.Top
@@ -102,22 +114,30 @@ fun OnboardingScreen(
       )
       Spacer(Modifier.height(metrics.spaceXl))
 
-      if (state.serverConfig.baseUrl.isNotBlank() && !state.authenticated) {
+      if (state.loggingIn) {
         OneUiNotice(
-          title = "正在使用已保存的配置重连",
-          description = state.serverConfig.baseUrl,
+          title = "正在连接中枢",
+          description = "验证访问权限并读取设备清单",
           tone = OneUiNoticeTone.Info,
           modifier = Modifier.padding(bottom = metrics.spaceM)
         )
       }
 
-      if (!state.message.isNullOrBlank()) {
+      if (failure != null && failure.field == null) {
         OneUiNotice(
-          title = "上一次连接未成功",
-          description = state.message,
+          title = when {
+            failure.storageUnavailable -> "安全配置暂不可用"
+            failure.state == ConnectionState.AccessDenied -> "访问受限"
+            else -> "未能连接中枢"
+          },
+          description = failure.message,
           tone = OneUiNoticeTone.Critical,
           modifier = Modifier.padding(bottom = metrics.spaceM)
         )
+        if (failure.storageUnavailable) {
+          OneUiButton(label = "重新读取", onClick = actions.onRetrySettings, fillWidth = true)
+          Spacer(Modifier.height(metrics.spaceM))
+        }
       }
 
       OneUiGroup {
@@ -129,21 +149,28 @@ fun OnboardingScreen(
         ) {
           OneUiTextField(
             value = baseUrl,
-            onValueChange = { baseUrl = it },
+            onValueChange = { baseUrl = it; edited = true },
             label = "中枢地址",
-            supportingText = "例如 http://192.168.1.10:38472 或 https://你的域名",
+            supportingText = when (scheme) {
+              "http" -> "HTTP 连接未加密，请仅在可信网络使用。建议改用 HTTPS。"
+              "https" -> "使用 HTTPS 加密连接"
+              else -> "例如 https://hub.example 或内网地址与端口"
+            },
+            errorText = failure?.takeIf { it.field == ConnectionField.Address }?.message,
             enabled = !busy,
             imeAction = ImeAction.Next
           )
           OneUiTextField(
             value = accessKey,
-            onValueChange = { accessKey = it },
+            onValueChange = { accessKey = it; edited = true },
             label = "访问密钥",
             password = true,
             enabled = !busy,
             imeAction = ImeAction.Done,
             supportingText = "与中枢的访问密钥一致，仅保存在本机加密存储中。",
-            onVisibleToggle = {}
+            errorText = failure?.takeIf { it.field == ConnectionField.AccessKey }?.message,
+            onVisibleToggle = {},
+            onDone = submit
           )
         }
       }
@@ -153,8 +180,8 @@ fun OnboardingScreen(
     // 底部行动区：主行动固定在拇指可及处（构 + 交），并且让开三键导航栏
     Column(
       modifier = Modifier
-        .fillMaxWidth()
         .widthIn(max = formMaxWidth)
+        .fillMaxWidth()
         .background(colors.canvas)
         .navigationBarsPadding()
         .padding(horizontal = metrics.screenMargin, vertical = metrics.spaceM),
@@ -165,20 +192,17 @@ fun OnboardingScreen(
         label = when {
           state.savingConfig -> "保存中"
           state.loggingIn -> "连接中"
+          failure != null && !failure.storageUnavailable -> "重新连接"
           else -> "保存并连接"
         },
-        onClick = if (canSubmit) {
-          { actions.onSaveServerConfig(baseUrl, accessKey) }
-        } else {
-          null
-        },
+        onClick = if (canSubmit) submit else null,
         fillWidth = true,
         size = OneUiButtonSize.Regular,
         loading = busy,
         enabled = busy || canSubmit
       )
       OneUiText(
-        text = if (canSubmit || busy) "" else "请填写中枢地址与访问密钥。",
+        text = if (canSubmit || busy || failure?.storageUnavailable == true) "" else "请填写中枢地址与访问密钥。",
         role = OneUiTextRole.Caption,
         color = colors.textTertiary
       )

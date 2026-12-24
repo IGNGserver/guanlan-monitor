@@ -64,9 +64,9 @@ test("Windows updates match the running architecture exactly and never fall back
   assert.equal(selectUpdate([both], "1.0.0", "preview", "windows-gui", "aarch64").available, false);
 });
 test("assetName keeps Linux and macOS contracts while requiring Windows architecture", () => {
-  assert.equal(assetName("windows-gui", "2.0.0", "x64"), "guanlan-windows-setup-v2.0.0-x64.exe");
-  assert.equal(assetName("windows-gui", "2.0.0", "amd64"), "guanlan-windows-setup-v2.0.0-x64.exe");
-  assert.equal(assetName("windows-gui", "2.0.0", "arm64"), "guanlan-windows-setup-v2.0.0-arm64.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "x64"), "guanlan-windows-setup-x64-v2.0.0.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "amd64"), "guanlan-windows-setup-x64-v2.0.0.exe");
+  assert.equal(assetName("windows-gui", "2.0.0", "arm64"), "guanlan-windows-setup-arm64-v2.0.0.exe");
   assert.equal(assetName("windows-gui", "2.0.0", "aarch64"), null);
   assert.equal(assetName("windows-gui", "2.0.0", ""), null);
   assert.equal(assetName("linux-gui", "2.0.0", "x64"), "guanlan-linux-v2.0.0.deb");
@@ -123,4 +123,15 @@ test("rate-limit retry deadline survives restarts and manual checks", async () =
     await new DeviceUpdates(file, "1.0.0", "windows-gui", "x64", request, () => now).check("preview", true);
     assert.equal(calls, 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("both Windows naming generations preserve native architecture", () => {
+  for (const arch of WINDOWS_ARCHES) {
+    for (const name of [`guanlan-windows-setup-${arch}-v3.0.193.exe`, `guanlan-windows-setup-v3.0.193-${arch}.exe`]) {
+      const candidate = release("3.0.193");
+      candidate.assets = [windowsAsset("3.0.193", name)];
+      assert.equal(selectUpdate([candidate], "3.0.192", "stable", "windows-gui", arch).assetName, name);
+      assert.equal(selectUpdate([candidate], "3.0.192", "stable", "windows-gui", arch === "x64" ? "arm64" : "x64").available, false);
+    }
+  }
 });

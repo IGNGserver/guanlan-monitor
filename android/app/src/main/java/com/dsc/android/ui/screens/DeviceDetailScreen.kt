@@ -2,6 +2,7 @@ package com.dsc.android.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -133,6 +134,12 @@ fun DeviceDetailScreen(
     }
   }
 
+  BackHandler(enabled = (embedded || state.currentScreen == com.dsc.android.AppScreen.DeviceDetail) &&
+    tab == DetailTab.Hardware && openBlock != null && state.editingDeviceId == null) {
+    openBlock = null
+    openTabId = "total"
+  }
+
   // 从首页点某个读数进来：直接落到「硬件」里那一类，不让人再找一次（交）
   LaunchedEffect(state.focusedBlock, state.loadingMetrics, data?.device?.deviceId) {
     val blockKey = state.focusedBlock ?: return@LaunchedEffect
@@ -160,7 +167,9 @@ fun DeviceDetailScreen(
   val issues = remember(summary, data, now / 60_000) {
     buildList {
       summary?.let { addAll(summaryAttention(it, now)) }
-      data?.let { snapshot -> addAll(metricsAttention(snapshot).filter { item -> none { it.key == item.key } }) }
+      if (summary?.status == "online" && data != null) {
+        addAll(metricsAttention(data).filter { item -> none { it.key == item.key } })
+      }
     }.sortedBy { it.severity.rank }
   }
 
@@ -170,7 +179,7 @@ fun DeviceDetailScreen(
   }
   val tabIds = tabs.map { it.id }
   val effectiveTab = if (openTabId in tabIds) openTabId else (tabIds.firstOrNull() ?: "total")
-  val online = (data?.status ?: summary?.status) == "online"
+  val status = summary?.status ?: data?.status
 
   Box(
     modifier = Modifier
@@ -182,7 +191,7 @@ fun DeviceDetailScreen(
         OneUiTopBar(
           title = data?.device?.hostname ?: summary?.hostname ?: "设备",
           subtitle = buildString {
-            append(if (online) "在线" else "离线")
+            append(connectionLabel(status))
             append(" · ")
             append(relativeTimeLabel(data?.lastSeenAt ?: summary?.lastSeenAt, now))
             append("上报")
@@ -290,7 +299,7 @@ fun DeviceDetailScreen(
         }
       }
 
-      val detailPills = remember(state.dataSource, state.loggingIn, state.refreshing, state.cacheSavedAt, data?.sampling, liveRange, currentGroup, now / 30_000) {
+      val detailPills = remember(state.dataSource, state.loggingIn, state.refreshing, state.cacheSavedAt, state.metricsError, data?.sampling, liveRange, currentGroup, now / 30_000) {
         buildList {
           if (state.dataSource == RemoteDataSource.Cache && !state.loggingIn && !state.refreshing) {
             add(
@@ -303,6 +312,12 @@ fun DeviceDetailScreen(
                 onClick = actions.onRefresh
               )
             )
+          }
+          if (state.metricsError != null && data != null) {
+            add(OneUiStatusPillItem(
+              key = "metrics-error", label = "指标刷新失败，显示上次数据", value = "重试",
+              tone = OneUiPillTone.Warning, onClick = actions.onRefresh
+            ))
           }
           if (deviceId != null) {
             add(
@@ -487,8 +502,10 @@ private val RangeOptions = listOf(
 
 private fun LazyListScope.loadingOrError(data: MetricsDto?, state: AppState, actions: GuanlanActions): Boolean {
   if (data != null) return false
-  val error = state.metricsError
-  if (error == null || state.loadingMetrics) {
+  val error = state.metricsError ?: if (state.dataSource == RemoteDataSource.Cache || !state.authenticated) {
+    "当前离线，尚无此设备的缓存数据"
+  } else "此时间范围内暂无数据"
+  if (state.loadingMetrics || state.refreshing || state.loggingIn) {
     item(key = "detail-skeleton") {
       Column(verticalArrangement = Arrangement.spacedBy(OneUiTheme.metrics.cardGap)) {
         OneUiSkeleton(height = 220.dp)
@@ -643,6 +660,7 @@ private fun DeviceIssues(issues: List<AttentionItem>, onOpenBlock: (DeviceBlockK
               AttentionSeverity.Critical -> OneUiIconTone.Critical
               AttentionSeverity.Warning -> OneUiIconTone.Warning
               AttentionSeverity.Offline -> OneUiIconTone.Offline
+              AttentionSeverity.Unknown -> OneUiIconTone.Neutral
             }
           )
         },
@@ -686,7 +704,7 @@ private fun toneFor(value: Double?, warning: Double, critical: Double): OneUiPil
 internal fun buildOverviewCards(data: MetricsDto): List<Pair<ChartCardModel, DeviceBlockKey>> = buildList {
   val series = data.series
   val latest = data.latest
-  val cpuNow = com.dsc.android.seriesStats(series.cpuUsagePercent)?.latest
+  val cpuNow = com.dsc.android.latestValue(series.cpuUsagePercent)
   add(
     ChartCardModel(
       title = "CPU 占用",
@@ -703,7 +721,7 @@ internal fun buildOverviewCards(data: MetricsDto): List<Pair<ChartCardModel, Dev
       axisFormatter = percentAxis
     ) to DeviceBlockKey.Cpu
   )
-  val memNow = com.dsc.android.seriesStats(series.memoryUsagePercent)?.latest
+  val memNow = com.dsc.android.latestValue(series.memoryUsagePercent)
   add(
     ChartCardModel(
       title = "内存占用",
@@ -719,7 +737,7 @@ internal fun buildOverviewCards(data: MetricsDto): List<Pair<ChartCardModel, Dev
       axisFormatter = percentAxis
     ) to DeviceBlockKey.Memory
   )
-  val writeNow = com.dsc.android.seriesStats(series.diskWriteBytesPerSec)?.latest
+  val writeNow = com.dsc.android.latestValue(series.diskWriteBytesPerSec)
   add(
     ChartCardModel(
       title = "硬盘读写",
@@ -732,7 +750,7 @@ internal fun buildOverviewCards(data: MetricsDto): List<Pair<ChartCardModel, Dev
       note = "容量 ${buildUsage(latest.diskUsedBytes, latest.diskTotalBytes)}"
     ) to DeviceBlockKey.Disk
   )
-  val txNow = com.dsc.android.seriesStats(series.networkTxBytesPerSec)?.latest
+  val txNow = com.dsc.android.latestValue(series.networkTxBytesPerSec)
   add(
     ChartCardModel(
       title = "网络",
@@ -847,7 +865,7 @@ private fun LazyListScope.hardwareItems(
         }
         Column(modifier = Modifier.weight(1f)) {
           OneUiText(text = openBlock.label, role = OneUiTextRole.Title)
-          OneUiText(text = "读数为当前值；图下为所选时间范围内的均值与峰值", role = OneUiTextRole.ChartLabel, color = colors.textTertiary)
+          OneUiText(text = if (snapshot.sampling == null) "图下显示所选时间范围内的均值与峰值" else "已抽样，仅显示样本峰值与低值", role = OneUiTextRole.ChartLabel, color = colors.textTertiary)
         }
         if (openBlock != DeviceBlockKey.Fan) {
           OneUiIconButton(contentDescription = "编辑${openBlock.label}的记录项", onClick = { actions.onOpenBlockEditor(snapshot.device.deviceId, openBlock) }) {
@@ -1036,7 +1054,7 @@ private fun cpuUsageCard(title: String, points: List<SamplePointDto>): ChartCard
   valueFormatter = ::formatPercent,
   fixedMaxValue = 100.0,
   thresholds = usageThresholds(AttentionThresholds.CPU_WARNING, AttentionThresholds.CPU_CRITICAL),
-  tone = toneFor(com.dsc.android.seriesStats(points)?.latest, AttentionThresholds.CPU_WARNING, AttentionThresholds.CPU_CRITICAL),
+  tone = toneFor(com.dsc.android.latestValue(points), AttentionThresholds.CPU_WARNING, AttentionThresholds.CPU_CRITICAL),
   axisFormatter = percentAxis
 )
 
@@ -1046,7 +1064,7 @@ private fun cpuTemperatureCard(title: String, points: List<SamplePointDto>): Cha
   valueFormatter = ::formatCelsius,
   includeZero = false,
   thresholds = temperatureThresholds(AttentionThresholds.CPU_TEMP_WARNING, AttentionThresholds.CPU_TEMP_CRITICAL),
-  tone = toneFor(com.dsc.android.seriesStats(points)?.latest, AttentionThresholds.CPU_TEMP_WARNING, AttentionThresholds.CPU_TEMP_CRITICAL)
+  tone = toneFor(com.dsc.android.latestValue(points), AttentionThresholds.CPU_TEMP_WARNING, AttentionThresholds.CPU_TEMP_CRITICAL)
 )
 
 /**
@@ -1058,7 +1076,7 @@ private fun MemoryTab(data: MetricsDto, selectedWindow: MetricWindow, chartWindo
   val latest = data.latest
   val series = data.series
   val bytes: (Double?) -> String = { formatBytes(it ?: 0.0) }
-  val memNow = com.dsc.android.seriesStats(series.memoryUsagePercent)?.latest
+  val memNow = com.dsc.android.latestValue(series.memoryUsagePercent)
   OneUiChartCardGrid(
     cards = buildList {
       add(
@@ -1140,7 +1158,7 @@ private fun ioCard(title: String, read: List<SamplePointDto>, write: List<Sample
   title = title,
   series = listOf(ChartSeriesModel("读取", read, 0), ChartSeriesModel("写入", write, 2)),
   valueFormatter = ::formatSpeed,
-  headlineCaption = "当前读取 · 写入 ${formatSpeed(com.dsc.android.seriesStats(write)?.latest)}"
+  headlineCaption = "当前读取 · 写入 ${formatSpeed(com.dsc.android.latestValue(write))}"
 )
 
 private fun capacityCard(title: String, points: List<SamplePointDto>, usage: String): ChartCardModel = ChartCardModel(
@@ -1150,7 +1168,7 @@ private fun capacityCard(title: String, points: List<SamplePointDto>, usage: Str
   fixedMaxValue = 100.0,
   headlineCaption = "当前 · $usage",
   thresholds = usageThresholds(AttentionThresholds.DISK_WARNING, AttentionThresholds.DISK_CRITICAL),
-  tone = toneFor(com.dsc.android.seriesStats(points)?.latest, AttentionThresholds.DISK_WARNING, AttentionThresholds.DISK_CRITICAL),
+  tone = toneFor(com.dsc.android.latestValue(points), AttentionThresholds.DISK_WARNING, AttentionThresholds.DISK_CRITICAL),
   axisFormatter = percentAxis
 )
 
@@ -1403,7 +1421,7 @@ private fun rateCard(title: String, rx: List<SamplePointDto>, tx: List<SamplePoi
   title = title,
   series = listOf(ChartSeriesModel("接收", rx, 0), ChartSeriesModel("发送", tx, 2)),
   valueFormatter = ::formatSpeed,
-  headlineCaption = "当前接收 · 发送 ${formatSpeed(com.dsc.android.seriesStats(tx)?.latest)}",
+  headlineCaption = "当前接收 · 发送 ${formatSpeed(com.dsc.android.latestValue(tx))}",
   note = linkMbps?.takeIf { it > 0 }?.let { "链路 ${String.format("%.0f", it)} Mbps，满速约 ${formatSpeed(it * 1_000_000 / 8)}" }
 )
 
@@ -1464,7 +1482,7 @@ private fun gpuTemperatureCard(title: String, points: List<SamplePointDto>): Cha
   valueFormatter = ::formatCelsius,
   includeZero = false,
   thresholds = temperatureThresholds(AttentionThresholds.GPU_TEMP_WARNING, AttentionThresholds.GPU_TEMP_CRITICAL),
-  tone = toneFor(com.dsc.android.seriesStats(points)?.latest, AttentionThresholds.GPU_TEMP_WARNING, AttentionThresholds.GPU_TEMP_CRITICAL)
+  tone = toneFor(com.dsc.android.latestValue(points), AttentionThresholds.GPU_TEMP_WARNING, AttentionThresholds.GPU_TEMP_CRITICAL)
 )
 
 @Composable

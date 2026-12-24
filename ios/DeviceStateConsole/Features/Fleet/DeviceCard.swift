@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 /// A snapshot reader only. Workspace owns the one overview query for this window.
@@ -29,8 +28,14 @@ struct DeviceCard: View {
                 HStack { statusAndTime }
                 VStack(alignment: .leading, spacing: 3) { statusAndTime }
             }
+            if !device.platformLine.isEmpty {
+                Text(device.platformLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(type.isAccessibilitySize ? nil : 2)
+            }
             if showReading && device.state == .online {
-                if let issue = monitor.fleet.concern(device.key)?.leading {
+                if let issue = monitor.attention.byDevice[device.key]?.leading {
                     Label(issue.label, systemImage: issue.symbol)
                         .foregroundStyle(issue.severity == .critical ? BrandColors.critical : BrandColors.warning)
                 }
@@ -38,6 +43,10 @@ struct DeviceCard: View {
                     Text("Last known readings").font(.caption).foregroundStyle(.secondary)
                 }
                 readings
+                if let percent = device.gpuMemoryUsagePercent, (0...100).contains(percent),
+                   !device.unavailableMetrics.contains("gpuMemory") {
+                    ReadingRow(tr("Video memory used"), ReadingUnit.percent.format(percent)).font(.caption)
+                }
                 if trends, monitor.confirmed { trend }
             }
         }
@@ -46,7 +55,7 @@ struct DeviceCard: View {
         .padding(trends ? 16 : 4)
         .background(trends ? BrandColors.group : Color.clear, in: shape)
         .overlay {
-            if router.currentDestination?.deviceKey == device.key {
+            if showReading && router.currentDestination?.deviceKey == device.key {
                 shape.stroke(.tint, lineWidth: 2)
             }
         }
@@ -66,14 +75,13 @@ struct DeviceCard: View {
     }
 
     @ViewBuilder private var readings: some View {
-        let resources = router.resource.map { [$0] } ?? [.cpu, .memory, .disk]
+        let resources = router.resource.map { [$0] } ?? [.cpu, .memory, .disk, .gpu]
         let available = resources.filter { device.percentage($0) != nil }
         if available.isEmpty {
             Text("No usable readings").font(.caption)
         } else {
-            let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
-                AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-            layout {
+            let minimum: CGFloat = type.isAccessibilitySize ? 150 : 70
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), alignment: .leading)], spacing: 8) {
                 ForEach(available, id: \.self) { metric in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(metric.title).font(.caption).foregroundStyle(.secondary)
@@ -90,26 +98,18 @@ struct DeviceCard: View {
         if let snapshot = state.overview.value, snapshot.window == state.overviewWindow.rawValue,
            let row = snapshot.instances.first(where: { DeviceKey($0.deviceId) == device.key }) {
             let metric = state.fleetMetric
-            let trace = Trace(id: "trend", name: metric.rawValue, points: metric.samples(row), budget: 60)
+            let trace = Trace(id: "trend", name: metric.rawValue, points: metric.samples(row, summary: device),
+                              budget: 60, bucket: state.overviewWindow.bucketSeconds,
+                              sampling: metric.resource == .network ? nil : snapshot.sampling)
             if !trace.runs.isEmpty {
                 HStack {
                     Text(tr(metric.rawValue))
                     Spacer()
                     Text(state.overviewWindow.rawValue)
                 }.font(.caption).foregroundStyle(.secondary)
-                Chart {
-                    ForEach(trace.runs) { run in
-                        ForEach(run.points, id: \.timestamp) { point in
-                            LineMark(x: .value(tr("Time"), point.timestamp),
-                                     y: .value(metric.rawValue, point.value),
-                                     series: .value("Run", run.id))
-                        }
-                    }
-                }
-                .chartXAxis(.hidden).chartYAxis(.hidden)
-                .foregroundStyle(BrandColors.series(0))
-                .frame(height: 52)
-                .accessibilityLabel(tr(metric.rawValue))
+                MetricSparkline(trace: trace, colorIndex: 0)
+                    .frame(height: 52)
+                    .accessibilityLabel(tr(metric.rawValue))
             }
         }
     }
@@ -162,5 +162,13 @@ struct FleetDashboard: View {
             .padding(16)
             .background(BrandColors.group, in: RoundedRectangle(cornerRadius: DesignMetrics.cardRadius))
         }
+    }
+}
+
+extension DeviceSummary {
+    var platformLine: String {
+        let system = platform ?? (os == "unknown" ? nil : os)
+        return [system, arch, agentVersion.map { "Agent " + $0 }, group]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

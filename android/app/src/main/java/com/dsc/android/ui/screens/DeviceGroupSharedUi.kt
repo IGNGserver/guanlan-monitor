@@ -92,7 +92,7 @@ internal fun InGroupPeerSwitcherRow(
         leadingIcon = {
           OneUiStatusDot(
             color = if (isCurrent) colors.textOnAccent else if (online) colors.online else colors.offline,
-            description = if (online) "在线" else "离线"
+            description = connectionLabel(peer.status)
           )
         }
       )
@@ -175,7 +175,7 @@ internal fun GroupedDeviceSwitcherSheet(
           OneUiListItem(
             title = if (isCurrent) "${device.hostname}（当前）" else device.hostname,
             subtitle = buildString {
-              append(if (online) "在线" else "离线")
+              append(connectionLabel(device.status))
               device.normalizedGroup()?.let { append(" · $it") }
               if (online) {
                 append(" · CPU ${formatPercent(device.cpuUsagePercent)} · 内存 ${formatPercent(device.memoryUsagePercent)}")
@@ -423,7 +423,7 @@ internal fun GroupMembersSheet(
             }
             OneUiListItem(
               title = device.hostname,
-              subtitle = "${if (device.status == "online") "在线" else "离线"} · ${osLabel(device.os)}",
+              subtitle = "${connectionLabel(device.status)} · ${osLabel(device.os)}",
               onClick = toggle,
               leading = {
                 OneUiCheckbox(checked = checked, onCheckedChange = { toggle() }, label = "保留 ${device.hostname}")
@@ -451,7 +451,7 @@ internal fun GroupMembersSheet(
             OneUiListItem(
               title = device.hostname,
               subtitle = buildString {
-                append(if (device.status == "online") "在线" else "离线")
+                append(connectionLabel(device.status))
                 append(" · ")
                 append(osLabel(device.os))
                 append(" · ")
@@ -624,7 +624,7 @@ internal fun CreateOrAssignGroupSheet(
         }
         OneUiListItem(
           title = device.hostname,
-          subtitle = "${if (device.status == "online") "在线" else "离线"} · ${osLabel(device.os)} · 当前：${currentGroup ?: "未分组"}",
+          subtitle = "${connectionLabel(device.status)} · ${osLabel(device.os)} · 当前：${currentGroup ?: "未分组"}",
           onClick = toggle,
           leading = {
             OneUiCheckbox(

@@ -113,6 +113,8 @@ struct LiveView: View {
         Button { settings.paused.toggle() } label: {
             Label(settings.paused ? tr("Resume") : tr("Pause"), systemImage: settings.paused ? "play" : "pause")
         }
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .hoverEffect(.highlight)
         .accessibilityIdentifier("live.pause")
         .designHaptic(.lightImpact, trigger: settings.paused)
     }
@@ -129,9 +131,10 @@ struct LiveView: View {
             } else if let connection, connection.state != "ready" {
                 Label(connection.state == "connecting" ? tr("Connecting") : tr("Disconnected"), systemImage: "bolt.slash")
             } else if buffer.expired(at: now, interval: settings.interval) {
-                Label(tr("Waiting for a sample"), systemImage: "clock")
+                ProgressView(tr("Waiting for a sample"))
             } else {
                 Label(tr("Live"), systemImage: "waveform.path.ecg")
+                    .foregroundStyle(BrandColors.online)
             }
             if let conflict = connection?.identityConflictAt {
                 ReadingRow(tr("Identity conflict"), conflict.formatted(date: .abbreviated, time: .standard))
@@ -169,12 +172,8 @@ struct LiveView: View {
             }
         }
         Section("CPU") {
-            let cpu = buffer.history.compactMap { sample in
-                sample.cpuPercent.map { SamplePoint(timestamp: sample.observedAt, value: $0) }
-            }
-            TraceChart(traces: [Trace(id: "cpu", name: "CPU", points: cpu)], unit: .percent,
-                       thresholds: monitor.preferences.thresholds[.cpu],
-                       cursor: Binding(get: { settings.cursor }, set: { settings.cursor = $0 }))
+            LiveMetricChart(history: buffer.history, thresholds: monitor.preferences.thresholds[.cpu],
+                            cursor: Binding(get: { settings.cursor }, set: { settings.cursor = $0 }))
         }
     }
 

@@ -82,6 +82,7 @@ extension WidgetSeverity {
 
 extension HealthIssue {
     var label: String {
+        if let detailLabel { return detailLabel }
         guard let resource, let value, let threshold else { return WidgetStatus.offline.label }
         let percentage = (value / 100).formatted(.percent.precision(.fractionLength(0...2)))
         let limit = (Double(threshold) / 100).formatted(.percent)
@@ -89,7 +90,8 @@ extension HealthIssue {
     }
 
     var symbol: String {
-        resource == nil ? WidgetStatus.offline.symbol :
+        if detailID == "stale" { return "clock.badge.exclamationmark" }
+        return resource == nil ? WidgetStatus.offline.symbol :
             (severity == .critical ? "exclamationmark.octagon" : "exclamationmark.triangle")
     }
 }

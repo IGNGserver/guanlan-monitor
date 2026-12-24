@@ -129,10 +129,24 @@ struct TrafficView: View {
 
     private func totals(_ report: TrafficCalendarResponse) -> some View {
         Section(label(report.rangeStart, report.rangeEnd)) {
-            ReadingRow(tr("Received"), ReadingUnit.bytes.format(report.totalRxBytes))
-                .accessibilityIdentifier("traffic.received")
-            ReadingRow(tr("Sent"), ReadingUnit.bytes.format(report.totalTxBytes))
-            ReadingRow(tr("Total"), ReadingUnit.bytes.format(report.totalTxBytes + report.totalRxBytes))
+            if report.records.isEmpty && report.totalRxBytes == 0 && report.totalTxBytes == 0 {
+                Label(tr("No observations in this range"), systemImage: "calendar.badge.exclamationmark")
+                ReadingRow(tr("Received"), "—")
+                    .accessibilityIdentifier("traffic.received")
+                ReadingRow(tr("Sent"), "—")
+            } else {
+                ReadingRow(tr("Received"), ReadingUnit.bytes.format(report.totalRxBytes))
+                    .accessibilityIdentifier("traffic.received")
+                ReadingRow(tr("Sent"), ReadingUnit.bytes.format(report.totalTxBytes))
+                ReadingRow(tr("Total"), ReadingUnit.bytes.format(report.totalTxBytes + report.totalRxBytes))
+                let total = report.totalRxBytes + report.totalTxBytes
+                if total > 0 {
+                    ProgressView(value: report.totalRxBytes, total: total)
+                        .tint(BrandColors.series(0))
+                        .accessibilityLabel(tr("Received"))
+                        .accessibilityValue(ReadingUnit.percent.format(100 * report.totalRxBytes / total))
+                }
+            }
         }
     }
 
@@ -190,7 +204,9 @@ struct TrafficView: View {
 
     private func records(_ report: TrafficCalendarResponse) -> some View {
         Section {
-            if report.records.isEmpty { Text(tr("No observations in this range")) }
+            if report.records.isEmpty && (report.totalRxBytes > 0 || report.totalTxBytes > 0) {
+                Text(tr("No observations in this range"))
+            }
             ForEach(report.records.reversed(), id: \.timestamp) { sample in
                 DisclosureGroup {
                     ReadingRow(tr("Received"), ReadingUnit.bytes.format(sample.rxBytes))

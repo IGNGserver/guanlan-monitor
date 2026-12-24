@@ -44,7 +44,8 @@ internal fun chartWindowFor(metrics: MetricsDto, selectedWindow: MetricWindow): 
   return ChartWindow.from(
     window = selectedWindow,
     rangeStart = metrics.rangeStart.takeIf { hasMatchingServerRange },
-    rangeEnd = metrics.rangeEnd.takeIf { hasMatchingServerRange }
+    rangeEnd = metrics.rangeEnd.takeIf { hasMatchingServerRange },
+    sampling = metrics.sampling
   )
 }
 
@@ -717,7 +718,7 @@ internal fun metricPoint(
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun selectedPointValue(points: List<SamplePointDto>, window: MetricWindow): Double? =
-  com.dsc.android.seriesStats(points)?.latest
+  com.dsc.android.latestValue(points)
 
 internal fun temperatureRoleLabel(role: String): String = when (role) {
   "cpu_package" -> "CPU 封装"

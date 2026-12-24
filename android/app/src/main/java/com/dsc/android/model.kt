@@ -580,6 +580,20 @@ enum class RemoteDataSource {
   Cache
 }
 
+/** Session phase is derived from the same snapshot as navigation and telemetry. */
+enum class ConnectionState {
+  Restoring, Unconfigured, Connecting, Connected, Offline, AuthenticationRequired, AccessDenied, Failed
+}
+
+enum class ConnectionField { Address, AccessKey }
+
+data class ConnectionFailure(
+  val message: String,
+  val field: ConnectionField? = null,
+  val state: ConnectionState = ConnectionState.Failed,
+  val storageUnavailable: Boolean = false
+)
+
 enum class ScreenTransitionDirection {
   Forward,
   Backward,
@@ -588,7 +602,9 @@ enum class ScreenTransitionDirection {
 
 data class AppState(
   val serverConfig: ServerConfig = ServerConfig(),
+  val sessionGeneration: Long = 0,
   val loading: Boolean = true,
+  val connectionFailure: ConnectionFailure? = null,
   val authenticated: Boolean = false,
   val dataSource: RemoteDataSource = RemoteDataSource.Empty,
   val cacheSavedAt: String? = null,
@@ -597,6 +613,8 @@ data class AppState(
   val refreshing: Boolean = false,
   val loadingMetrics: Boolean = false,
   val loadingTraffic: Boolean = false,
+  val loadingOverview: Boolean = false,
+  val overviewError: String? = null,
   /** 读取失败的原因：错误必须留在页面上并带重试出口，而不是只闪一条 Snackbar（交）。 */
   val metricsError: String? = null,
   val trafficError: String? = null,
@@ -607,12 +625,10 @@ data class AppState(
   /** 首页趋势小图的时间范围：与设备页粒度分开，首页看大势、设备页看细节。 */
   val overviewWindow: MetricWindow = MetricWindow.OneHour,
   val metrics: MetricsDto? = null,
-  /**
-   * 关注规则用的各设备指标快照（温度、硬盘健康、存储池只在指标里有）。
-   * 每分钟后台拉一次，也复用打开设备页时读到的快照。
-   */
+  /** Full-resolution hardware snapshots can outlive a failed check. Coverage never does. */
   val attentionMetrics: Map<String, MetricsDto> = emptyMap(),
   val attentionCheckedAt: String? = null,
+  val attentionCoverage: AttentionCoverage = AttentionCoverage(),
   val overviewMetrics: OverviewMetricsDto? = null,
   val trafficCalendar: TrafficCalendarDto? = null,
   val trafficMode: TrafficCalendarMode = TrafficCalendarMode.Day,
@@ -624,12 +640,6 @@ data class AppState(
   val editingBlockKey: DeviceBlockKey? = null,
   val editingInstanceId: String? = null,
   val savingMetricConfig: Boolean = false,
-  val updateInfo: UpdateInfoDto? = null,
-  val updateChannel: String = if (BuildConfig.RELEASE_CHANNEL == "stable") "stable" else "preview",
-  val updateDownloading: Boolean = false,
-  val updateProgress: Float = 0f,
-  val updateInstallerUri: String? = null,
-  val dismissedUpdateVersion: String? = null,
   val collapsedGroups: Set<String> = emptySet(),
   val compactDeviceList: Boolean = false,
   val groupScopedSort: Boolean = true,
@@ -643,7 +653,24 @@ data class AppState(
   /** 当前可见的实时视图（进程 / 容器 / 实时曲线）；离开页面即清空，不在后台轮询。 */
   val live: LiveUiState? = null,
   val message: String? = null
-)
+) {
+  val connectionState: ConnectionState
+    get() = when {
+      loading -> ConnectionState.Restoring
+      savingConfig || loggingIn -> ConnectionState.Connecting
+      dataSource == RemoteDataSource.Cache -> ConnectionState.Offline
+      connectionFailure != null -> connectionFailure.state
+      authenticated -> ConnectionState.Connected
+      else -> ConnectionState.Unconfigured
+    }
+
+  val canBrowse: Boolean
+    get() = authenticated || dataSource == RemoteDataSource.Cache
+
+  val needsCredentials: Boolean
+    get() = connectionState == ConnectionState.AccessDenied ||
+      connectionState == ConnectionState.AuthenticationRequired
+}
 
 /* ---------- 实时查询（只读、临时，不进历史时间序列；与 packages/shared/src/live.ts 对齐） ---------- */
 

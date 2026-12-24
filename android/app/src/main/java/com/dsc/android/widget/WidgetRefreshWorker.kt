@@ -22,11 +22,12 @@ class WidgetRefreshWorker(
     }
 
     val store = WidgetSnapshotStore(applicationContext)
+    val generation = store.generation()
     val previous = store.read() ?: WidgetSnapshot()
     return try {
       val loader = WidgetDataLoader(applicationContext)
       val snapshot = loader.refresh(inventory, previous)
-      store.write(snapshot)
+      if (!store.write(snapshot, generation)) return Result.success()
       WidgetUpdater.updateAll(applicationContext)
       Result.success()
     } catch (cancelled: CancellationException) {
@@ -36,7 +37,7 @@ class WidgetRefreshWorker(
         lastAttemptAt = System.currentTimeMillis(),
         lastError = WidgetSnapshotMapper.friendlyError(error)
       )
-      store.write(failed)
+      if (!store.write(failed, generation)) return Result.success()
       WidgetUpdater.updateAll(applicationContext)
       if (error is IOException && runAttemptCount < 2) Result.retry() else Result.failure()
     }

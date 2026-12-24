@@ -4,10 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +38,9 @@ import com.dsc.android.AppState
 import com.dsc.android.AttentionItem
 import com.dsc.android.AttentionSeverity
 import com.dsc.android.DeviceSummaryDto
+import com.dsc.android.RemoteDataSource
+import com.dsc.android.ui.oneui.OneUiNotice
+import com.dsc.android.ui.oneui.OneUiNoticeTone
 import com.dsc.android.collectAttention
 import com.dsc.android.ui.oneui.OneUiEmptyState
 import com.dsc.android.ui.oneui.OneUiFilterChip
@@ -71,7 +71,6 @@ import kotlinx.coroutines.launch
  * 关注（构）：把散在各设备里的问题按「严重 → 警告 → 离线」排成一张清单。
  * 每一行回答三件事：哪台、什么、离阈值多远；点一下直达对应类别的图表。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean) {
   val colors = OneUiTheme.colors
@@ -82,7 +81,9 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
   val scope = rememberCoroutineScope()
   val now = rememberNowMillis()
 
-  val devices = state.devices.sortedWith(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })
+  val devices = remember(state.devices) {
+    state.devices.sortedWith(compareBy<DeviceSummaryDto> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.hostname })
+  }
   val deviceGroupsById = remember(devices) { devices.associate { it.deviceId to it.normalizedGroup() } }
   val allGroupSections = remember(devices) { buildDeviceGroupSections(devices, emptyMap()) }
   val hasNamedGroups = remember(allGroupSections) { allGroupSections.any { !it.isUngrouped } }
@@ -103,17 +104,26 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
       }
     }
   }
-  val groups = AttentionSeverity.entries.associateWith { severity -> items.filter { it.severity == severity } }
-  val onlineIds = devices.filter { it.status == "online" }.map { it.deviceId }
-  val covered = onlineIds.count { it in state.attentionMetrics }
+  val groups = remember(items) { items.groupBy { it.severity } }
+  val scopeDevices = remember(devices, activeGroupFilter) { devices.filter { it.matchesGroup(activeGroupFilter) } }
+  val onlineIds = remember(scopeDevices) { scopeDevices.filter { it.status == "online" }.map { it.deviceId } }
+  val coverage = state.attentionCoverage
+  val covered = onlineIds.count { it in coverage.checked }
+  val failed = onlineIds.count { it in coverage.failed }
+  val complete = state.dataSource == RemoteDataSource.Live && coverage.complete(onlineIds)
+  val alerts = items.filter { it.severity.isAlert }
+  val affected = alerts.map { it.deviceId }.distinct().size
+  val progress = "已检查 $covered / ${onlineIds.size} 台在线设备"
 
   Box(modifier = Modifier.fillMaxSize().background(colors.canvas)) {
     Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
       OneUiTopBar(
         title = "需要关注",
         subtitle = when {
+          scopeDevices.isEmpty() -> "暂无设备"
+          !complete -> progress
           items.isEmpty() -> "没有需要处理的问题"
-          else -> "${items.size} 项 · 检查于 ${relativeTimeLabel(state.attentionCheckedAt ?: state.cacheSavedAt, now)}"
+          else -> "$affected 台设备 · ${alerts.size} 条告警 · ${relativeTimeLabel(state.attentionCheckedAt ?: state.cacheSavedAt, now)}"
         },
         collapse = collapse,
         onCollapsedTitleClick = { scope.launch { listState.animateScrollToItem(0) } },
@@ -184,66 +194,61 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
           )
         }
 
-        if (items.isEmpty()) {
-          item(key = "all-clear") {
+        if (!complete && scopeDevices.isNotEmpty()) {
+          item(key = "incomplete", contentType = "coverage") {
+            OneUiNotice(
+              title = progress,
+              description = when {
+                state.dataSource != RemoteDataSource.Live -> "当前离线，正在显示上次数据。重新连接后可继续检查。"
+                failed > 0 -> "$failed 台检查失败，已保留上次读数。可点按右上角重新检查。"
+                coverage.running -> "正在检查温度、硬盘健康和存储池。"
+                else -> "部分设备尚未完成检查，请重新检查。"
+              },
+              tone = if (coverage.running && failed == 0) OneUiNoticeTone.Info else OneUiNoticeTone.Warning
+            )
+          }
+        }
+
+        if (items.isEmpty() && (scopeDevices.isEmpty() || complete)) {
+          item(key = "all-clear", contentType = "empty") {
             OneUiEmptyState(
-              title = if (devices.isEmpty()) "还没有设备" else "一切正常",
-              description = if (devices.isEmpty()) {
+              title = if (scopeDevices.isEmpty()) "暂无设备" else "一切正常",
+              description = if (scopeDevices.isEmpty()) {
                 "中枢收到设备上报后，这里会汇总离线、高负载、过热和硬盘健康等问题。"
               } else {
-                "${devices.size} 台设备都没有触发规则。CPU / 内存 / 硬盘占用每 15 秒检查，温度、硬盘健康与存储池每分钟检查。"
+                "已检查的 ${scopeDevices.size} 台设备均未触发告警。"
               },
               icon = Icons.Rounded.CheckCircle
             )
           }
         }
 
-        val nonEmptyGroups = AttentionSeverity.entries.mapNotNull { severity ->
-          groups[severity]?.takeIf { it.isNotEmpty() }?.let { severity to it }
-        }
-        if (window.isWide && nonEmptyGroups.size > 1) {
-          item(key = "groups-grid") {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-              val spacing = metrics.cardGap
-              val columns = if (maxWidth >= 680.dp) 2 else 1
-              val cellWidth = (maxWidth - spacing * (columns - 1)) / columns
-              FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(spacing),
-                verticalArrangement = Arrangement.spacedBy(metrics.groupGap)
-              ) {
-                nonEmptyGroups.forEach { (severity, group) ->
-                  Column(
-                    modifier = Modifier.width(cellWidth),
-                    verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)
-                  ) {
-                    OneUiGroupHeader(label = "${severity.label} · ${group.size}", description = severityHint(severity))
-                    OneUiGroup {
-                      group.forEachIndexed { index, issue ->
-                        if (index > 0) OneUiListDivider()
-                        AttentionRow(
-                          issue = issue,
-                          groupName = if (activeGroupFilter == GROUP_FILTER_ALL) deviceGroupsById[issue.deviceId] else null,
-                          onClick = { actions.onOpenDevice(issue.deviceId, issue.block) }
-                        )
-                      }
-                    }
-                  }
-                }
-              }
-            }
+        AttentionSeverity.entries.forEach { severity ->
+          val group = groups[severity].orEmpty()
+          if (group.isEmpty()) return@forEach
+          item(key = "group:${severity.name}", contentType = "header") {
+            OneUiGroupHeader(label = "${severity.label} · ${group.size}", description = severityHint(severity))
           }
-        } else {
-          nonEmptyGroups.forEach { (severity, group) ->
-            item(key = "group:${severity.name}") {
-              Column(verticalArrangement = Arrangement.spacedBy(metrics.spaceXs)) {
-                OneUiGroupHeader(label = "${severity.label} · ${group.size}", description = severityHint(severity))
-                OneUiGroup {
-                  group.forEachIndexed { index, issue ->
-                    if (index > 0) OneUiListDivider()
+          val columns = if (!embedded && window.widthDp >= 840.dp) 2 else 1
+          items(
+            count = (group.size + columns - 1) / columns,
+            key = { index -> "issue:${group[index * columns].key}" },
+            contentType = { "issue:$columns" }
+          ) { index ->
+            Row(horizontalArrangement = Arrangement.spacedBy(metrics.cardGap)) {
+              repeat(columns) { column ->
+                val issue = group.getOrNull(index * columns + column)
+                if (issue == null) {
+                  Spacer(Modifier.weight(1f))
+                } else {
+                  OneUiGroup(modifier = Modifier.weight(1f)) {
+                    val stale = issue.deviceId in onlineIds && (issue.deviceId !in coverage.checked || state.dataSource != RemoteDataSource.Live)
                     AttentionRow(
                       issue = issue,
                       groupName = if (activeGroupFilter == GROUP_FILTER_ALL) deviceGroupsById[issue.deviceId] else null,
+                      staleLabel = if (stale && issue.deviceId in state.attentionMetrics) {
+                        "上次检查 ${relativeTimeLabel(coverage.lastSuccess[issue.deviceId] ?: state.cacheSavedAt, now)}"
+                      } else null,
                       onClick = { actions.onOpenDevice(issue.deviceId, issue.block) }
                     )
                   }
@@ -257,7 +262,7 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
           OneUiText(
             text = buildString {
               append("规则说明：占用率取最新上报值；温度优先用传感器自报阈值，缺省按 CPU 85/95 °C、显卡 83/90 °C、硬盘 55/65 °C 判定。")
-              if (onlineIds.isNotEmpty()) append("已取得 $covered/${onlineIds.size} 台在线设备的硬件快照。")
+              if (onlineIds.isNotEmpty()) append("$progress。")
             },
             role = OneUiTextRole.ChartLabel,
             color = colors.textTertiary,
@@ -296,7 +301,7 @@ private fun SeverityCounts(critical: Int, warning: Int, offline: Int) {
 }
 
 @Composable
-private fun AttentionRow(issue: AttentionItem, groupName: String? = null, onClick: () -> Unit) {
+private fun AttentionRow(issue: AttentionItem, groupName: String? = null, staleLabel: String? = null, onClick: () -> Unit) {
   val colors = OneUiTheme.colors
   val metrics = OneUiTheme.metrics
   OneUiListItem(
@@ -309,6 +314,7 @@ private fun AttentionRow(issue: AttentionItem, groupName: String? = null, onClic
       }
       append(" · ")
       append(issue.detail)
+      staleLabel?.let { append(" · $it") }
     },
     onClick = onClick,
     leading = {
@@ -317,12 +323,14 @@ private fun AttentionRow(issue: AttentionItem, groupName: String? = null, onClic
           AttentionSeverity.Critical -> Icons.Rounded.Error
           AttentionSeverity.Warning -> Icons.Rounded.ReportProblem
           AttentionSeverity.Offline -> Icons.Rounded.CloudOff
+          AttentionSeverity.Unknown -> Icons.Rounded.ReportProblem
         },
         contentDescription = issue.severity.label,
         tone = when (issue.severity) {
           AttentionSeverity.Critical -> OneUiIconTone.Critical
           AttentionSeverity.Warning -> OneUiIconTone.Warning
           AttentionSeverity.Offline -> OneUiIconTone.Offline
+          AttentionSeverity.Unknown -> OneUiIconTone.Neutral
         }
       )
     },
@@ -343,5 +351,6 @@ private fun AttentionRow(issue: AttentionItem, groupName: String? = null, onClic
 private fun severityHint(severity: AttentionSeverity): String = when (severity) {
   AttentionSeverity.Critical -> "已越过临界值，建议立即处理"
   AttentionSeverity.Warning -> "接近上限或状态需注意"
-  AttentionSeverity.Offline -> "没有新的上报；恢复后自动消失"
+  AttentionSeverity.Offline -> "没有新的上报，恢复后自动消失"
+  AttentionSeverity.Unknown -> "中枢没有提供明确的在线状态"
 }

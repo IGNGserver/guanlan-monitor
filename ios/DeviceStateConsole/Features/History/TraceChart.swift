@@ -1,149 +1,183 @@
-import Charts
 import SwiftUI
 
+/// History, live metrics and dashboard cards use the same rendering and
+/// selection rules. A nil cursor follows the latest observation.
 struct TraceChart: View {
-    let traces: [Trace]
-    let unit: ReadingUnit
+    let data: ChartPresentation
     let thresholds: Threshold?
     @Binding var cursor: Date?
+    var compact = false
+    @State private var preview: Date?
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
-    @Environment(\.colorSchemeContrast) private var contrast
 
-    private var instants: [Date] {
-        Set(traces.flatMap { $0.runs.flatMap { $0.points.map(\.timestamp) } }).sorted()
+    init(data: ChartPresentation, thresholds: Threshold?, cursor: Binding<Date?>, compact: Bool = false) {
+        self.data = data
+        self.thresholds = thresholds
+        self._cursor = cursor
+        self.compact = compact
     }
 
-    private var lineWidth: CGFloat { contrast == .increased ? 3 : 2 }
 
     var body: some View {
-        let timeline = instants
-        if timeline.isEmpty {
+        if data.timeline.isEmpty {
             Label(tr("No observations in this range"), systemImage: "chart.xyaxis.line")
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: compact ? 88 : 132)
         } else {
-            let index = selectedIndex(timeline)
-            let date = timeline[index]
-            chart(selected: cursor == nil ? nil : date)
-                .frame(height: textSize.isAccessibilitySize ? 300 : 212)
-                .chartXSelection(value: $cursor)
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { tick in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let value = tick.as(Double.self) { Text(unit.format(value)) }
+            VStack(alignment: .leading, spacing: 10) {
+                MetricPlot(data: data, thresholds: thresholds, cursor: $cursor, preview: $preview)
+                    .frame(height: textSize.isAccessibilitySize ? 268 : (compact ? 168 : 224))
+                    .focusable()
+                    .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { event in
+                        guard event.modifiers.contains(.option) else { return .ignored }
+                        step(event.key == .leftArrow ? -1 : 1)
+                        return .handled
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(tr("Reported history"))
+                    .accessibilityIdentifier("chart.plot")
+                    .accessibilityValue(accessibleReading)
+                    .accessibilityHint(tr("Move between samples"))
+                    .accessibilityAdjustableAction { action in
+                        switch action {
+                        case .increment: step(1)
+                        case .decrement: step(-1)
+                        @unknown default: break
                         }
                     }
+                controls
+                ForEach(data.traces.indices, id: \.self) { index in
+                    legend(data.traces[index], index: index)
                 }
-                .chartLegend(.hidden)
-                .accessibilityLabel(tr("Reported history"))
-            controls(timeline, index: index)
-            ForEach(traces.indices, id: \.self) { i in
-                let trace = traces[i]
-                let selected = trace.runs.lazy.flatMap(\.points).first { $0.timestamp == date }
-                VStack(alignment: .leading, spacing: 6) {
-                    ReadingRow(trace.name, selected.map { unit.format($0.value) } ?? tr("No sample"))
-                    HStack(alignment: .firstTextBaseline) {
-                        Image(systemName: symbol(i)).foregroundStyle(color(i))
-                        Text(tr("Min") + " " + unit.format(trace.minimum) + " · " +
-                             tr("Max") + " " + unit.format(trace.maximum))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                if let thresholds {
+                    Text(tr("Warning") + " " + data.unit.format(Double(thresholds.warning)) + " · " +
+                         tr("Critical") + " " + data.unit.format(Double(thresholds.critical)))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .accessibilityElement(children: .combine)
+                if !compact {
+                    ChartSamples(data: data, cursor: $cursor)
+                }
             }
-            if let thresholds {
-                Text(tr("Warning") + " " + unit.format(Double(thresholds.warning)) + " · " +
-                     tr("Critical") + " " + unit.format(Double(thresholds.critical)))
-                    .font(.footnote)
+            .buttonStyle(.borderless)
+        }
+    }
+
+    private var time: Date {
+        preview ?? cursor ?? data.timeline.last ?? data.timeRange.upperBound
+    }
+
+    private func value(_ trace: Trace) -> String {
+        trace.nearest(to: time).map { data.unit.format($0.value) } ?? tr("No sample")
+    }
+
+    private var accessibleReading: String {
+        let labels = data.traces.map { $0.name + " " + value($0) }
+        return ([time.formatted(date: .abbreviated, time: .standard)] + labels).joined(separator: ", ")
+    }
+
+    private func step(_ direction: Int) {
+        preview = nil
+        cursor = data.step(from: cursor, direction: direction)
+    }
+
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                arrows
+                Spacer(minLength: 0)
+                timestamp.fixedSize()
+                Spacer(minLength: 0)
+                latest
             }
-            DisclosureGroup(tr("Reading list")) {
-                ForEach(traces) { trace in
+            VStack(alignment: .leading, spacing: 0) {
+                timestamp
+                HStack {
+                    arrows
+                    Spacer()
+                    latest
+                }
+            }
+        }
+    }
+
+    private var timestamp: some View {
+        Text(time, format: .dateTime.month().day().hour().minute().second())
+            .font(.caption.monospacedDigit()).multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder private var arrows: some View {
+        Button { step(-1) } label: {
+            Label(tr("Previous sample"), systemImage: "chevron.backward").labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .disabled(time <= data.timeRange.lowerBound || time <= (data.timeline.first ?? time))
+        Button { step(1) } label: {
+            Label(tr("Next sample"), systemImage: "chevron.forward").labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .disabled(time >= data.timeRange.upperBound || time >= (data.timeline.last ?? time))
+    }
+
+    private var latest: some View {
+        Button(tr("Latest")) { preview = nil; cursor = nil }
+            .font(.subheadline.weight(.medium))
+            .frame(minWidth: 44, minHeight: 44)
+            .disabled(cursor == nil && preview == nil)
+            .accessibilityLabel(tr("Follow latest"))
+            .accessibilityIdentifier("chart.latest")
+    }
+
+    private func legend(_ trace: Trace, index: Int) -> some View {
+        let style = trace.colorIndex ?? index
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: chartSymbol(style)).foregroundStyle(BrandColors.series(style))
+                    .accessibilityHidden(true)
+                ReadingRow(trace.name, value(trace))
+            }
+            .font(.subheadline.weight(.medium))
+            if !compact, !trace.samples.isEmpty {
+                let items = [(tr("Latest"), trace.samples.last?.value), (tr("Sample mean"), trace.sampleMean),
+                             (tr("Min"), trace.minimum), (tr("Max"), trace.maximum)]
+                Text(items.map { $0.0 + " " + data.unit.format($0.1) }.joined(separator: " · "))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ChartSamples: View {
+    let data: ChartPresentation
+    @Binding var cursor: Date?
+    @State private var expanded = false
+    @State private var count = 40
+
+    var body: some View {
+        DisclosureGroup(tr("Reading list"), isExpanded: $expanded) {
+            if expanded {
+                ForEach(data.traces) { trace in
                     Text(trace.name).font(.headline)
-                    ForEach(trace.runs) { run in
-                        if run.id > 0 { Label(tr("Gap in reporting"), systemImage: "ellipsis") }
-                        ForEach(run.points.reversed(), id: \.timestamp) { point in
-                            Button {
-                                cursor = point.timestamp
-                            } label: {
-                                ReadingRow(point.timestamp.formatted(date: .abbreviated, time: .standard),
-                                           unit.format(point.value))
-                            }
+                    let start = max(trace.samples.count - count, 0)
+                    ForEach((start..<trace.samples.count).reversed(), id: \.self) { index in
+                        let point = trace.samples[index]
+                        Button { cursor = point.timestamp } label: {
+                            ReadingRow(point.timestamp.formatted(date: .abbreviated, time: .standard),
+                                       data.unit.format(point.value))
+                                .frame(minHeight: 44)
+                        }
+                        if index > 0 && point.timestamp.timeIntervalSince(trace.samples[index - 1].timestamp) >= 2 * trace.interval {
+                            Label(tr("Gap in reporting"), systemImage: "ellipsis")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-            }
-        }
-    }
-
-    private func selectedIndex(_ timeline: [Date]) -> Int {
-        guard let cursor else { return timeline.count - 1 }
-        return timeline.indices.min {
-            abs(timeline[$0].timeIntervalSince(cursor)) < abs(timeline[$1].timeIntervalSince(cursor))
-        } ?? 0
-    }
-
-    private func color(_ index: Int) -> Color { BrandColors.series(index) }
-    private func symbol(_ index: Int) -> String { ["circle.fill", "square.fill", "triangle.fill"][index % 3] }
-
-    private func chart(selected: Date?) -> some View {
-        Chart {
-            ForEach(traces.indices, id: \.self) { index in
-                let trace = traces[index]
-                ForEach(trace.runs) { run in
-                    ForEach(run.points, id: \.timestamp) { point in
-                        if run.points.count == 1 {
-                            PointMark(x: .value(tr("Time"), point.timestamp), y: .value(trace.name, point.value))
-                                .foregroundStyle(color(index))
-                        } else {
-                            LineMark(x: .value(tr("Time"), point.timestamp), y: .value(trace.name, point.value),
-                                     series: .value(tr("Segment"), "\(index)-\(run.id)"))
-                                .foregroundStyle(color(index))
-                                .lineStyle(StrokeStyle(lineWidth: lineWidth, dash: pattern(index)))
-                        }
-                    }
+                if data.traces.contains(where: { $0.samples.count > count }) {
+                    Button(tr("More samples")) { count += 40 }
                 }
             }
-            if let thresholds {
-                RuleMark(y: .value(tr("Warning"), Double(thresholds.warning)))
-                    .foregroundStyle(BrandColors.warning)
-                    .lineStyle(StrokeStyle(dash: [5, 4]))
-                    .annotation(position: .bottom, alignment: .leading) { Text(tr("Warning")).font(.caption2) }
-                RuleMark(y: .value(tr("Critical"), Double(thresholds.critical)))
-                    .foregroundStyle(BrandColors.critical)
-                    .lineStyle(StrokeStyle(dash: [2, 3]))
-                    .annotation(position: .top, alignment: .trailing) { Text(tr("Critical")).font(.caption2) }
-            }
-            if let selected {
-                RuleMark(x: .value(tr("Time"), selected)).foregroundStyle(BrandColors.crosshair)
-            }
         }
-    }
-
-    private func pattern(_ index: Int) -> [CGFloat] {
-        guard distinguish || traces.count > 1 else { return [] }
-        return [[], [8, 3], [3, 3]][index % 3]
-    }
-
-    private func controls(_ dates: [Date], index: Int) -> some View {
-        HStack {
-            Button { cursor = dates[max(index - 1, 0)] } label: {
-                Label(tr("Previous sample"), systemImage: "chevron.backward").labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .disabled(index == 0)
-            .keyboardShortcut(.leftArrow, modifiers: .option)
-            Spacer()
-            Text(dates[index], format: .dateTime.month().day().hour().minute().second())
-                .font(.subheadline).monospacedDigit().multilineTextAlignment(.center)
-            Spacer()
-            Button { cursor = index + 1 < dates.count - 1 ? dates[index + 1] : nil } label: {
-                Label(tr("Next sample"), systemImage: "chevron.forward").labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .disabled(index == dates.count - 1)
-            .keyboardShortcut(.rightArrow, modifiers: .option)
-        }
-        .buttonStyle(.borderless)
     }
 }

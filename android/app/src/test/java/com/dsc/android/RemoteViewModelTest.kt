@@ -1,6 +1,9 @@
 package com.dsc.android
 
 import androidx.lifecycle.ViewModelStore
+import com.dsc.android.update.UpdateChannel
+import com.dsc.android.widget.WidgetSnapshot
+import com.dsc.android.widget.WidgetSnapshotStore
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
@@ -12,6 +15,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +51,216 @@ class RemoteViewModelTest {
   private val device = DeviceSummaryDto("a", "nas", "linux", status = "online")
   private fun metric(id: String = "a") = MetricsDto(status = "online", device = DeviceDetailDto(id, id, "linux", "linux", "amd64", status = "online"), latest = DeviceLatestDto(), series = DeviceMetricSeriesDto())
 
+  private fun denied(code: Int) = HttpException(Response.error<Unit>(code, "".toResponseBody()))
+
+  private suspend fun TestScope.withHub(
+    settings: ConnectionSettings = Settings(config),
+    respond: (String, Array<out Any?>) -> Any?,
+    verify: suspend TestScope.(MainViewModel) -> Unit
+  ) {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val dir = Files.createTempDirectory("guanlan-session").toFile()
+    val store = ViewModelStore()
+    try {
+      val vm = MainViewModel(RuntimeEnvironment.getApplication(), settings, RemoteSnapshotCache(File(dir, "cache.json")), FakeUpdates()) {
+        Triple(api(respond), InMemoryCookieJar(), OkHttpClient())
+      }
+      store.put("vm", vm)
+      vm.onAppForeground()
+      runCurrent()
+      verify(vm)
+    } finally {
+      store.clear()
+      Dispatchers.resetMain()
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test fun sameCredentialsRetryOnceEvenWhenTheSettingsFlowDoesNotEmit() = runTest {
+    var logins = 0
+    var reads = 0
+    withHub(respond = { name, _ -> when (name) {
+      "login" -> { logins++; LoginResponseDto(true) }
+      "devices" -> if (++reads == 1) throw java.io.IOException() else listOf(device)
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      else -> error("unexpected $name")
+    } }) { vm ->
+      assertEquals(ConnectionState.Offline, vm.state.value.connectionState)
+      assertEquals(AppScreen.Login, vm.state.value.resolvedScreen())
+      vm.clearMessage()
+      assertNotNull(vm.state.value.connectionFailure)
+      repeat(3) { vm.connectOrRetry(config.baseUrl + "/", config.accessKey) }
+      runCurrent()
+      assertEquals(2, logins)
+      assertEquals(2, reads)
+      assertEquals(ConnectionState.Connected, vm.state.value.connectionState)
+      assertEquals(AppScreen.DeviceList, vm.state.value.resolvedScreen())
+      assertNull(vm.state.value.connectionFailure)
+      assertNotNull(vm.state.value.overviewMetrics)
+      advanceTimeBy(15_001)
+      runCurrent()
+      assertEquals(3, reads)
+    }
+  }
+
+  @Test fun sameConfigurationRetriesADisconnectedDirectoryWithoutReauthenticating() = runTest {
+    var logins = 0
+    var reads = 0
+    withHub(respond = { name, _ -> when (name) {
+      "login" -> { logins++; LoginResponseDto(true) }
+      "devices" -> if (++reads == 2) throw java.io.IOException() else listOf(device)
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      else -> error("unexpected $name")
+    } }) { vm ->
+      vm.refresh()
+      runCurrent()
+      assertEquals(ConnectionState.Offline, vm.state.value.connectionState)
+      vm.connectOrRetry(config.baseUrl, config.accessKey)
+      vm.connectOrRetry(config.baseUrl, config.accessKey)
+      runCurrent()
+      assertEquals(1, logins)
+      assertEquals(3, reads)
+      assertEquals(ConnectionState.Connected, vm.state.value.connectionState)
+    }
+  }
+
+  @Test fun revokedSessionClearsProjectionAndRestoresOnlyAfterExplicitLogin() = runTest {
+    var logins = 0
+    var reads = 0
+    var revoked = false
+    withHub(respond = { name, _ -> when (name) {
+      "login" -> { logins++; LoginResponseDto(true) }
+      "devices" -> { reads++; if (revoked) throw denied(401) else listOf(device) }
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      "metrics" -> metric()
+      else -> error("unexpected $name")
+    } }) { vm ->
+      vm.openDevice("a")
+      runCurrent()
+      assertNotNull(vm.state.value.metrics)
+      val previous = vm.state.value.sessionGeneration
+      revoked = true
+      vm.refresh()
+      runCurrent()
+      assertEquals(2, logins)
+      assertEquals(3, reads)
+      val state = vm.state.value
+      assertTrue(previous < state.sessionGeneration)
+      assertEquals(ConnectionState.AuthenticationRequired, state.connectionState)
+      assertEquals(AppScreen.Login, state.resolvedScreen())
+      assertTrue(state.devices.isEmpty())
+      assertTrue(state.screenBackStack.isEmpty())
+      assertNull(state.metrics)
+      assertNull(state.overviewMetrics)
+      assertFalse(state.authenticated)
+      vm.onAppBackground()
+      vm.onAppForeground()
+      vm.refresh()
+      runCurrent()
+      assertEquals(2, logins)
+      revoked = false
+      vm.connectOrRetry(config.baseUrl, config.accessKey)
+      runCurrent()
+      assertTrue(vm.state.value.authenticated)
+      assertEquals(3, logins)
+      assertEquals(4, reads)
+      assertNotNull(vm.state.value.overviewMetrics)
+    }
+  }
+
+  @Test fun accessDeniedDoesNotRetryOnForegroundOrPretendTheDirectoryIsEmpty() = runTest {
+    var logins = 0
+    withHub(respond = { name, _ ->
+      check(name == "login")
+      logins++
+      throw denied(403)
+    }) { vm ->
+      assertEquals(ConnectionState.AccessDenied, vm.state.value.connectionState)
+      assertEquals(AppScreen.Login, vm.state.value.resolvedScreen())
+      vm.showSettings()
+      assertEquals(AppScreen.Settings, vm.state.value.resolvedScreen())
+      vm.handleBack()
+      vm.onAppBackground()
+      vm.onAppForeground()
+      runCurrent()
+      assertEquals(1, logins)
+      assertEquals(AppScreen.Login, vm.state.value.resolvedScreen())
+      assertTrue(vm.state.value.connectionFailure!!.message.contains("权限"))
+    }
+  }
+
+  @Test fun rejectedLoginAndInvalidFieldsDoNotReadOrCreateAHubSession() = runTest {
+    var calls = 0
+    withHub(Settings(ServerConfig()), respond = { name, _ ->
+      check(name == "login")
+      calls++
+      LoginResponseDto(false)
+    }) { vm ->
+      vm.connectOrRetry("https://", config.accessKey)
+      assertEquals(ConnectionField.Address, vm.state.value.connectionFailure?.field)
+      vm.connectOrRetry(config.baseUrl, " ")
+      assertEquals(ConnectionField.AccessKey, vm.state.value.connectionFailure?.field)
+      assertEquals(0, calls)
+      vm.connectOrRetry(config.baseUrl, config.accessKey)
+      runCurrent()
+      assertEquals(1, calls)
+      assertEquals(ConnectionState.AuthenticationRequired, vm.state.value.connectionState)
+      assertFalse(vm.state.value.canBrowse)
+    }
+  }
+
+  @Test fun failedAttentionCheckDoesNotClaimAnOldReadingAsFresh() = runTest {
+    var failSecond = false
+    withHub(respond = { name, args -> when (name) {
+      "login" -> LoginResponseDto(true)
+      "devices" -> listOf(device, device.copy(deviceId = "b"))
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      "metrics" -> if (failSecond && args[0] == "b") throw java.io.IOException() else metric(args[0] as String)
+      else -> error("unexpected $name")
+    } }) { vm ->
+      vm.showAttention()
+      runCurrent()
+      val ids = listOf("a", "b")
+      assertTrue(vm.state.value.attentionCoverage.complete(ids))
+      val previous = vm.state.value.attentionCoverage.lastSuccess["b"]
+      assertNotNull(previous)
+      failSecond = true
+      vm.refresh()
+      runCurrent()
+      val state = vm.state.value
+      assertFalse(state.attentionCoverage.running)
+      assertFalse(state.attentionCoverage.complete(ids))
+      assertEquals(setOf("b"), state.attentionCoverage.failed)
+      assertEquals(previous, state.attentionCoverage.lastSuccess["b"])
+      assertNotNull(state.attentionMetrics["b"])
+    }
+  }
+
+  @Test fun deletedDeviceIsRemovedFromDetailAndAllLiveProjectionsOnRefresh() = runTest {
+    var present = true
+    withHub(respond = { name, _ -> when (name) {
+      "login" -> LoginResponseDto(true)
+      "devices" -> if (present) listOf(device) else emptyList<DeviceSummaryDto>()
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      "metrics" -> metric()
+      else -> error("unexpected $name")
+    } }) { vm ->
+      vm.openDevice("a")
+      runCurrent()
+      assertNotNull(vm.state.value.metrics)
+      present = false
+      vm.refresh()
+      runCurrent()
+      val state = vm.state.value
+      assertTrue(state.authenticated)
+      assertEquals(AppScreen.DeviceList, state.resolvedScreen())
+      assertNull(state.selectedDeviceId)
+      assertNull(state.metrics)
+      assertNull(state.live)
+      assertTrue(state.devices.isEmpty())
+    }
+  }
+
   @Test fun updateCheckWorksWithoutHubConfiguration() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val dir = Files.createTempDirectory("guanlan-update-no-hub").toFile(); val store = ViewModelStore()
@@ -53,11 +269,11 @@ class RemoteViewModelTest {
       val vm = MainViewModel(RuntimeEnvironment.getApplication(), Settings(ServerConfig()), RemoteSnapshotCache(File(dir, "cache.json")), updates) { error("updates must not create a Hub API") }
       store.put("vm", vm); runCurrent(); vm.onAppForeground(); runCurrent()
       assertEquals(1, updates.checks)
-      assertEquals("direct feed", vm.state.value.updateInfo?.message)
+      assertEquals("direct feed", vm.updates.state.value.info?.message)
       vm.showSettings()
       assertEquals(AppScreen.Settings, vm.state.value.resolvedScreen())
-      vm.setUpdateChannel("stable"); runCurrent()
-      assertEquals("stable", vm.state.value.updateChannel)
+      vm.updates.setChannel(UpdateChannel.Stable); runCurrent()
+      assertEquals("stable", vm.updates.state.value.channel.key)
       assertEquals(2, updates.checks)
     } finally { store.clear(); Dispatchers.resetMain(); dir.deleteRecursively() }
   }
@@ -91,6 +307,20 @@ class RemoteViewModelTest {
       vm.onAppBackground(); vm.onAppForeground(); runCurrent()
       assertEquals(1, logins)
     } finally { store.clear(); Dispatchers.resetMain(); dir.deleteRecursively() }
+  }
+
+  @Test fun lateWidgetWorkerCannotRepublishThePreviousIdentity() = runTest {
+    val old = WidgetSnapshotStore(RuntimeEnvironment.getApplication())
+    val host = WidgetSnapshotStore(RuntimeEnvironment.getApplication())
+    val previous = old.generation()
+    assertTrue(old.write(WidgetSnapshot(updatedAt = 123), previous))
+    val generation = host.invalidate()
+    assertNull(old.read())
+    host.clear(generation)
+    assertFalse(old.write(WidgetSnapshot(updatedAt = 456), previous))
+    assertTrue(host.write(WidgetSnapshot(updatedAt = 789), generation))
+    assertEquals(789L, old.read()?.updatedAt)
+    host.clear()
   }
 
   @Test fun oldLoginCannotPublishAcrossAnIdentityReplacement() = runTest {
@@ -184,10 +414,8 @@ class RemoteViewModelTest {
 
       vm.toggleGroupCollapsed("宿主机")
       vm.setCompactDeviceList(true)
-      vm.dismissUpdateNotice("3.0.999")
       assertTrue("宿主机" in vm.state.value.collapsedGroups)
       assertTrue(vm.state.value.compactDeviceList)
-      assertEquals("3.0.999", vm.state.value.dismissedUpdateVersion)
     } finally { store.clear(); Dispatchers.resetMain(); dir.deleteRecursively() }
   }
 }

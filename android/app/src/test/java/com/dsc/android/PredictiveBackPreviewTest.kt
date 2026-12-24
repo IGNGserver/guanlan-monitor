@@ -7,6 +7,15 @@ import org.junit.Test
 
 class PredictiveBackPreviewTest {
   @Test
+  fun duplicateDestinationIsNeverMountedAsItsOwnPreview() {
+    assertNull(resolvePredictiveBackPreviewScreen(
+      screen = AppScreen.DeviceDetail, backStack = listOf(AppScreen.DeviceDetail),
+      gestureProgress = 0.4f, blockingUiVisible = false, useTwoPane = false,
+      screenTransitionRunning = false
+    ))
+  }
+
+  @Test
   fun previewIsNotComposedWhileScreenIsIdle() {
     assertNull(
       resolvePredictiveBackPreviewScreen(

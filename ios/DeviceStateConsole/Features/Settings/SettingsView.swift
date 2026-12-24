@@ -17,6 +17,7 @@ struct SettingsIndex: View {
 struct SettingsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
+    @Environment(\.dismiss) private var dismiss
     var localOnly = false
     @AppStorage("setup.appearance") private var setupAppearance = Appearance.system
     @State private var localPath = [SettingsPage]()
@@ -109,6 +110,10 @@ struct SettingsView: View {
                 }
 
                 Section("Updates") {
+                    LabeledContent("Installed channel") {
+                        Text(Bundle.main.object(forInfoDictionaryKey: "DSCReleaseChannel") as? String == "stable"
+                             ? "Stable" : "Prerelease")
+                    }
                     UpdateCard()
                 }
 
@@ -125,6 +130,18 @@ struct SettingsView: View {
                     }
                     NavigationLink("Diagnostics") {
                         Form {
+                            if !localOnly, monitor.session != nil {
+                                Section("Monitoring") {
+                                    Label("Read-only monitoring", systemImage: "eye")
+                                    LabeledContent("Network policy") {
+                                        Text(monitor.constrained ? "Reduced bandwidth" : "Standard")
+                                    }
+                                    Text("Checked \(monitor.coverage) of \(monitor.fleet.online) online devices")
+                                    if let time = monitor.checkedAt {
+                                        LabeledContent("Last confirmed", value: time.formatted())
+                                    }
+                                }
+                            }
                             Section("Installation") {
                                 #if APP_ONLY
                                 LabeledContent("Build", value: "App-only")
@@ -141,6 +158,13 @@ struct SettingsView: View {
             }
             .readablePanel(DesignMetrics.formMaxWidth)
             .navigationTitle("Settings")
+            .toolbar {
+                if localOnly {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
             .navigationDestination(for: SettingsPage.self) { page in
                 Group {
                     switch page {

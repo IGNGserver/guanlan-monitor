@@ -37,7 +37,8 @@ data class OneUiColors(
   val textOnAccent: Color,
   // ---- 强调色（实测取值：Samsung 蓝）----
   val accent: Color,
-  val accentPressed: Color,
+  val actionFill: Color,
+  val actionPressed: Color,
   val accentSoft: Color,
   val accentSoftContent: Color,
   val accentOutline: Color,
@@ -70,6 +71,11 @@ data class OneUiColors(
   /** One UI “额外暗色”：纯黑、去掉投影与色层，只保留分隔线。 */
   val isExtraDark: Boolean
 ) {
+  val actionLabel: Color get() = textOnAccent
+  val chartAxisLabel: Color get() = textSecondary
+  val chartTooltipSurface: Color get() = textPrimary
+  val chartTooltipText: Color get() = group
+
   /** 按下/悬停用同一支笔着色，只差 alpha。 */
   fun inkOverlay(alpha: Float): Color = ink.copy(alpha = alpha)
 
@@ -89,11 +95,12 @@ val OneUiLightColors = OneUiColors(
   outline = hex(0xD3D7DD),
   textPrimary = hex(0x191B1F),
   textSecondary = hex(0x5B6069),
-  textTertiary = hex(0x838993),
+  textTertiary = hex(0x626772),
   textDisabled = hex(0xA6ACB5),
   textOnAccent = hex(0xFFFFFF),
   accent = hex(0x1B76FD),
-  accentPressed = hex(0x1560D4),
+  actionFill = hex(0x1560D4),
+  actionPressed = hex(0x1055B8),
   accentSoft = hex(0xE6F0FE),
   accentSoftContent = hex(0x1258B8),
   accentOutline = hex(0xA9CBF7),
@@ -111,7 +118,7 @@ val OneUiLightColors = OneUiColors(
   criticalContent = hex(0xA62A28),
   chartGrid = hex(0xE4E6EA),
   chartTrack = hex(0xF2F3F6),
-  chartCrosshair = hex(0xB5BAC3),
+  chartCrosshair = hex(0x5B6069),
   chartSweep = Color(0x1F1B76FD),
   chartSeries = listOf(
     hex(0x1B76FD),
@@ -138,11 +145,12 @@ val OneUiDarkColors = OneUiColors(
   outline = hex(0x3B3E45),
   textPrimary = hex(0xEDEFF2),
   textSecondary = hex(0xA7ACB5),
-  textTertiary = hex(0x7F858F),
+  textTertiary = hex(0x979DA7),
   textDisabled = hex(0x5C626B),
-  textOnAccent = hex(0xFFFFFF),
+  textOnAccent = hex(0x191B1F),
   accent = hex(0x4D9BF7),
-  accentPressed = hex(0x74B4FA),
+  actionFill = hex(0x4D9BF7),
+  actionPressed = hex(0x74B4FA),
   accentSoft = hex(0x17304C),
   accentSoftContent = hex(0xA9CDFB),
   accentOutline = hex(0x2F5788),
@@ -160,7 +168,7 @@ val OneUiDarkColors = OneUiColors(
   criticalContent = hex(0xFBB2AE),
   chartGrid = hex(0x2C2E33),
   chartTrack = hex(0x17181B),
-  chartCrosshair = hex(0x5C626B),
+  chartCrosshair = hex(0xA7ACB5),
   chartSweep = Color(0x264D9BF7),
   chartSeries = listOf(
     hex(0x4D9BF7),
@@ -198,7 +206,7 @@ val OneUiExtraDarkColors = OneUiDarkColors.copy(
  */
 fun OneUiColors.toMaterialColorScheme(): ColorScheme = if (isDark) {
   darkColorScheme(
-    primary = accent,
+    primary = actionFill,
     onPrimary = textOnAccent,
     primaryContainer = accentSoft,
     onPrimaryContainer = accentSoftContent,
@@ -231,7 +239,7 @@ fun OneUiColors.toMaterialColorScheme(): ColorScheme = if (isDark) {
   )
 } else {
   lightColorScheme(
-    primary = accent,
+    primary = actionFill,
     onPrimary = textOnAccent,
     primaryContainer = accentSoft,
     onPrimaryContainer = accentSoftContent,

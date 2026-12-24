@@ -375,7 +375,7 @@ private fun OneUiBottomBarItem(
   val shapes = OneUiTheme.shapes
   val motion = OneUiTheme.motion
   val tint by animateColorAsState(
-    targetValue = if (selected) colors.accent else colors.textSecondary,
+    targetValue = if (selected) colors.accentSoftContent else colors.textSecondary,
     animationSpec = motion.tween(OneUiDuration.Toggle, OneUiEasing.SineInOut80),
     label = "oneui_nav_tint"
   )
@@ -497,7 +497,7 @@ fun OneUiNavigationRail(
         OneUiText(
           text = destination.label,
           role = OneUiTextRole.Caption,
-          color = if (selected) colors.accent else colors.textTertiary,
+          color = if (selected) colors.accentSoftContent else colors.textTertiary,
           weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
           maxLines = 2,
           textAlign = TextAlign.Center
@@ -954,7 +954,7 @@ fun OneUiStatusPill(
   val performHaptic = rememberOneUiHaptic()
 
   val (targetContainer, targetContent) = when {
-    pill.selected -> Pair(colors.accent, colors.textOnAccent)
+    pill.selected -> Pair(colors.actionFill, colors.actionLabel)
     pill.tone == OneUiPillTone.Neutral -> Pair(if (interactive) colors.group else colors.sunken, if (interactive) colors.textPrimary else colors.textSecondary)
     pill.tone == OneUiPillTone.Accent -> Pair(colors.accentSoft, colors.accentSoftContent)
     pill.tone == OneUiPillTone.Online -> Pair(colors.onlineSoft, colors.onlineContent)

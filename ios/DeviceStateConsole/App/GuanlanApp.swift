@@ -52,6 +52,8 @@ private struct MonitorCommands: Commands {
         CommandMenu("Monitoring") {
             Button("Overview") { router?.navigate(to: .overview) }
                 .keyboardShortcut("1").disabled(router == nil)
+            Button("Devices") { router?.setDirectory(.all) }
+                .keyboardShortcut("4").disabled(router == nil)
             Button("Attention") { router?.navigate(to: .attention) }
                 .keyboardShortcut("2").disabled(router == nil)
             Button("Settings") { router?.navigate(to: .settings) }
@@ -84,7 +86,6 @@ private struct WindowRoot: View {
     @Environment(\.scenePhase) private var phase
     @State private var router = WindowRouter()
     @State private var windowID = UUID()
-    @State private var setupSettings = false
     @State private var pending: WidgetRoute?
     @SceneStorage("Guanlan.collection") private var restoredTab = CollectionTab.fleet.rawValue
 
@@ -121,12 +122,7 @@ private struct WindowRoot: View {
                         Text("This pin is no longer available. Choose a device again.")
                     }
             } else {
-                TabView(selection: $setupSettings) {
-                    ConnectView()
-                        .tabItem { Label("Connect", systemImage: "link") }.tag(false)
-                    SettingsView(localOnly: true)
-                        .tabItem { Label("Settings", systemImage: "gearshape") }.tag(true)
-                }
+                ConnectView()
             }
         }
         .environment(router)
@@ -136,7 +132,6 @@ private struct WindowRoot: View {
         .onChange(of: router.restoredArea) { _, area in restoredTab = area }
         .onChange(of: monitor.session?.id) { old, new in
             if old != nil, old != new {
-                setupSettings = false
                 self.router = WindowRouter()
                 restoredTab = CollectionTab.fleet.rawValue
                 pending = nil

@@ -25,7 +25,7 @@ enum Resource: String, Hashable, CaseIterable, Sendable {
         case .cpu: Threshold(warning: 90, critical: 98)
         case .memory: Threshold(warning: 90, critical: 97)
         case .disk: Threshold(warning: 85, critical: 95)
-        case .gpu: Threshold(warning: 95, critical: 99)
+        case .gpu: Threshold(warning: 90, critical: 99)
         default: nil
         }
     }
@@ -80,13 +80,15 @@ extension DeviceSummary {
 }
 
 struct HealthIssue: Identifiable, Equatable, Sendable {
-    /// nil represents offline. Historical resource issues never outrank offline.
+    /// An absent resource opens the device summary (offline or interrupted).
     let resource: Resource?
     let severity: WidgetSeverity
     let value: Double?
     let threshold: Int?
 
-    var id: String { resource?.rawValue ?? "offline" }
+    var detailID: String?
+    var detailLabel: String?
+    var id: String { detailID ?? resource?.rawValue ?? "offline" }
     var excess: Double { (value ?? 0) - Double(threshold ?? 0) }
 
     static func ranksBefore(_ a: Self, _ b: Self) -> Bool {

@@ -159,6 +159,33 @@ func TestDeviceReleaseSelectionIsIndependentOfRunnerPlatform(t *testing.T) {
 	}
 }
 
+func TestDeviceReleasePlatformNamesPreferTheCurrentTrain(t *testing.T) {
+	stable := false
+	for _, target := range []struct{ arch, label, opposite string }{
+		{"amd64", "x64", "arm64"}, {"arm64", "arm64", "x64"},
+	} {
+		const tag = "v3.0.193"
+		name := "guanlan-windows-setup-" + target.label + "-" + tag + ".exe"
+		release := deviceRelease{Tag: tag, Prerelease: &stable, Draft: &stable, Assets: []deviceReleaseAsset{
+			deviceReleaseAssetForTest(tag, "guanlan-windows-setup-"+target.opposite+"-"+tag+".exe"),
+		}}
+		selectSetup := func() bool {
+			selected := selectDeviceRelease([]deviceRelease{release}, "3.0.192", "stable", "windows", target.arch)
+			return selected.Available
+		}
+		if selectSetup() {
+			t.Fatalf("cross-architecture setup accepted for %s", target.arch)
+		}
+		release.Assets = append(release.Assets,
+			deviceReleaseAssetForTest(tag, "guanlan-windows-setup-"+tag+"-"+target.label+".exe"),
+			deviceReleaseAssetForTest(tag, name))
+		selected := selectDeviceRelease([]deviceRelease{release}, "3.0.192", "stable", "windows", target.arch)
+		if !selected.Available || selected.AssetName == nil || *selected.AssetName != name {
+			t.Fatalf("expected current setup %q", name)
+		}
+	}
+}
+
 func TestDeviceReleaseSelectionNeverCrossesArchitecture(t *testing.T) {
 	preview, draft := true, false
 	releaseWith := func(names ...string) []deviceRelease {

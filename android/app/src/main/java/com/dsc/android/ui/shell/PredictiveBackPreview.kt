@@ -29,5 +29,5 @@ internal fun resolvePredictiveBackPreviewScreen(
     return null
   }
 
-  return backStack.lastOrNull() ?: AppScreen.DeviceList
+  return (backStack.lastOrNull() ?: AppScreen.DeviceList).takeUnless { it == screen }
 }

@@ -50,8 +50,39 @@ enum ReadingUnit: String, Sendable {
     case percent, bytes, rate, celsius, megahertz, rpm, count
 }
 
-/// Keep original sample times, replace mutable buckets by timestamp, and
-/// identify gaps before display thinning. Each run gets its own LineMark.
+extension HistoryWindow {
+    var bucketSeconds: TimeInterval? {
+        switch self {
+        case .minute, .fiveMinutes: nil
+        case .quarterHour, .hour, .sixHours, .day: 60
+        case .week, .month, .quarter, .year: 3600
+        }
+    }
+}
+
+/// Binary lookup shared by the chart's time axis and its per-series indexes.
+/// Equal distances resolve to the earlier sample on both platforms.
+extension Array where Element == Date {
+    func insertionIndex(of time: Date) -> Int {
+        var low = 0, high = count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if self[middle] < time { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    func nearestIndex(to time: Date) -> Int? {
+        guard !isEmpty else { return nil }
+        let next = insertionIndex(of: time)
+        if next == 0 { return 0 }
+        if next == count { return count - 1 }
+        return time.timeIntervalSince(self[next - 1]) <= self[next].timeIntervalSince(time) ? next - 1 : next
+    }
+}
+
+/// Keep the source samples for inspection and statistics. Only the drawing
+/// runs are thinned. A gap splits the line and its fill before any thinning.
 struct Trace: Identifiable, Sendable {
     struct Run: Identifiable, Sendable {
         let id: Int
@@ -59,32 +90,67 @@ struct Trace: Identifiable, Sendable {
     }
     let id: String
     let name: String
+    let colorIndex: Int?
+    let samples: [SamplePoint]
+    let instants: [Date]
     let runs: [Run]
+    let interval: TimeInterval
     let minimum: Double?
     let maximum: Double?
+    let sampleMean: Double?
 
-    init(id: String, name: String, points: [SamplePoint], budget: Int = 240) {
+    init(id: String, name: String, points: [SamplePoint], budget: Int = 240,
+         bucket: TimeInterval? = nil, sampling: SeriesSampling? = nil,
+         range: ClosedRange<Date>? = nil, colorIndex: Int? = nil) {
         self.id = id
         self.name = name
+        self.colorIndex = colorIndex
         var byTime = [Date: SamplePoint]()
-        for point in points where point.value.isFinite { byTime[point.timestamp] = point }
+        for point in points where point.timestamp.timeIntervalSinceReferenceDate.isFinite && point.value.isFinite {
+            if let range, !range.contains(point.timestamp) { continue }
+            byTime[point.timestamp] = point
+        }
         let sorted = byTime.values.sorted { $0.timestamp < $1.timestamp }
-        minimum = sorted.map(\.value).min()
-        maximum = sorted.map(\.value).max()
+        samples = sorted
+        instants = sorted.map(\.timestamp)
+        minimum = sorted.lazy.map(\.value).min()
+        maximum = sorted.lazy.map(\.value).max()
+        // The Hub can return an extrema projection, so the mean refers only to
+        // the received samples. Divide first to avoid overflowing large sums.
+        sampleMean = sorted.isEmpty ? nil : sorted.reduce(0) { $0 + $1.value / Double(sorted.count) }
         let gaps = zip(sorted, sorted.dropFirst()).map { $1.timestamp.timeIntervalSince($0.timestamp) }.sorted()
-        let cutoff = gaps.isEmpty ? .infinity : gaps[gaps.count / 2] * 3
+        let median = gaps.isEmpty ? 0 : gaps[(gaps.count - 1) / 2]
+        if let bucket, bucket.isFinite, bucket > 0 {
+            // A point budget is sent even for unthinned responses. Only use
+            // observed spacing if the requested budget could compress this span.
+            let span = (sorted.last?.timestamp.timeIntervalSince(sorted.first?.timestamp ?? .distantPast)) ?? 0
+            if let sampling, sampling.method == "minmax-v1", sampling.targetPoints > 0,
+               span > bucket * Double(sampling.targetPoints) {
+                interval = max(bucket, median)
+            } else {
+                interval = bucket
+            }
+        } else {
+            interval = median
+        }
         var start = 0
         var segments: [Run] = []
         for index in sorted.indices {
             let next = index + 1
-            if next == sorted.count || sorted[next].timestamp.timeIntervalSince(sorted[index].timestamp) > cutoff {
-                let size = max(4, (next - start) * budget / sorted.count)
+            if next == sorted.count || sorted[next].timestamp.timeIntervalSince(sorted[index].timestamp) >= interval * 2 {
+                let size = max(4, (next - start) * min(max(budget, 4), sorted.count) / sorted.count)
                 let values = Self.thin(Array(sorted[start..<next]), target: size)
                 segments.append(Run(id: segments.count, points: values))
                 start = next
             }
         }
         runs = segments
+    }
+
+    func nearest(to time: Date) -> SamplePoint? {
+        guard let index = instants.nearestIndex(to: time),
+              abs(instants[index].timeIntervalSince(time)) <= interval / 2 else { return nil }
+        return samples[index]
     }
 
     private static func thin(_ points: [SamplePoint], target: Int) -> [SamplePoint] {

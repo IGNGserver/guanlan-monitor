@@ -1,5 +1,8 @@
 package com.dsc.android
 
+import java.io.File
+import java.time.Instant
+import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +27,42 @@ class AttentionRulesTest {
     memoryUsagePercent = memory,
     diskUsagePercent = disk
   )
+
+  @Test
+  fun sharedFixtureSeparatesDeviceIssueAndUnknownCounts() {
+    val data = Json.parseToJsonElement(File("../../tests/mobile-contracts/fleet.json").readText()).jsonObject
+    val devices = data.getValue("devices").jsonArray.map { value ->
+      val row = value.jsonObject
+      device(
+        id = row.getValue("key").jsonPrimitive.content,
+        status = when (row.getValue("online").jsonPrimitive.booleanOrNull) {
+          true -> "online"
+          false -> "offline"
+          null -> "unknown"
+        },
+        lastSeen = row.getValue("seen").jsonPrimitive.longOrNull?.let { Instant.ofEpochSecond(it).toString() },
+        cpu = row.getValue("cpu").jsonPrimitive.doubleOrNull
+      ).copy(
+        gpuUsagePercent = row.getValue("gpuCore").jsonPrimitive.doubleOrNull,
+        gpuMemoryUsagePercent = row.getValue("vram").jsonPrimitive.doubleOrNull
+      )
+    }
+    val rows = collectAttention(devices, emptyMap(), data.getValue("now").jsonPrimitive.long * 1000)
+    val alerts = rows.filter { it.severity.isAlert }
+    val expected = data.getValue("expected").jsonObject
+    assertEquals(expected.getValue("issues").jsonPrimitive.int, alerts.size)
+    assertEquals(expected.getValue("affectedOnline").jsonPrimitive.int, alerts.map { it.deviceId }.distinct().size)
+    assertEquals(expected.getValue("offline").jsonPrimitive.int, rows.count { it.severity == AttentionSeverity.Offline })
+    assertEquals(expected.getValue("unknown").jsonPrimitive.int, rows.count { it.severity == AttentionSeverity.Unknown })
+    assertEquals(expected.getValue("checked").jsonPrimitive.int, devices.count { it.status == "online" })
+  }
+
+  @Test
+  fun gpuCoreAndVramHaveIndependentThresholds() {
+    val items = summaryAttention(device().copy(gpuUsagePercent = 90.0, gpuMemoryUsagePercent = 95.0), now)
+    assertEquals(setOf("d1:gpu-core", "d1:gpu-memory"), items.map { it.key }.toSet())
+    assertTrue(summaryAttention(device().copy(gpuUsagePercent = 89.9, gpuMemoryUsagePercent = 94.9), now).isEmpty())
+  }
 
   @Test
   fun healthyDeviceRaisesNothing() {

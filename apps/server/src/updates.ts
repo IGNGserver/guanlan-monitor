@@ -113,7 +113,12 @@ export async function getUpdateInfo(input: {
 
   const candidateVersion = normalizeVersion(candidate.tag_name);
   const assetName = assetNameFor(input.platform, candidateVersion, input.arch);
-  const asset = assetName ? candidate.assets.find((item) => item.name === assetName) : undefined;
+  const names = assetName ? [assetName] : [];
+  if (input.platform === "windows-gui" && assetName) {
+    const arch = input.arch === "arm64" ? "arm64" : "x64";
+    names.push(`guanlan-windows-setup-v${candidateVersion}-${arch}.exe`);
+  }
+  const asset = names.map(name => candidate.assets.find(item => item.name === name)).find(Boolean);
   const sha256 = asset ? await resolveSha256(candidate, asset) : null;
   const releaseChannel: ReleaseChannel = candidate.prerelease ? "test" : "stable";
 
