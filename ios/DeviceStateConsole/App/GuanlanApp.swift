@@ -3,14 +3,13 @@ import SwiftUI
 @main
 struct GuanlanApp: App {
     @State private var monitor = Monitor()
-    @State private var updater = Updater()
     @AppStorage("setup.appearance") private var setupAppearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
             WindowRoot()
                 .environment(monitor)
-                .environment(updater)
+                .environment(monitor.updater)
                 .preferredColorScheme((monitor.session == nil ? setupAppearance : monitor.preferences.appearance).scheme)
                 .designEnvironment()
         }

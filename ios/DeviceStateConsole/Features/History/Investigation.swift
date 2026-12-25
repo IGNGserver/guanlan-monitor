@@ -31,7 +31,12 @@ struct LivePreferences {
 @MainActor @Observable
 final class DashboardState {
     var window: HistoryWindow = .fiveMinutes {
-        didSet { if oldValue != window { cursor = nil } }
+        didSet {
+            if oldValue != window {
+                cursor = nil
+                cancelRefresh()
+            }
+        }
     }
     var cursor: Date?
     var focusedMetric: Resource?
@@ -39,6 +44,26 @@ final class DashboardState {
     var sources: [Resource: String] = [:]
     var retry = 0
     @ObservationIgnored fileprivate(set) var page = ReadPage<MetricsResponse>()
+    private var pull: UUID?
+    var pulling: Bool { pull != nil }
+
+    func refresh(_ device: DeviceKey, monitor: Monitor) async {
+        guard !pulling, let scope = monitor.session?.id else { return }
+        let selected = window
+        let start = ContinuousClock.now
+        let id = UUID()
+        pull = id
+        defer { if pull == id { pull = nil } }
+        await monitor.refresh()
+        guard pull == id, !Task.isCancelled, monitor.session?.id == scope, monitor.confirmed,
+              monitor.fleet[device] != nil, !monitor.accessDenied, window == selected else { return }
+        await page.refreshAfterInventory(monitor.metricsKey(device, selected), scope: scope, since: start)
+    }
+
+    func cancelRefresh() {
+        pull = nil
+        page.cancelHandoff()
+    }
 }
 
 /// Belongs to one window, above the split/stack layout transition.
@@ -258,12 +283,14 @@ final class ReadPage<Value: Sendable> {
     private var nextRefresh: ContinuousClock.Instant?
     private var lastRetry: Int?
     private var cycle: ReadCycle?
+    private var handoff: ReadCycle?
 
     func matches(_ key: ReadKey, scope: UUID?) -> Bool {
         scope != nil && sessionID == scope && query == key
     }
 
     func clear() {
+        cancelHandoff()
         cycle?.finish()
         cycle = nil
         loading = false
@@ -283,16 +310,39 @@ final class ReadPage<Value: Sendable> {
         await cycle?.refresh()
     }
 
-    func load(_ key: ReadKey, monitor: Monitor, repeatEvery interval: Int?, retry: Int,
-              fetch: @escaping @Sendable (HubClient, UUID) async throws -> Value) async {
-        guard let scope = monitor.session?.id, !monitor.accessDenied, !Task.isCancelled else { return }
+    private func select(_ key: ReadKey, scope: UUID) {
         if !matches(key, scope: scope) {
             clear()
             sessionID = scope
             query = key
         }
+    }
+
+    func cancelHandoff() {
+        handoff?.finish()
+        handoff = nil
+    }
+
+    func refreshAfterInventory(_ key: ReadKey, scope: UUID, since start: ContinuousClock.Instant) async {
+        select(key, scope: scope)
+        // The new budget's first attempt might already have finished while
+        // inventory was publishing. Otherwise join it or reserve its cycle.
+        if !loading, let started, started >= start { return }
+        if cycle != nil { return await refresh(key, scope: scope) }
+        guard (retryDeadline ?? .distantPast) <= .now else { return }
+        let owner = handoff ?? ReadCycle()
+        handoff = owner
+        await owner.refresh()
+        if handoff === owner { cancelHandoff() }
+    }
+
+    func load(_ key: ReadKey, monitor: Monitor, repeatEvery interval: Int?, retry: Int,
+              fetch: @escaping @Sendable (HubClient, UUID) async throws -> Value) async {
+        guard let scope = monitor.session?.id, !monitor.accessDenied, !Task.isCancelled else { return }
+        select(key, scope: scope)
         cycle?.finish()
-        let owner = ReadCycle()
+        let owner = handoff ?? ReadCycle()
+        handoff = nil
         cycle = owner
         loading = false
         defer {

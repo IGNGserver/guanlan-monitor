@@ -26,7 +26,7 @@ import SwiftUI
         }
     }
 
-    struct Asset: Codable, Sendable {
+    struct Asset: Codable, Sendable, Equatable {
         let name: String
         let size: Int
         let browser_download_url: String
@@ -60,6 +60,7 @@ import SwiftUI
     var state = ""
     enum Activity { case automatic, checking, downloading }
     private(set) var activity: Activity?
+    @ObservationIgnored private var downloadTask: Task<Void, Never>?
     var loading: Bool { activity != nil }
     var channel = Updater.subscription(UserDefaults.standard.string(forKey: "updates.channel"),
                                        installed: Bundle.main.object(forInfoDictionaryKey: "DSCReleaseChannel") as? String) {
@@ -106,9 +107,10 @@ import SwiftUI
     }
 
     private func select() {
-        file = nil
+        let previous = release.flatMap(Self.asset)
         release = nil
         guard let feed, let installed = Self.versionKey(current) else {
+            file = nil
             state = ""
             return
         }
@@ -120,7 +122,13 @@ import SwiftUI
             best = key
             release = item
         }
-        state = release == nil ? String(localized: "Up to date") : String(localized: "Update available")
+        // A foreground feed refresh can follow a transfer completed while inactive.
+        if let previous, file != nil, release.flatMap(Self.asset) == previous {
+            state = String(localized: "Download verified")
+        } else {
+            file = nil
+            state = release == nil ? String(localized: "Up to date") : String(localized: "Update available")
+        }
     }
 
     private func decode(_ data: Data) throws -> Feed {
@@ -183,21 +191,46 @@ import SwiftUI
         }
     }
 
-    func download() async {
+    func download(
+        transfer: @escaping @Sendable (URL) async throws -> (URL, URLResponse) = { try await URLSession.shared.download(from: $0) },
+        read: @escaping @Sendable (URL) async throws -> Data = { try Data(contentsOf: $0, options: .mappedIfSafe) }
+    ) {
         guard !loading, let release, let asset = Self.asset(release),
               let url = URL(string: asset.browser_download_url) else { return }
         activity = .downloading
         file = nil
-        defer { activity = nil }
+        state = String(localized: "Update available")
+        downloadTask = Task {
+            await transferAndVerify(release, asset: asset, url: url, transfer: transfer, read: read)
+            if !Task.isCancelled {
+                activity = nil
+                downloadTask = nil
+            }
+        }
+    }
+
+    func cancelDownload() {
+        guard let task = downloadTask else { return }
+        task.cancel()
+        downloadTask = nil
+        activity = nil
+        state = URLError(.cancelled).localizedDescription
+    }
+
+    private func transferAndVerify(_ release: Release, asset: Asset, url: URL,
+                                   transfer: @Sendable (URL) async throws -> (URL, URLResponse),
+                                   read: @escaping @Sendable (URL) async throws -> Data) async {
         do {
-            let (local, response) = try await URLSession.shared.download(from: url)
+            try Task.checkCancellation()
+            let (local, response) = try await transfer(url)
+            defer { try? FileManager.default.removeItem(at: local) }
             try Task.checkCancellation()
             guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
                   try local.resourceValues(forKeys: [.fileSizeKey]).fileSize == asset.size else {
                 throw UpdateError.invalid
             }
             let digest = try await Task.detached {
-                let data = try Data(contentsOf: local, options: .mappedIfSafe)
+                let data = try await read(local)
                 return "sha256:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             }.value
             try Task.checkCancellation()
@@ -222,7 +255,6 @@ struct UpdateCard: View {
     @Environment(Updater.self) private var updater
     @Environment(\.scenePhase) private var phase
     @State private var checkRequested = false
-    @State private var downloadRequested = false
 
     var body: some View {
         @Bindable var model = updater
@@ -263,7 +295,7 @@ struct UpdateCard: View {
                 }
             } else if let release = updater.release {
                 Button {
-                    downloadRequested = true
+                    updater.download()
                 } label: {
                     HStack {
                         Text("Download \(release.version)")
@@ -271,13 +303,11 @@ struct UpdateCard: View {
                         ProgressSlot(busy: updater.activity == .downloading)
                     }
                 }
-                .task(id: downloadRequested && phase == .active) {
-                    guard downloadRequested, phase == .active else { return }
-                    defer { downloadRequested = false }
-                    await updater.download()
-                }
             }
         }
         .disabled(updater.loading)
+        if updater.activity == .downloading {
+            Button("Cancel", role: .cancel) { updater.cancelDownload() }
+        }
     }
 }

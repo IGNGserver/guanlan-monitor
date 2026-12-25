@@ -13,6 +13,7 @@ enum BootstrapPhase: Equatable {
 @MainActor @Observable
 final class Monitor {
     let hub: HubClient
+    let updater = Updater()
     private let restoreTimeout: Duration
     let reads = ReadCoordinator()
 
@@ -60,7 +61,7 @@ final class Monitor {
         let window = HistoryWindow.fiveMinutes.rawValue
         for start in stride(from: 0, to: devices.count, by: width) {
             guard !Task.isCancelled, session?.id == scope, confirmed, !accessDenied else { return }
-            let keys = devices.dropFirst(start).prefix(width).map(\.key)
+            let keys = devices.dropFirst(start).prefix(width).map(\.key).filter { fleet[$0]?.state == .online }
             let outcomes = await withTaskGroup(of: (DeviceKey, Result<AttentionReading, HubError>?).self) { group in
                 for key in keys {
                     group.addTask { [hub, reads] in
@@ -289,6 +290,7 @@ final class Monitor {
         guard let scope = session?.id else { return }
         // Close the view hierarchy and invalidate queued work before awaiting any actors.
         session = nil
+        updater.cancelDownload()
         detailRetry = nil
         problem = expired ? .expired : nil
         connecting = true

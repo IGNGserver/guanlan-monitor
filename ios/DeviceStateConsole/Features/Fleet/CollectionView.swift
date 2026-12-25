@@ -89,9 +89,7 @@ struct CollectionView: View {
         )
         let clockActive = phase == .active && visibleStack && tab == router.selection &&
             (router.currentDestination == nil || (split && router.columns != .detailOnly))
-        let check = DetailChecks.Input(active: tab == .attention && clockActive && monitor.confirmed && !monitor.accessDenied,
-                                       request: checks.request,
-                                       online: tab == .attention ? Set(monitor.fleet.devices.filter { $0.state == .online }.map(\.key)) : [])
+        let check = checks.input(active: tab == .attention && clockActive, monitor: monitor)
         return ScrollViewReader { proxy in
             List(selection: split && tab == .devices ? selected : nil) {
                 if tab != .attention { OverviewControls(tab: tab) }
@@ -352,39 +350,49 @@ private struct FleetSections: View {
 /// Owned by the list, so scrolling the coverage row offscreen doesn't
 /// cancel the check or start another 65-second loop.
 @MainActor @Observable
-private final class DetailChecks {
+final class DetailChecks {
     struct Input: Hashable {
         let active: Bool
+        let scope: UUID?
         let request: Int
         let online: Set<DeviceKey>
     }
 
-    private(set) var request = 0
-    private(set) var checking = false
+    private var request = 0
+    private var manualKeys: Set<DeviceKey>?
+    var checking: Bool { manualKeys != nil }
     private var consumed = 0
-    private var generation = UUID()
 
-    func checkAll() {
+    private func online(_ monitor: Monitor) -> Set<DeviceKey> {
+        Set(monitor.fleet.devices.lazy.filter { $0.state == .online }.map(\.key))
+    }
+
+    func input(active: Bool, monitor: Monitor) -> Input {
+        // Only automatic checks restart on membership changes. Keep the manual
+        // task attached until it finishes, unless the scene or session changes.
+        let enabled = active && monitor.confirmed && !monitor.accessDenied
+        return Input(active: enabled, scope: monitor.session?.id, request: request,
+                     online: manualKeys ?? (enabled ? online(monitor) : []))
+    }
+
+    func checkAll(monitor: Monitor) {
         guard !checking else { return }
-        checking = true
+        manualKeys = online(monitor)
         request += 1
     }
 
     func run(_ input: Input, monitor: Monitor) async {
-        guard !Task.isCancelled else { return }
-        let id = UUID()
-        generation = id
+        guard !Task.isCancelled, input.request == request else { return }
         var full = input.request > consumed
-        checking = full && input.active && !input.online.isEmpty
-        guard input.active, !input.online.isEmpty else {
-            consumed = input.request
+        consumed = input.request
+        guard input.active, !input.online.isEmpty, input.scope == monitor.session?.id else {
+            manualKeys = nil
             return
         }
-        while !Task.isCancelled {
+        while !Task.isCancelled, input.scope == monitor.session?.id {
             await monitor.checkDetails(all: full)
-            guard !Task.isCancelled, id == generation else { return }
-            consumed = input.request
-            checking = false
+            guard input.request == request else { return }
+            if full { manualKeys = nil }
             full = false
             do { try await Task.sleep(for: .seconds(65)) } catch { return }
         }
@@ -479,7 +487,7 @@ private struct AttentionSections: View {
             Label("Some readings could not be refreshed", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(BrandColors.warning)
         }
-        Button { checks.checkAll() } label: {
+        Button { checks.checkAll(monitor: monitor) } label: {
             HStack {
                 Label("Check all devices", systemImage: "arrow.clockwise")
                 Spacer()

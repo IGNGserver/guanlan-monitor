@@ -6,11 +6,8 @@ struct DeviceView: View {
     @Environment(WindowRouter.self) private var router
     @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
-    private var dashboard: DashboardState { router.investigation.dashboard(for: key) }
-    private var page: ReadPage<MetricsResponse> { dashboard.page }
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.displayConfirmed) private var verified
-    @State private var pulling = false
 
     private var active: Bool {
         phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .device(key)
@@ -26,6 +23,9 @@ struct DeviceView: View {
     }
 
     private func detail(_ proxy: ScrollViewProxy, width: CGFloat) -> some View {
+        let dashboard = router.investigation.dashboard(for: key)
+        let page = dashboard.page
+        let pulling = dashboard.pulling
         let window = dashboard.window
         let target = monitor.metricsKey(key, window)
         let scope = monitor.session?.id
@@ -104,15 +104,13 @@ struct DeviceView: View {
             }
         }
         .refreshable {
-            guard active, !pulling else { return }
-            pulling = true
-            defer { pulling = false }
-            await monitor.refresh()
-            guard active, !Task.isCancelled, monitor.session?.id == scope, monitor.confirmed,
-                  monitor.fleet[key] != nil, !monitor.accessDenied else { return }
-            guard dashboard.window == window else { return }
-            await page.refresh(monitor.metricsKey(key, window), scope: scope)
+            guard active, monitor.session?.id == scope else { return }
+            await dashboard.refresh(key, monitor: monitor)
         }
+        .onChange(of: active && monitor.fleet[key] != nil) { _, enabled in
+            if !enabled { dashboard.cancelRefresh() }
+        }
+        .onDisappear { dashboard.cancelRefresh() }
         .readMetrics(page, monitor: monitor, device: key, window: dashboard.window,
                      active: active && monitor.fleet[key] != nil, retry: dashboard.retry)
     }
