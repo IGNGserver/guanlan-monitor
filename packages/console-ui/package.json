@@ -1,6 +1,6 @@
 {
   "name": "@dsc/console-ui",
-  "version": "3.0.193",
+  "version": "3.0.194",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
