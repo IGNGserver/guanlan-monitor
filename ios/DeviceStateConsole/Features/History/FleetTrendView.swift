@@ -3,6 +3,8 @@ import SwiftUI
 struct FleetTrendView: View {
     var deviceKeys: [DeviceKey]?
     @Environment(Monitor.self) private var monitor
+    @Environment(\.refreshingFleet) private var pulling
+    @Environment(\.displayConfirmed) private var verified
     @Environment(WindowRouter.self) private var router
     @State private var preparation = ChartPreparation<Request, FleetComparison>()
     private var state: Investigation { router.investigation }
@@ -10,19 +12,35 @@ struct FleetTrendView: View {
 
     var body: some View {
         @Bindable var state = self.state
+        let permitted = monitor.fleet.devices.count <= 30 || state.requestedLargeOverview
+        let matching = page.matches(state.overviewKey, scope: monitor.session?.id)
         Section {
-            if monitor.fleet.devices.count > 30 && !state.requestedLargeOverview {
+            if deviceKeys == nil && !permitted {
                 Button(tr("Load comparison")) { state.requestedLargeOverview = true }
-            } else if !monitor.fleet.devices.isEmpty {
+            } else if permitted && !monitor.fleet.devices.isEmpty {
+                if deviceKeys == nil { OverviewStatus() }
                 Picker(tr("Metric"), selection: $state.fleetMetric) {
                     ForEach(FleetMetric.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
                 }
                 .onChange(of: state.fleetMetric) { _, _ in state.fleetCursor = nil }
-                if let value = page.value, value.window == state.overviewWindow.rawValue {
+                if matching, let value = page.value, value.window == state.overviewWindow.rawValue {
                     comparison(value, state: state)
+                } else if matching && page.loading && page.failure == nil {
+                    LoadingRow(title: tr("Loading readings"), busy: !pulling, started: page.started, chart: true)
+                } else if !verified {
+                    Label(tr("Waiting for Hub validation"), systemImage: "clock")
                 }
             }
-        } header: { Text(state.overviewWindow.rawValue) }
+        } header: {
+            if deviceKeys == nil {
+                HStack {
+                    Text("Trends")
+                    Spacer()
+                    OverviewRange()
+                }
+                .textCase(nil)
+            }
+        }
     }
 
     private func comparison(_ value: OverviewMetricsResponse, state: Investigation) -> some View {
@@ -53,7 +71,9 @@ struct FleetTrendView: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             } else {
-                ProgressView(tr("Preparing chart"))
+                LoadingRow(title: tr("Loading readings"), busy: !pulling,
+                           started: prepared?.request.revision == request.revision ? nil : page.started, chart: true)
+                    .id(request)
             }
             Menu {
                 deviceChoices(keys, selected: selected)

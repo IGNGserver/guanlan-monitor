@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 extension Resource {
     var title: String {
@@ -57,6 +58,8 @@ extension HubError {
 }
 
 extension WidgetStatus {
+    static let offlineSymbol = UIImage(systemName: "network.slash") == nil ? "minus.circle" : "network.slash"
+
     var label: String {
         switch self {
         case .online: String(localized: "Online")
@@ -68,7 +71,7 @@ extension WidgetStatus {
     var symbol: String {
         switch self {
         case .online: "checkmark.circle"
-        case .offline: "bolt.slash.circle"
+        case .offline: Self.offlineSymbol
         case .unknown: "questionmark.circle"
         }
     }
@@ -93,5 +96,58 @@ extension HealthIssue {
         if detailID == "stale" { return "clock.badge.exclamationmark" }
         return resource == nil ? WidgetStatus.offline.symbol :
             (severity == .critical ? "exclamationmark.octagon" : "exclamationmark.triangle")
+    }
+}
+
+enum RecordTime: Equatable {
+    case missing, future, recent, past(Date)
+
+    init(_ date: Date?, now: Date) {
+        guard let date else { self = .missing; return }
+        let age = now.timeIntervalSince(date)
+        if age < -30 { self = .future }
+        else if age < 5 { self = .recent }
+        else { self = .past(date) }
+    }
+
+    func short(now: Date) -> String {
+        switch self {
+        case .missing: return String(localized: "No record time")
+        case .future: return String(localized: "Time anomaly")
+        case .recent: return String(localized: "Just now")
+        case .past(let date):
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .short
+            return formatter.localizedString(for: date, relativeTo: now)
+        }
+    }
+
+    static func absolute(_ date: Date?, now: Date) -> String {
+        let time = Self(date, now: now)
+        guard let date, time != .future else { return time.short(now: now) }
+        return date.formatted(date: .abbreviated, time: .standard)
+    }
+}
+
+extension DeviceSummary {
+    var systemName: String? {
+        let names = [platform, os].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let name = names.first(where: { !$0.isEmpty && $0.lowercased() != "unknown" }) else { return nil }
+        switch name.lowercased() {
+        case "linux": return "Linux"
+        case "win32", "windows": return "Windows"
+        case "darwin", "macos": return "macOS"
+        case "android": return "Android"
+        case "ios": return "iOS"
+        default: return name
+        }
+    }
+
+    func recordLabel(now: Date, absolute: Bool = false) -> String {
+        let time = RecordTime(lastSeenAt, now: now)
+        guard time != .future, time != .missing else { return time.short(now: now) }
+        let label = absolute ? RecordTime.absolute(lastSeenAt, now: now) : time.short(now: now)
+        if state != .online { return String(localized: "Record \(label)") }
+        return hasRecentReport(at: now) || time == .recent ? label : String(localized: "Last reading \(label)")
     }
 }

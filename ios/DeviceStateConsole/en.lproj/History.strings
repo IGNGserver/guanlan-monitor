@@ -158,3 +158,9 @@
 "Follow latest" = "Follow latest";
 "Issues" = "Issues";
 "Move between samples" = "Move between samples";
+"Device overview" = "Overview";
+"Hub record" = "Hub record";
+"Containers" = "Containers";
+"Live inspection requires an online device." = "Live inspection requires an online device.";
+"Last sample" = "Last sample";
+"Waiting for the next sample" = "Waiting for the next sample";

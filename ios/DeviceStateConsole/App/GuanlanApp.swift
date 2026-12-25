@@ -3,14 +3,13 @@ import SwiftUI
 @main
 struct GuanlanApp: App {
     @State private var monitor = Monitor()
-    @State private var updater = Updater()
     @AppStorage("setup.appearance") private var setupAppearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
             WindowRoot()
                 .environment(monitor)
-                .environment(updater)
+                .environment(monitor.updater)
                 .preferredColorScheme((monitor.session == nil ? setupAppearance : monitor.preferences.appearance).scheme)
                 .designEnvironment()
         }
@@ -127,7 +126,6 @@ private struct WindowRoot: View {
         }
         .environment(router)
         .task { await monitor.bootstrapIfNeeded() }
-        .overlay { PrivacyCover() }
         .onAppear { router.restoreArea(restoredTab) }
         .onChange(of: router.restoredArea) { _, area in restoredTab = area }
         .onChange(of: monitor.session?.id) { old, new in
@@ -168,19 +166,6 @@ private struct WindowRoot: View {
     private func acceptReminder() {
         if phase == .active, let id = monitor.reminderRequest, monitor.consumeReminder(id) {
             pending = .attention
-        }
-    }
-}
-
-private struct PrivacyCover: View {
-    @Environment(\.scenePhase) private var phase
-
-    var body: some View {
-        if phase == .background {
-            ZStack {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                Label("Guanlan", systemImage: "lock.fill").font(.headline)
-            }
         }
     }
 }

@@ -6,11 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import com.dsc.android.ui.oneui.OneUiTheme
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
@@ -403,6 +406,80 @@ class ScreenRenderTest {
       actions = actions,
       embedded = false,
       initialEditMode = true
+    )
+  }
+
+  @Test
+  fun offlineAttentionNamesTheDeviceOnceAndOpensItsOverview() {
+    var opened: String? = null
+    val samples = listOf(
+      devices.last().copy(hostname = "Lab node", group = "甲"),
+      devices.last().copy(deviceId = "other", hostname = "Lab node", group = "乙", lastSeenAt = null)
+    )
+    render("03b-offline-attention", interact = {
+      compose.onNodeWithText("设备离线").assertDoesNotExist()
+      compose.onNodeWithText("2 台离线").assertExists()
+      compose.onNodeWithText("甲 · 记录 3 小时前").assertExists()
+      compose.onNodeWithText("乙 · 暂无记录时间").performClick()
+      compose.runOnIdle { org.junit.Assert.assertEquals("other", opened) }
+      compose.onNodeWithText("硬盘 55/65 °C", substring = true).assertExists()
+    }) {
+      AttentionScreen(
+        state = baseState.copy(currentScreen = AppScreen.Attention, devices = samples),
+        actions = actions.copy(onOpenDevice = { id, block ->
+          org.junit.Assert.assertNull(block)
+          opened = id
+        }),
+        embedded = false
+      )
+    }
+  }
+
+  @Test
+  fun filteredOfflineAttentionOmitsTheSelectedGroup() = render("03e-offline-group", interact = {
+    compose.onNodeWithText("甲 (1)").performClick()
+    compose.onNodeWithText("记录 3 小时前").assertExists()
+    compose.onNodeWithText("甲 · 记录 3 小时前").assertDoesNotExist()
+    compose.onNodeWithText("Other station").assertDoesNotExist()
+  }) {
+    val samples = listOf(devices.last().copy(group = "甲"),
+      devices.last().copy(group = "乙", hostname = "Other station", deviceId = "other"))
+    AttentionScreen(
+      state = baseState.copy(currentScreen = AppScreen.Attention, devices = samples),
+      actions = actions, embedded = false
+    )
+  }
+
+  @Test
+  @Config(sdk = [34], qualifiers = "w360dp-h850dp-xhdpi")
+  fun offlineTrendLargeText() = render("03f-offline-large", OneUiAppearanceSetting.Dark, interact = {
+    compose.onNodeWithText("离线 · 记录 3 小时前 · Linux").assertExists()
+    compose.onNodeWithText("恢复上报后", substring = true).assertDoesNotExist()
+  }) {
+    val sample = devices.last().copy(hostname = "Long synthetic station name", group = "设备实验室的长分组名称")
+    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+      DeviceListScreen(state = baseState.copy(devices = listOf(sample)), actions = actions, embedded = false)
+    }
+  }
+
+  @Test
+  fun offlineTrendUsesOnlyItsHeader() = render("03c-offline-trend", interact = {
+    compose.onNodeWithText("离线 · 记录 3 小时前 · Linux").assertExists()
+    compose.onNodeWithText("恢复上报后", substring = true).assertDoesNotExist()
+  }) {
+    DeviceListScreen(state = baseState.copy(devices = listOf(devices.last())), actions = actions, embedded = false)
+  }
+
+  @Test
+  fun offlineCompactAndUnknownRemainDistinct() = render("03d-offline-compact", interact = {
+    compose.onNodeWithText("离线 · 记录 3 小时前").assertExists()
+    compose.onNodeWithText("状态未知 · 时间异常").assertExists()
+  }) {
+    val unknown = devices.last().copy(deviceId = "new", hostname = "New", status = "unknown", lastSeenAt = ago(-1200))
+    DeviceListScreen(
+      state = baseState.copy(devices = listOf(devices.last(), unknown), compactDeviceList = true),
+      actions = actions,
+      embedded = false
     )
   }
 

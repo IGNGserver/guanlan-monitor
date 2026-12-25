@@ -7,8 +7,8 @@ struct TrafficView: View {
     @Environment(\.visibleStack) private var visibleStack
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
-    @State private var page = ReadPage<TrafficCalendarResponse>()
-    @State private var retry = 0
+    private var page: ReadPage<TrafficCalendarResponse> { router.investigation.trafficPage }
+    @State private var pulling = false
     @State private var choosingDate = false
 
     private var query: TrafficQuery {
@@ -18,10 +18,13 @@ struct TrafficView: View {
 
     private var task: QueryTask {
         let active = phase == .active && visibleStack && !router.showingSettings && router.currentDestination == .traffic(key)
-        return QueryTask(key: .traffic(key, query), active: active, retry: retry)
+        return QueryTask(key: .traffic(key, query), active: active, retry: router.investigation.trafficRetry, scope: monitor.session?.id)
     }
 
     var body: some View {
+        let request = task
+        let matching = page.matches(request.key, scope: request.scope)
+        let report = matching ? page.value : nil
         GeometryReader { proxy in
             let width = proxy.size.width
             let twoColumns = WorkspaceLayout.trafficSplit(width: width, accessibility: type.isAccessibilitySize)
@@ -30,19 +33,34 @@ struct TrafficView: View {
             HStack(spacing: 0) {
                 List {
                     controls
-                    ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
-                    if page.query == task.key, let report = page.value {
+                    if matching, let failure = page.failure {
+                        ReadStatus(page: page, failure: failure, retained: report != nil) { router.investigation.trafficRetry += 1 }
+                    } else if report == nil {
+                        LoadingRow(title: tr("Loading readings"), busy: matching && page.loading && !pulling)
+                    }
+                    if let report {
                         if !twoColumns { totals(report) }
                         calendar(report, grid: grid)
                         if !twoColumns { records(report) }
                     }
                 }
-                .refreshable { retry += 1 }
-                if twoColumns, page.query == task.key, let report = page.value {
+                .refreshable {
+                    guard request.active, !pulling else { return }
+                    pulling = true
+                    defer { pulling = false }
+                    await page.refresh(request.key, scope: request.scope)
+                }
+                if twoColumns {
                     Divider()
                     List {
-                        totals(report)
-                        records(report)
+                        if let report {
+                            totals(report)
+                            records(report)
+                        } else {
+                            ReadingRow(tr("Received"), "—")
+                            ReadingRow(tr("Sent"), "—")
+                            ReadingRow(tr("Total"), "—")
+                        }
                     }
                     .frame(width: proxy.size.width * 0.46)
                 }
@@ -76,11 +94,10 @@ struct TrafficView: View {
                 }
             }
         }
-        .task(id: task) {
-            let input = query
-            guard task.active else { return }
-            await page.load(.traffic(key, input), monitor: monitor, repeatEvery: nil) { [key] hub, scope in
-                try await hub.traffic(scope: scope, deviceId: key.rawValue, mode: input.mode,
+        .task(id: request) {
+            guard request.active, case .traffic(let device, let input) = request.key else { return }
+            await page.load(request.key, monitor: monitor, repeatEvery: nil, retry: request.retry) { hub, scope in
+                try await hub.traffic(scope: scope, deviceId: device.rawValue, mode: input.mode,
                                       anchor: input.anchor, selectedStart: input.selectedStart)
             }
         }

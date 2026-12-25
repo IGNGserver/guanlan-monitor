@@ -86,6 +86,13 @@ final class WindowRouter {
         revealMaster()
     }
 
+    func returnToTrends(tab: CollectionTab, revision: Int) {
+        guard layout.split, layoutRevision == revision, selection == tab, !showingSettings,
+              tab == .fleet || (tab == .devices && compareGroup != nil) else { return }
+        paths[tab] = []
+        revealMaster()
+    }
+
     func chooseStatus(_ state: WidgetStatus?) {
         status = state
         paths[.devices] = []

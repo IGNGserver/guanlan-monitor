@@ -61,6 +61,7 @@ struct ChartRequest: Hashable, Sendable {
     let device: DeviceKey
     let revision: UUID
     let window: HistoryWindow
+    let resource: Resource?
     let metric: String
     let sources: [String]
     let budget: Int
@@ -69,7 +70,7 @@ struct ChartRequest: Hashable, Sendable {
     /// being prepared. Changes of identity must blank it immediately.
     func sameQuery(as other: Self) -> Bool {
         session == other.session && device == other.device && window == other.window &&
-            metric == other.metric && sources == other.sources && budget == other.budget
+            resource == other.resource && metric == other.metric && sources == other.sources && budget == other.budget
     }
 }
 

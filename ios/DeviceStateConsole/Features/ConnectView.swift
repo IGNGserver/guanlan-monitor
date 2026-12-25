@@ -3,6 +3,9 @@ import SwiftUI
 struct ConnectView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(\.scenePhase) private var phase
+    @State private var formVisible = false
+    @State private var restoreStarted = ContinuousClock.now
+    @State private var login: Task<Void, Never>?
     @State private var address = HubClient.legacyAddress() ?? ""
     @State private var accessKey = ""
     @State private var remember = true
@@ -14,6 +17,9 @@ struct ConnectView: View {
     private var destination: String? { try? HubAddress(address).normalized }
     private var addressError: Bool { validateAddress && !address.isEmpty && destination == nil }
 
+    private var restoring: Bool { monitor.bootstrap == .checking || monitor.bootstrap == .pending }
+    private var showFields: Bool { formVisible || !restoring }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
@@ -24,12 +30,14 @@ struct ConnectView: View {
                             subtitle: "Monitor your devices from your HTTPS Hub.",
                             symbol: "waveform.path.ecg"
                         )
-                        fields
-                        Text("Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                        connectionStatus
+                        if showFields {
+                            fields
+                            Text("Check the address, port and proxy path. Allow local network access when connecting on Wi-Fi. A remembered session is stored securely on this device.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                            connectionStatus
+                        }
                     }
                     .frame(maxWidth: 580)
                     .padding(20)
@@ -45,8 +53,10 @@ struct ConnectView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                submission
-                    .frame(maxWidth: 580)
+                Group {
+                    if showFields { submission }
+                }
+                    .frame(maxWidth: 580, minHeight: 50)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity)
@@ -72,9 +82,22 @@ struct ConnectView: View {
             .navigationBarTitleDisplayMode(.inline)
             .designHaptic(.error, trigger: monitor.problem)
             .onChange(of: phase) { _, new in
-                if new != .active { revealed = false }
+                if new != .active {
+                    revealed = false
+                    login?.cancel()
+                }
             }
-            .onDisappear { revealed = false }
+            .task(id: restoring) {
+                if restoring {
+                    restoreStarted = .now
+                    do { try await Task.sleep(for: LoadingPresentation.delay) } catch { return }
+                }
+                formVisible = true
+            }
+            .onDisappear {
+                revealed = false
+                login?.cancel()
+            }
         }
     }
 
@@ -154,9 +177,7 @@ struct ConnectView: View {
 
     private var connectionStatus: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if monitor.bootstrap == .checking || monitor.bootstrap == .pending {
-                ProgressView("Checking session")
-            } else if monitor.bootstrap == .delayed {
+            if monitor.bootstrap == .delayed {
                 Label("Storage is taking longer than expected. You can keep editing.", systemImage: "clock")
                 if monitor.retryQueued {
                     Text("Retry queued")
@@ -184,7 +205,7 @@ struct ConnectView: View {
                 if monitor.problem == .protectedData { Text("Unlock and Retry") }
                 else { Text("Retry session check") }
             }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 50)
                 .controlSize(.large)
                 .designPrimaryAction()
                 .accessibilityIdentifier("login.retry")
@@ -195,6 +216,7 @@ struct ConnectView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .accessibilityLabel("Retry later")
                 } else {
                     connectButton
                 }
@@ -207,12 +229,10 @@ struct ConnectView: View {
     private var connectButton: some View {
         Button(action: connect) {
             HStack(spacing: 8) {
-                if monitor.connecting {
-                    ProgressView()
-                        .accessibilityIdentifier("login.progress")
-                }
-                Text(monitor.connecting ? "Connecting" : "Connect")
+                ProgressSlot(busy: monitor.connecting || restoring, started: restoring ? restoreStarted : nil)
+                Text(restoring ? "Checking session" : (monitor.connecting ? "Connecting" : "Connect"))
                     .fontWeight(.semibold)
+                Color.clear.frame(width: 22, height: 22)
             }
             .frame(maxWidth: .infinity)
         }
@@ -225,11 +245,12 @@ struct ConnectView: View {
     private func connect() {
         validateAddress = true
         revealed = false
-        guard monitor.bootstrap.canSubmit, let destination, !accessKey.isEmpty, !monitor.connecting, monitor.problem != .protectedData,
+        guard phase == .active, login == nil, monitor.bootstrap.canSubmit, let destination, !accessKey.isEmpty, !monitor.connecting, monitor.problem != .protectedData,
               (monitor.loginRetry ?? .distantPast) <= .now else { return }
         focus = nil
         let key = accessKey
-        Task {
+        login = Task {
+            defer { login = nil }
             await monitor.connect(address: destination, accessKey: key, remember: remember)
             if monitor.session != nil {
                 accessKey = ""

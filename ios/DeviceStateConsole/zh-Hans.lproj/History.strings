@@ -48,7 +48,7 @@
 "Live" = "实时";
 "Live connection unavailable" = "实时连接不可用";
 "Live data is read only while this panel is open. A disconnected agent can still have history." = "仅在打开此面板时读取实时数据。代理断开后仍可查看已有历史。";
-"Live inspection" = "实时查看";
+"Live inspection" = "实时检查";
 "Load comparison" = "加载对比";
 "Loading readings" = "正在读取";
 "Logical CPUs" = "逻辑处理器数";
@@ -158,3 +158,9 @@
 "Follow latest" = "跟随最新";
 "Issues" = "问题";
 "Move between samples" = "前后查看采样点";
+"Device overview" = "概览";
+"Hub record" = "中枢记录";
+"Containers" = "容器";
+"Live inspection requires an online device." = "设备在线后可进行实时检查。";
+"Last sample" = "上次采样";
+"Waiting for the next sample" = "等待下一次采样";

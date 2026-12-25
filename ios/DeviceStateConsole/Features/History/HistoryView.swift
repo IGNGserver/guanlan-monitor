@@ -12,6 +12,7 @@ struct HistoryView: View {
         return dashboard.window == selection.window ? dashboard.page : router.investigation.historyPage
     }
     @State private var retry = 0
+    @State private var pulling = false
     @State private var preparation = ChartPreparation<ChartRequest, ChartPresentation>()
 
     @State private var choosingRange = false
@@ -24,6 +25,11 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        let target = monitor.metricsKey(key, selection.window)
+        let scope = monitor.session?.id
+        let matching = page.matches(target, scope: scope)
+        let response = page.metrics(for: key, window: selection.window, monitor: monitor)
+        let owner = page
         List {
             Section {
                 if let device = monitor.fleet[key] {
@@ -31,10 +37,9 @@ struct HistoryView: View {
                     if let value = device.percentage(resource), device.state == .online {
                         ReadingRow(tr("Last report"), ReadingUnit.percent.format(value))
                     }
-                    if let date = device.lastSeenAt {
-                        Text(date, format: .dateTime.year().month().day().hour().minute().second())
-                            .foregroundStyle(.secondary)
-                    }
+                    ReadingRow(device.state == .online ? tr("Observed") : tr("Hub record"),
+                               RecordTime.absolute(device.lastSeenAt, now: .now))
+                        .foregroundStyle(.secondary)
                 }
                 ChartRangePicker(window: Binding(
                     get: { selection.window }, set: { selection.window = $0; selection.cursor = nil }
@@ -43,11 +48,15 @@ struct HistoryView: View {
             if monitor.fleet[key] == nil {
                 ContentUnavailableView(tr("Device unavailable"), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             } else {
-                ReadStatus(failure: page.failure, waiting: page.value == nil) { retry += 1 }
-            }
-            if monitor.fleet[key] != nil, let response = page.value, DeviceKey(response.device.deviceId) == key,
-               HistoryWindow(wire: response.window) == selection.window {
-                content(response)
+                if matching, let failure = page.failure {
+                    ReadStatus(page: page, failure: failure, retained: response != nil) { retry += 1 }
+                }
+                if let response {
+                    content(response)
+                } else if !matching || page.failure == nil {
+                    LoadingRow(title: tr("Loading readings"), busy: matching && page.loading && !pulling,
+                               started: matching ? page.started : nil, chart: true)
+                }
             }
         }
         .readablePanel(DesignMetrics.wideMaxWidth)
@@ -85,7 +94,12 @@ struct HistoryView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { retry += 1 }
+        .refreshable {
+            guard active, !pulling else { return }
+            pulling = true
+            defer { pulling = false }
+            await owner.refresh(target, scope: scope)
+        }
         .readMetrics(page, monitor: monitor, device: key, window: selection.window, active: active, retry: retry)
     }
 
@@ -96,7 +110,7 @@ struct HistoryView: View {
             let threshold = choice.name == "Usage" && sources.first?.instance == nil
                 ? monitor.preferences.thresholds[resource] : nil
             let request = ChartRequest(session: monitor.session?.id, device: key, revision: page.revisionNumber,
-                                       window: selection.window, metric: choice.id, sources: sources.map(\.id),
+                                       window: selection.window, resource: resource, metric: choice.id, sources: sources.map(\.id),
                                        budget: monitor.constrained ? 120 : 240)
             Section {
                 Picker(tr("Metric"), selection: Binding(get: { choice.id }, set: { metric in
@@ -114,7 +128,10 @@ struct HistoryView: View {
                         TraceChart(data: prepared.data, thresholds: threshold,
                                    cursor: Binding(get: { selection.cursor }, set: { selection.cursor = $0 }))
                     } else {
-                        ProgressView(tr("Preparing chart"))
+                        LoadingRow(title: tr("Loading readings"), busy: !pulling,
+                                   started: preparation.ready?.request.revision == request.revision ? nil : page.started,
+                                   chart: true)
+                            .id(request)
                     }
                     ForEach(sources) { source in
                         ReadingRow(source.instance == nil ? tr(source.name) : source.name, source.condition.title)
@@ -177,10 +194,18 @@ struct HistoryView: View {
 struct ChartRangePicker: View {
     @Binding var window: HistoryWindow
     var advanced = false
-    @Environment(\.dynamicTypeSize) private var type
     private let main: [HistoryWindow] = [.fiveMinutes, .hour, .sixHours, .day, .week]
 
     var body: some View {
+        Group {
+            if advanced { picker } else { picker.labelsHidden() }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier(advanced ? "history.range" : "dashboard.range")
+        .accessibilityValue(Text(verbatim: window.rawValue))
+    }
+
+    private var picker: some View {
         Picker(tr("Time range"), selection: $window) {
             ForEach(main, id: \.self) { item in Text(item.rawValue).tag(item) }
             if advanced {
@@ -191,8 +216,5 @@ struct ChartRangePicker: View {
                 }
             }
         }
-        .designChoicePicker(accessibilitySize: advanced || type.isAccessibilitySize)
-        .accessibilityIdentifier(advanced ? "history.range" : "dashboard.range")
-        .accessibilityValue(Text(verbatim: window.rawValue))
     }
 }

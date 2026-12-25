@@ -32,10 +32,18 @@ struct LiveBuffer: Sendable {
     private(set) var arrived: Date?
     private(set) var rates: [String: ContainerRates] = [:]
     private(set) var history = [LiveMetrics]()
+    private(set) var traceID = UUID()
     private var requestIDs = [String]()
+    private(set) var suspended = false
+
+    /// Retain the last display in memory while the scene is inactive. It
+    /// cannot supply a delta or extend a trace across a gap on resumption.
+    mutating func suspend() {
+        suspended = true
+    }
 
     mutating func accept(_ response: LiveSnapshot, for device: DeviceKey, topic: LiveTopic,
-                         session: String, started: Date, now: Date) -> Bool {
+                         session: String, started: Date, now: Date, interval: Int) -> Bool {
         guard DeviceKey(response.deviceId) == device, response.topic == topic,
               response.sessionId == session, !response.requestId.isEmpty,
               (0...6).contains(now.timeIntervalSince(started)) else { return false }
@@ -46,16 +54,26 @@ struct LiveBuffer: Sendable {
               last.map({ $0.receivedAt <= response.receivedAt }) ?? true else { return false }
         requestIDs.append(response.requestId)
         if requestIDs.count > 120 { requestIDs.removeFirst() }
+        // A slow reply can resume before the expiry task runs.
+        let continuous = !expired(at: now, interval: interval)
+        if !continuous {
+            history.removeAll()
+            traceID = UUID()
+        }
+        suspended = false
         rates = [:]
         switch response.data {
         case .metrics(let metrics):
             let date = metrics.observedAt
-            if let previous = history.last, date <= previous.observedAt { history.removeAll() }
+            if let previous = history.last, date <= previous.observedAt {
+                history.removeAll()
+                traceID = UUID()
+            }
             history.append(metrics)
             history.removeAll { date.timeIntervalSince($0.observedAt) > 120 }
             if history.count > 120 { history.removeFirst() }
         case .docker(let docker):
-            if case .docker(let prior) = last?.data { rates = ContainerRates.between(prior, docker) }
+            if continuous, case .docker(let prior) = last?.data { rates = ContainerRates.between(prior, docker) }
         case .processes: break
         }
         last = response
@@ -64,7 +82,7 @@ struct LiveBuffer: Sendable {
     }
 
     func expired(at date: Date, interval: Int) -> Bool {
-        guard let arrived else { return true }
+        guard !suspended, let arrived else { return true }
         return !(0..<Double(max(6, interval * 2))).contains(date.timeIntervalSince(arrived))
     }
 }

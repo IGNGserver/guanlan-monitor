@@ -13,6 +13,7 @@ enum BootstrapPhase: Equatable {
 @MainActor @Observable
 final class Monitor {
     let hub: HubClient
+    let updater = Updater()
     private let restoreTimeout: Duration
     let reads = ReadCoordinator()
 
@@ -60,7 +61,7 @@ final class Monitor {
         let window = HistoryWindow.fiveMinutes.rawValue
         for start in stride(from: 0, to: devices.count, by: width) {
             guard !Task.isCancelled, session?.id == scope, confirmed, !accessDenied else { return }
-            let keys = devices.dropFirst(start).prefix(width).map(\.key)
+            let keys = devices.dropFirst(start).prefix(width).map(\.key).filter { fleet[$0]?.state == .online }
             let outcomes = await withTaskGroup(of: (DeviceKey, Result<AttentionReading, HubError>?).self) { group in
                 for key in keys {
                     group.addTask { [hub, reads] in
@@ -127,7 +128,7 @@ final class Monitor {
     @ObservationIgnored private var pathConstrained = false
     @ObservationIgnored private var lastReadSlow = false
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var cooldown: Date?
+    private(set) var cooldown: Date?
     @ObservationIgnored private var widgetGeneration: UInt64 = 1
     @ObservationIgnored private var needsClear = false
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -250,6 +251,7 @@ final class Monitor {
             localCleanup = nil
             establish(result, cached: nil)
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             if case .rateLimited(let seconds) = error as? HubError {
                 loginRetry = Date.now.addingTimeInterval(TimeInterval(seconds))
             }
@@ -288,6 +290,7 @@ final class Monitor {
         guard let scope = session?.id else { return }
         // Close the view hierarchy and invalidate queued work before awaiting any actors.
         session = nil
+        updater.cancelDownload()
         detailRetry = nil
         problem = expired ? .expired : nil
         connecting = true
@@ -376,6 +379,11 @@ final class Monitor {
     }
 
     func refresh(force: Bool = true) async {
+        guard !scenes.isEmpty, !Task.isCancelled else { return }
+        await refreshInventory(force: force)
+    }
+
+    private func refreshInventory(force: Bool) async {
         guard let scope = session?.id, !accessDenied else { return }
         if let reading { return await reading.value }
         guard (cooldown ?? .distantPast) <= .now else { return }
@@ -559,7 +567,7 @@ final class Monitor {
         }
         defer { timer.cancel() }
         await withTaskCancellationHandler {
-            await refresh()
+            await refreshInventory(force: true)
         } onCancel: {
             Task { @MainActor in if self.scenes.isEmpty { self.cancelRead() } }
         }

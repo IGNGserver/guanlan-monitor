@@ -1,10 +1,20 @@
 import SwiftUI
 
+private struct DisplayConfirmationKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct VisibleStackKey: EnvironmentKey {
     static let defaultValue = true
 }
 
 extension EnvironmentValues {
+    // Presentation only. Requests always check the actual Monitor session.
+    var displayConfirmed: Bool {
+        get { self[DisplayConfirmationKey.self] }
+        set { self[DisplayConfirmationKey.self] = newValue }
+    }
+
     var visibleStack: Bool {
         get { self[VisibleStackKey.self] }
         set { self[VisibleStackKey.self] = newValue }
@@ -18,15 +28,25 @@ struct Workspace: View {
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
 
+    @State private var lastConfirmation = false
+
+    private var verified: Bool { phase == .active ? monitor.confirmed : lastConfirmation }
+    private var badge: Int { phase == .active ? monitor.badge : (lastConfirmation ? monitor.attention.count : 0) }
+
     var body: some View {
         let state = router.investigation
         let window = state.overviewWindow
-        let budget = 120
-        let query = ReadKey.overview(window, budget)
+        let budget = Investigation.overviewBudget
+        let query = state.overviewKey
         let active = phase == .active && router.area == .overview && router.currentDestination == nil
             && router.wantsOverview && monitor.confirmed
             && !monitor.fleet.devices.isEmpty && (monitor.fleet.devices.count <= 30 || state.requestedLargeOverview)
-        shell.background {
+        shell
+        .environment(\.displayConfirmed, verified)
+        .onChange(of: verified, initial: true) { _, value in
+            if phase == .active { lastConfirmation = value }
+        }
+        .background {
             // The keyboard may cover the list, but must not replace the search field's stack.
             GeometryReader { proxy in
                 let layout = WorkspaceLayout(width: proxy.size.width, height: proxy.size.height,
@@ -70,6 +90,7 @@ struct Workspace: View {
                         SettingsIndex()
                     } else {
                         CollectionView(tab: router.selection, split: true)
+                            .id(router.selection)
                     }
                 }
                 .navigationSplitViewColumnWidth(min: 280, ideal: router.layout == .double ? 290 : 320, max: 360)
@@ -86,7 +107,7 @@ struct Workspace: View {
                     .tag(WorkspaceArea.overview)
                 compact(.attention)
                     .tabItem { Label("Attention", systemImage: "exclamationmark.triangle") }
-                    .badge(monitor.badge)
+                    .badge(badge)
                     .tag(WorkspaceArea.attention)
                 SettingsView()
                     .tabItem { Label("Settings", systemImage: "gearshape") }
@@ -110,7 +131,7 @@ struct Workspace: View {
             Section {
                 ForEach(CollectionTab.allCases, id: \.self) { tab in
                     Label(tab.label, systemImage: tab.symbol)
-                        .badge(tab == .attention ? monitor.badge : 0)
+                        .badge(tab == .attention ? badge : 0)
                         .tag(SidebarItem.tab(tab))
                 }
                 Label("Pinned", systemImage: "pin")
@@ -147,6 +168,7 @@ struct Workspace: View {
             CollectionView(tab: tab, split: false)
                 .navigationDestination(for: Destination.self) { destination in
                     DestinationView(destination: destination)
+                        .toolbar(.hidden, for: .tabBar)
                 }
         }
         .environment(\.visibleStack, !router.showingSettings && router.selection == tab)
@@ -165,11 +187,24 @@ struct Workspace: View {
             Group {
                 if let root {
                     DestinationView(destination: root)
+                        .toolbar {
+                            if tab == .fleet || (tab == .devices && router.compareGroup != nil) {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    Button {
+                                        router.returnToTrends(tab: tab, revision: revision)
+                                    } label: {
+                                        Label("Trends", systemImage: "chart.xyaxis.line")
+                                    }
+                                    .accessibilityIdentifier("overview.returnToTrends")
+                                }
+                            }
+                        }
                 } else if tab == .fleet, !monitor.fleet.devices.isEmpty {
                     List {
                         FleetDashboard()
                         FleetTrendView()
                     }
+                    .accessibilityIdentifier("fleet.trends")
                     .readablePanel(DesignMetrics.wideMaxWidth)
                     .navigationTitle("Trends")
                 } else if tab == .devices, let group = router.compareGroup {

@@ -234,6 +234,17 @@ struct DesignExperienceControls: View {
     }
 }
 
+private struct ReduceDesignMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var reduceDesignMotion: Bool {
+        get { self[ReduceDesignMotionKey.self] }
+        set { self[ReduceDesignMotionKey.self] = newValue }
+    }
+}
+
 private struct DesignEnvironmentModifier: ViewModifier {
     @AppStorage("design.accent") private var storedAccent = DesignAccent.system.rawValue
     @AppStorage("design.motion") private var motionRaw = DesignMotion.system.rawValue
@@ -251,6 +262,7 @@ private struct DesignEnvironmentModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .tint(DesignAccent.resolve(storedAccent).color)
+            .environment(\.reduceDesignMotion, disableMotion)
             .transaction { transaction in
                 if disableMotion {
                     transaction.disablesAnimations = true

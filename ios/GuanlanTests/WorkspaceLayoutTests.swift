@@ -3,6 +3,23 @@ import XCTest
 @testable import DeviceStateConsole
 
 final class WorkspaceLayoutTests: XCTestCase {
+    func testPlaceholderUsesTheSamePlotAreaAsEmptyAndLoadedCharts() {
+        XCTAssertEqual(LoadingPresentation.chartHeight(compact: true, accessibility: false), 168)
+        XCTAssertEqual(LoadingPresentation.chartHeight(compact: false, accessibility: false), 224)
+        for compact in [true, false] {
+            XCTAssertEqual(LoadingPresentation.chartHeight(compact: compact, accessibility: true), 268)
+        }
+    }
+
+    func testProgressDelayUsesTheInitialRequestClock() {
+        let start = ContinuousClock.now
+        let handoff = start.advanced(by: .milliseconds(199))
+        XCTAssertEqual(LoadingPresentation.remaining(since: start, at: handoff), .milliseconds(1))
+        XCTAssertEqual(LoadingPresentation.remaining(since: start, at: start.advanced(by: .milliseconds(200))), .zero)
+        XCTAssertEqual(LoadingPresentation.remaining(since: start, at: start.advanced(by: .seconds(3))), .zero)
+        XCTAssertEqual(LoadingPresentation.remaining(since: handoff, at: handoff), .milliseconds(200))
+    }
+
     func testWindowBoundaries() {
         func layout(_ width: CGFloat, _ height: CGFloat = 840,
                     regular: Bool = true, large: Bool = false) -> WorkspaceLayout {

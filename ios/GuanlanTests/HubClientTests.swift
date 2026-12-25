@@ -145,6 +145,51 @@ final class HubClientTests: XCTestCase {
         XCTAssertThrowsError(try validateUniqueIDs(devices + devices))
     }
 
+    @MainActor
+    func testLastWindowPausesForegroundWorkAndRetainsTheDisplayedFleet() async throws {
+        let script = HubScript(HubResponse.login() + [.inventory, .reply(200, "[]"), .inventory], pauseAt: 4)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = HubClient(cacheDirectory: directory, vault: HubTestVault(), makeTransport: { script })
+        let monitor = Monitor(hub: client, publisher: WidgetPublisher(resolve: { .appOnly }),
+                              store: PreferenceStore(directory: directory))
+        await monitor.bootstrapIfNeeded()
+        await monitor.connect(address: "example.invalid", accessKey: UUID().uuidString, remember: false)
+        _ = try XCTUnwrap(monitor.session)
+        let left = UUID(), right = UUID()
+        monitor.scene(left, active: true, needsList: true)
+        monitor.scene(right, active: true, needsList: true)
+        defer {
+            monitor.scene(left, active: false, needsList: false)
+            monitor.scene(right, active: false, needsList: false)
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (!monitor.confirmed || monitor.refreshing) && ContinuousClock.now < deadline { await Task.yield() }
+        guard monitor.confirmed, !monitor.refreshing else { return XCTFail("Initial inventory did not settle") }
+        let firstCheck = try XCTUnwrap(monitor.checkedAt)
+        let refresh = Task { await monitor.refresh() }
+        await script.waitForPause()
+        monitor.scene(left, active: false, needsList: false)
+        XCTAssertTrue(monitor.refreshing)
+        XCTAssertTrue(monitor.confirmed)
+        monitor.scene(right, active: false, needsList: false)
+        XCTAssertFalse(monitor.refreshing)
+        XCTAssertFalse(monitor.confirmed)
+        await script.release()
+        await refresh.value
+        await monitor.refresh()
+        let pausedCount = await script.requests.count
+        XCTAssertEqual(pausedCount, 4)
+        XCTAssertEqual(monitor.fleet.devices.count, 1)
+        XCTAssertEqual(monitor.checkedAt, firstCheck)
+        monitor.scene(left, active: true, needsList: true)
+        let resumed = ContinuousClock.now.advanced(by: .seconds(5))
+        while !monitor.confirmed && ContinuousClock.now < resumed { await Task.yield() }
+        XCTAssertTrue(monitor.confirmed)
+        let resumedCount = await script.requests.count
+        XCTAssertEqual(resumedCount, 5)
+    }
+
     func testConditionalInventoryRenewalRestoreAndExpiry() async throws {
         let script = HubScript(HubResponse.login() + [
             .inventory,

@@ -23,6 +23,7 @@ struct SettingsView: View {
     @State private var localPath = [SettingsPage]()
     @State private var confirming = false
     @State private var hubVersion: String?
+    @Environment(\.scenePhase) private var phase
     @State private var checking = false
     @State private var versionFailure: HubError?
 
@@ -123,10 +124,19 @@ struct SettingsView: View {
                     let build = info?["CFBundleVersion"] as? String ?? "—"
                     LabeledContent("Guanlan", value: "\(version) (\(build))")
                     if !localOnly, monitor.session != nil {
+                        Button { checking = true } label: {
+                            HStack {
+                                Text("Check Hub Version")
+                                Spacer()
+                                ProgressSlot(busy: checking)
+                            }
+                        }
+                        .disabled(checking || monitor.accessDenied)
+                        .task(id: checking && phase == .active) {
+                            if checking && phase == .active { await readVersion() }
+                        }
                         if let hubVersion { LabeledContent("Hub version", value: hubVersion) }
                         if let versionFailure { DesignStatusBanner(message: versionFailure.message, tone: .error) }
-                        Button("Check Hub Version") { Task { await readVersion() } }
-                            .disabled(checking || monitor.accessDenied)
                     }
                     NavigationLink("Diagnostics") {
                         Form {
@@ -192,9 +202,8 @@ struct SettingsView: View {
     }
 
     private func readVersion() async {
-        guard let scope = monitor.session?.id else { return }
-        checking = true
         defer { checking = false }
+        guard let scope = monitor.session?.id, !Task.isCancelled else { return }
         do {
             let response = try await monitor.reads.read(scope: scope, key: .version) { [hub = monitor.hub] in
                 try await hub.version(scope: scope)
@@ -280,9 +289,15 @@ private struct ReminderSettings: View {
         Form {
             Section {
                 DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-                Button("Set Daily Reminder") {
+                Button {
                     let clock = Calendar.current.dateComponents([.hour, .minute], from: time)
                     save((clock.hour ?? 0) * 60 + (clock.minute ?? 0))
+                } label: {
+                    HStack {
+                        Text("Set Daily Reminder")
+                        Spacer()
+                        ProgressSlot(busy: saving)
+                    }
                 }
                 if let minutes = monitor.preferences.reminderMinutes {
                     LabeledContent("Scheduled", value: date(minutes).formatted(date: .omitted, time: .shortened))

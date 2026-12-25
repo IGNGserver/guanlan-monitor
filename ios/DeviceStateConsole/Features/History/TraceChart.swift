@@ -17,17 +17,20 @@ struct TraceChart: View {
         self.compact = compact
     }
 
+    private var plotHeight: CGFloat {
+        LoadingPresentation.chartHeight(compact: compact, accessibility: textSize.isAccessibilitySize)
+    }
 
     var body: some View {
         if data.timeline.isEmpty {
             Label(tr("No observations in this range"), systemImage: "chart.xyaxis.line")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: compact ? 88 : 132)
+                .frame(maxWidth: .infinity, minHeight: plotHeight)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 MetricPlot(data: data, thresholds: thresholds, cursor: $cursor, preview: $preview)
-                    .frame(height: textSize.isAccessibilitySize ? 268 : (compact ? 168 : 224))
+                    .frame(height: plotHeight)
                     .focusable()
                     .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { event in
                         guard event.modifiers.contains(.option) else { return .ignored }

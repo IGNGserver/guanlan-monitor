@@ -7,10 +7,12 @@ struct DeviceDashboardContent: View {
     @Bindable var state: DashboardState
     let paneWidth: CGFloat
     let proxy: ScrollViewProxy
+    let pulling: Bool
     @Environment(Monitor.self) private var monitor
     @Environment(WindowRouter.self) private var router
     @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayConfirmed) private var verified
+    @Environment(\.reduceDesignMotion) private var reduceMotion
     @State private var preparation = ChartPreparation<ChartRequest, DashboardSnapshot>()
 
     private var page: ReadPage<MetricsResponse> { state.page }
@@ -19,36 +21,22 @@ struct DeviceDashboardContent: View {
     }
     private var request: ChartRequest {
         ChartRequest(session: monitor.session?.id, device: key, revision: page.revisionNumber,
-                     window: state.window, metric: "dashboard", sources: [], budget: monitor.constrained ? 120 : 240)
+                     window: state.window, resource: nil, metric: "dashboard", sources: [], budget: monitor.constrained ? 120 : 240)
     }
     private var response: MetricsResponse? {
-        guard let value = page.value, value.device.key == key,
-              HistoryWindow(wire: value.window) == state.window else { return nil }
-        return value
+        page.metrics(for: key, window: state.window, monitor: monitor)
     }
 
     var body: some View {
         let input = request
+        let matching = page.matches(monitor.metricsKey(key, state.window), scope: input.session)
         Section {
-            if monitor.fleet[key]?.state == .online {
-                Button {
-                    var preferences = router.investigation.live[key] ?? LivePreferences()
-                    if preferences.topic != .metrics { preferences.cursor = nil }
-                    preferences.topic = .metrics
-                    router.investigation.live[key] = preferences
-                    router.push(.live(key))
-                } label: {
-                    Label(tr("Live metrics"), systemImage: "waveform.path.ecg")
-                }
-                .accessibilityIdentifier("dashboard.live")
+            if matching, let failure = page.failure {
+                ReadStatus(page: page, failure: failure, retained: response != nil) { state.retry += 1 }
             }
-            ChartRangePicker(window: $state.window)
-            if let failure = page.failure {
-                ReadStatus(failure: failure, waiting: false) { state.retry += 1 }
-            }
-            if let response, let prepared = preparation.ready, prepared.request.sameQuery(as: input) {
-                if page.failure != nil || monitor.fleet[key]?.hasRecentReport(at: .now) != true {
-                    Label(tr("Readings reflect the last report and may be out of date."), systemImage: "clock")
+            if response != nil, let prepared = preparation.ready, prepared.request.sameQuery(as: input) {
+                if page.failure == nil && (!verified || monitor.fleet[key]?.state != .online || monitor.fleet[key]?.hasRecentReport(at: .now) != true) {
+                    Label(tr("Last reading"), systemImage: "clock")
                         .font(.footnote).foregroundStyle(BrandColors.warning)
                 }
                 if let issue = monitor.attention.byDevice[key], issue.device.state == .online {
@@ -56,10 +44,28 @@ struct DeviceDashboardContent: View {
                         .foregroundStyle(issue.leading.severity == .critical ? BrandColors.critical : BrandColors.warning)
                 }
                 kpis(prepared.data)
-                rows(prepared.data, response: response)
-            } else if response != nil || page.failure == nil {
-                ProgressView(response == nil ? tr("Loading readings") : tr("Preparing chart"))
+                rows(prepared.data, revision: prepared.request.revision)
+            } else if response != nil || !matching || page.failure == nil {
+                LazyVGrid(columns: kpiColumns, spacing: 10) {
+                    ForEach([Resource.cpu, .memory, .disk, .network], id: \.self) { resource in
+                        MonitorSurface(inset: 12) {
+                            MonitorKPI(title: LocalizedStringKey(resource.title), value: "—", symbol: resource.symbol)
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                LoadingRow(title: tr("Loading readings"), busy: matching && (page.loading || response != nil) && !pulling,
+                           started: matching ? page.started : nil, chart: true, compact: true)
             }
+        } header: {
+            HStack {
+                Text("Trends")
+                Spacer()
+                ChartRangePicker(window: $state.window)
+            }
+            .textCase(nil)
         }
         .task(id: input) {
             guard let response, input == request else { return }
@@ -69,9 +75,13 @@ struct DeviceDashboardContent: View {
         }
     }
 
-    private func kpis(_ snapshot: DashboardSnapshot) -> some View {
+    private var kpiColumns: [GridItem] {
         let count = type.isAccessibilitySize ? 1 : (columns == 2 ? 4 : 2)
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: count), spacing: 10) {
+        return Array(repeating: GridItem(.flexible(), alignment: .top), count: count)
+    }
+
+    private func kpis(_ snapshot: DashboardSnapshot) -> some View {
+        LazyVGrid(columns: kpiColumns, spacing: 10) {
             ForEach(snapshot.cards.prefix(4)) { card in
                 Button {
                     state.focusedMetric = card.id
@@ -101,7 +111,7 @@ struct DeviceDashboardContent: View {
         let row: Int
     }
 
-    private func rows(_ snapshot: DashboardSnapshot, response: MetricsResponse) -> some View {
+    private func rows(_ snapshot: DashboardSnapshot, revision: UUID) -> some View {
         let rowCount = (snapshot.cards.count + columns - 1) / columns
         return ForEach(0..<rowCount, id: \.self) { row in
             let start = row * columns
@@ -138,8 +148,8 @@ struct DeviceDashboardContent: View {
                     }
                 }
                 if columns == 2, let expanded = cards.first(where: { $0.id == state.expandedMetric }) {
-                    DashboardInspector(key: key, card: expanded, state: state, response: response,
-                                       revision: page.revisionNumber) { showHistory(expanded) }
+                    DashboardInspector(key: key, card: expanded, state: state, response: snapshot.response,
+                                       revision: revision) { showHistory(expanded) }
                 }
             }
             .id(RowID(device: key, row: row))
@@ -201,7 +211,7 @@ private struct DashboardInspector: View {
     let revision: UUID
     let open: () -> Void
     @Environment(Monitor.self) private var monitor
-    @State private var prepared: (request: ChartRequest, data: ChartPresentation)?
+    @State private var preparation = ChartPreparation<ChartRequest, ChartPresentation>()
 
     var body: some View {
         MonitorSurface(focused: true) {
@@ -233,7 +243,7 @@ private struct DashboardInspector: View {
         let selected = state.sources[card.id] ?? choice.sources.first?.id ?? ""
         let sources = choice.selected([selected])
         let request = ChartRequest(session: monitor.session?.id, device: key, revision: revision, window: state.window,
-                                   metric: choice.id, sources: [selected], budget: monitor.constrained ? 120 : 240)
+                                   resource: card.id, metric: choice.id, sources: [selected], budget: monitor.constrained ? 120 : 240)
         Picker(tr("Source"), selection: Binding(get: { selected }, set: { state.sources[card.id] = $0 })) {
             if sources.isEmpty { Text(tr("Unavailable")).tag(selected) }
             ForEach(choice.sources) { source in
@@ -242,19 +252,17 @@ private struct DashboardInspector: View {
         }
         .pickerStyle(.menu)
         .task(id: request) {
-            let data = await Task.detached(priority: .userInitiated) {
+            await preparation.load(request) { [response] in
                 response.historyChart(choice: choice, sources: sources, budget: request.budget)
-            }.value
-            guard !Task.isCancelled, request.session == monitor.session?.id else { return }
-            prepared = (request, data)
+            }
         }
         if sources.isEmpty {
             Text(tr("This hardware is no longer available. Select another source."))
-        } else if let prepared, prepared.request == request {
+        } else if let prepared = preparation.ready, prepared.request.sameQuery(as: request) {
             TraceChart(data: prepared.data, thresholds: sources.first?.instance == nil && choice.unit == .percent
                        ? monitor.preferences.thresholds[card.id] : nil, cursor: $state.cursor)
         } else {
-            ProgressView(tr("Preparing chart"))
+            LoadingRow(title: tr("Preparing chart"), chart: true).id(request)
         }
     }
 }

@@ -42,7 +42,10 @@ struct ProcessList: View {
                     }.buttonStyle(.borderless)
                 }
             }
-            if ordered.isEmpty {
+            if processes.items.isEmpty {
+                ContentUnavailableView("No processes", systemImage: "list.bullet.rectangle")
+                    .accessibilityIdentifier("live.process.empty")
+            } else if ordered.isEmpty {
                 ContentUnavailableView("No matching processes", systemImage: "list.bullet.rectangle")
             } else if wide && !textSize.isAccessibilitySize {
                 Table(ordered, selection: $table.selection, sortOrder: $table.sort) {
@@ -99,6 +102,9 @@ struct ContainerList: View {
             }
             if docker.items.isEmpty {
                 ContentUnavailableView("No containers", systemImage: "shippingbox")
+            } else if docker.items.contains(where: { rates[$0.id] == nil }) {
+                Label(tr("Waiting for the next sample"), systemImage: "clock")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(docker.items) { item in
                 DisclosureGroup {
@@ -108,13 +114,10 @@ struct ContainerList: View {
                     ReadingRow("CPU", ReadingUnit.percent.format(item.cpuPercent))
                     ReadingRow(tr("Memory used"), ReadingUnit.bytes.format(item.memoryBytes))
                     ReadingRow(tr("Memory limit"), ReadingUnit.bytes.format(item.memoryLimitBytes))
-                    if rates[item.id] == nil {
-                        Label(tr("Waiting for a sample"), systemImage: "clock")
-                    }
-                    ReadingRow(tr("Received"), ReadingUnit.rate.format(rates[item.id]?.rx))
-                    ReadingRow(tr("Sent"), ReadingUnit.rate.format(rates[item.id]?.tx))
-                    ReadingRow(tr("Disk read"), ReadingUnit.rate.format(rates[item.id]?.read))
-                    ReadingRow(tr("Disk write"), ReadingUnit.rate.format(rates[item.id]?.write))
+                    ReadingRow(tr("Received"), rates[item.id]?.rx.map { ReadingUnit.rate.format($0) } ?? "—")
+                    ReadingRow(tr("Sent"), rates[item.id]?.tx.map { ReadingUnit.rate.format($0) } ?? "—")
+                    ReadingRow(tr("Disk read"), rates[item.id]?.read.map { ReadingUnit.rate.format($0) } ?? "—")
+                    ReadingRow(tr("Disk write"), rates[item.id]?.write.map { ReadingUnit.rate.format($0) } ?? "—")
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         ReadingRow(item.name, item.state)
@@ -125,7 +128,7 @@ struct ContainerList: View {
                 }
             }
         } header: {
-            resultCount("Docker", docker.items.count, docker.totalCount, docker.truncated)
+            resultCount(tr("Containers"), docker.items.count, docker.totalCount, docker.truncated)
         } footer: { Text(tr("Rates require two consecutive readings from the same engine.")) }
     }
 }

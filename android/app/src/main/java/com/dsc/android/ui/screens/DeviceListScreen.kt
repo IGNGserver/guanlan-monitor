@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -123,11 +124,11 @@ import com.dsc.android.ui.oneui.OneUiTextField
 import com.dsc.android.ui.oneui.OneUiTextRole
 import com.dsc.android.ui.oneui.OneUiTheme
 import com.dsc.android.ui.oneui.OneUiTopBar
+import com.dsc.android.recordAgeLabel
 import com.dsc.android.ui.oneui.OneUiTrendChart
 import com.dsc.android.ui.oneui.formatBytes
 import com.dsc.android.ui.oneui.formatPercent
 import com.dsc.android.ui.oneui.formatSpeed
-import com.dsc.android.ui.oneui.formatTime
 import com.dsc.android.ui.oneui.oneUiContentWidth
 import com.dsc.android.ui.oneui.oneUiHorizontalFadingEdge
 import com.dsc.android.ui.oneui.oneUiListContentPadding
@@ -1799,7 +1800,7 @@ private fun CompactDeviceRow(
         }
       } else {
         OneUiText(
-          text = "${connectionLabel(device.status)} · 最后上报于 ${relativeTimeLabel(device.lastSeenAt, nowMillis)}",
+          text = "${connectionLabel(device.status)} · ${recordAgeLabel(device.lastSeenAt, nowMillis)}",
           role = OneUiTextRole.ChartLabel,
           color = colors.textTertiary,
           maxLines = 1
@@ -1918,18 +1919,19 @@ private fun DeviceTrendCard(
             text = buildString {
               append(connectionLabel(device.status))
               append(" · ")
-              append(relativeTimeLabel(device.lastSeenAt, nowMillis))
+              append(if (online) relativeTimeLabel(device.lastSeenAt, nowMillis) else recordAgeLabel(device.lastSeenAt, nowMillis))
               append(" · ")
               append(osLabel(device.os))
             },
             role = OneUiTextRole.ChartLabel,
             color = colors.textSecondary,
-            maxLines = 1
+            maxLines = if (online) 1 else 2
           )
         }
       }
       if (showGroupBadge && groupName != null) {
         OneUiStatusPill(
+          modifier = if (online) Modifier else Modifier.widthIn(max = 88.dp),
           pill = OneUiStatusPillItem(
             key = "card-group:${device.deviceId}",
             label = groupName,
@@ -1997,12 +1999,6 @@ private fun DeviceTrendCard(
         )
       }
       CapacityLine(device = device, onClick = { onOpenBlock(DeviceBlockKey.Disk) }, onGpu = { onOpenBlock(DeviceBlockKey.Gpu) })
-    } else {
-      OneUiText(
-        text = "${connectionLabel(device.status)}，最后一次上报于 ${formatTime(device.lastSeenAt)}。恢复上报后这里会重新显示趋势。",
-        role = OneUiTextRole.RowSubtitle,
-        color = colors.textTertiary
-      )
     }
   }
 }

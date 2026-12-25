@@ -126,3 +126,31 @@ struct AttentionReading: Sendable {
         return Self(date: date, issues: issues)
     }
 }
+
+/// The badge counts online issues across the fleet. A section instead counts
+/// offline devices once and reports coverage only for its own online keys.
+struct AttentionSummary {
+    let queue: [Concern]
+    let critical, warning, offline, unknown, online, checked: Int
+    let failed, hasReadings: Bool
+
+    init(fleet: FleetHealth, attention: AppAttention, group: String?,
+         details: [DeviceKey: AttentionReading], failures: Set<DeviceKey>, now: Date) {
+        let devices = fleet.devices.filter { group == nil || $0.group == group }
+        let keys = Set(devices.filter { $0.state == .online }.map(\.key))
+        queue = attention.concerns.filter { group == nil || $0.device.group == group }
+        let alerts = queue.filter { keys.contains($0.id) }.flatMap(\.issues)
+        critical = alerts.filter { $0.severity == .critical }.count
+        warning = alerts.count - critical
+        offline = Set(queue.filter { $0.device.state == .offline }.map(\.id)).count
+        unknown = devices.filter { $0.state == .unknown }.count
+        online = keys.count
+        checked = keys.subtracting(failures).filter { details[$0]?.isFresh(at: now) == true }.count
+        failed = !keys.isDisjoint(with: failures)
+        hasReadings = devices.contains { device in
+            keys.contains(device.key) && Resource.monitored.contains { device.percentage($0) != nil }
+        }
+    }
+
+    var complete: Bool { hasReadings && checked == online && unknown == 0 }
+}
