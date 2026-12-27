@@ -141,6 +141,15 @@ export async function ingest(tx: Transaction, options: Options, source: Source, 
   if (i.status !== "firing") {
     check(i.status === "resolved" && e.action === "resolve", 409, "incident_closed");
     result = "already_resolved";
+    if (e.notify === false && i.notificationIntent.notify) {
+      i.notificationIntent.notify = false;
+      i.requestingKey = undefined;
+      i.lastChangedAt = now;
+      i.revision++;
+      await cancelPending(tx, i, now);
+      decision = suppressed(false, "caller_disabled");
+      await record(tx, i, "updated", key ? "source" : "system", now, decision);
+    }
   } else {
     check(!i.expiresAt || i.expiresAt > now, 409, "incident_closed");
     const increased = !!e.severity && rank(e.severity) > rank(i.severity);

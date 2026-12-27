@@ -23,8 +23,7 @@ export async function setup(t: TestContext, store: AlertStore) {
   await registerAlerts(app, {
     store, options, quotas: new Quotas(null, "test"), origins: new Set(), secret,
     session: req => req.headers.cookie === secret ? "test" : null, reauth: s => s === secret,
-    deviceExists: async id => id === "known",
-    metrics: { accepted: 0, replayed: 0, rejected: 0, taskFailures: 0, lastScanAt: null }
+    deviceExists: async id => id === "known"
   });
   const base = "/api/admin/alerts/v1";
   const csrf = (await app.inject({ url: base + "/capabilities", headers: { cookie: secret } })).json().csrfToken;
@@ -56,6 +55,10 @@ export async function contract(t: TestContext, store: AlertStore) {
   assert.equal(receipts.filter(r => !r.json().idempotentReplay).length, 1);
   const i = receipts[0].json();
   assert.equal(i.notification.queuedCount, 1);
+  const health = await admin("/health");
+  assert.equal(health.active, 1);
+  assert.equal(health.pending, 1);
+  assert.ok(health.oldestPendingAt);
   assert.equal((await api("/events", { ...fire, title: "conflict" })).statusCode, 409);
   const merged = (await api("/events", { ...fire, eventId: "again" })).json();
   assert.equal(merged.occurrenceCount, 2);
@@ -65,5 +68,13 @@ export async function contract(t: TestContext, store: AlertStore) {
   const jobs = (await admin("/deliveries")).items;
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, "cancelled");
+  const metrics = await admin("/metrics");
+  assert.equal(metrics.guanlan_alert_ingest_total, 3);
+  assert.equal(metrics.guanlan_alert_deduplicated_total, 1);
+  assert.equal(metrics.guanlan_alert_ingest_rejected_total, 1);
+  assert.equal(metrics.guanlan_alert_idempotent_replay_total, 3);
+  assert.equal(metrics.guanlan_alert_ingest_duration_ms.count, 7);
+  assert.equal(metrics.guanlan_notification_outbox_pending, 0);
+  assert.ok(!JSON.stringify(metrics).includes(i.incidentId));
   assert.equal((await api("/incidents/" + i.incidentId + "/events")).json().items.length, 3);
 }

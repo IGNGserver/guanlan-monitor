@@ -118,6 +118,11 @@ function Management({ section, admin, openKeys, source, back }: {
             {section === "deliveries" && item.status === "dead" &&
               <Button onClick={() => command("重试投递", "retry", "该操作可能重复发送消息")}>重试投递</Button>}
           </div>
+          {section === "health" && <>
+            {item.redisDegraded === true && <p role="alert">Redis 不可用，已切换到本机保守限流。</p>}
+            {item.stalled === true && <p role="alert">通知投递可能停滞，请检查中枢后台任务和渠道连接。</p>}
+            {Number(item.dead) > 0 && <p role="alert">存在投递失败的死信，请在投递记录中核对原因后重试。</p>}
+          </>}
           <Facts item={item} section={section} />
           {section === "deliveries" && <DeliveryHistory admin={admin} path={target} />}
         </div>;
@@ -137,6 +142,9 @@ const labels: Record<string, string> = {
   kind: "类型", priority: "优先级", routeTag: "路由标签", cooldownSeconds: "冷却（秒）", channels: "渠道",
   startsAt: "开始", endsAt: "结束", incidentId: "事故", deviceId: "设备", service: "服务", sourceId: "来源",
   environment: "环境", metric: "指标", threshold: "触发阈值", recoveryThreshold: "恢复阈值", notify: "请求通知",
+  accepted: "已接收", replayed: "幂等重放", rejected: "拒绝接入", limited: "触发限流", taskFailures: "后台任务失败",
+  lastScanAt: "最近到期扫描", lastPollAt: "最近投递轮询", stalled: "投递停滞", redisDegraded: "限流降级",
+  oldestPendingSeconds: "最长积压（秒）",
   active: "活跃", pending: "等待投递", dead: "死信", delivered: "已投递", oldestPendingAt: "最早待投递",
   status: "状态", attempts: "尝试次数", channelId: "渠道", nextAttemptAt: "下次处理", target: "目标", at: "时间"
 };

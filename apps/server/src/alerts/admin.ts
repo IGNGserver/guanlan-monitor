@@ -6,7 +6,7 @@ import {
   type Channel, type Key, type Options
 } from "./model.js";
 import { providerKinds, sealConfig } from "./providers.js";
-import { cancelPending, decide, muted, pending } from "./policy.js";
+import { cancelPending, decide, muted } from "./policy.js";
 import { close, control, find } from "./engine.js";
 import { eq, since, type Transaction } from "./store.js";
 
@@ -140,16 +140,8 @@ export async function manage(tx: Transaction, method: string, path: string, id: 
   }
   if (path === "/audit") return { items: (await tx.list("audit")).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200) };
   if (path === "/silences") return { items: (await tx.list("silences", [since("endsAt", now)])).map(s => ({ ...s, silenceId: s.id })) };
-  if (path === "/deliveries" || path === "/health") {
+  if (path === "/deliveries") {
     const rows = await tx.list("deliveries");
-    if (path === "/health") {
-      const jobs = rows.filter(pending);
-      return {
-        pending: jobs.length, dead: rows.filter(d => d.status === "dead").length,
-        delivered: rows.filter(d => d.status === "delivered").length, oldestPendingAt: jobs.map(d => d.createdAt).sort()[0] ?? null,
-        active: (await tx.list("incidents", [eq("status", "firing")])).length
-      };
-    }
     return { items: rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 200) };
   }
   const job = await tx.get("deliveries", id);

@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { AlertChangedEvent } from "@dsc/shared";
 import { KeyedSerialQueue } from "../serial-queue.js";
-import { check, type Settings, type Tables } from "./model.js";
+import { AlertMetrics } from "./metrics.js";
+import { AlertError, check, type Settings, type Tables } from "./model.js";
 
 type Table = keyof Tables;
 const tables: Record<Table, string> = {
@@ -45,6 +46,8 @@ export const due = (field: string, value: string): Filter => ({ field, op: "<=",
 export const since = (field: string, value: string): Filter => ({ field, op: ">=", value });
 
 export class Transaction {
+  retries = 0;
+  dead = 0;
   readonly changes: AlertChangedEvent[] = [];
   private readonly modified = new Set<Table>();
   get dirty() { return this.modified.size > 0; }
@@ -90,6 +93,32 @@ export class Transaction {
       + (limit ? " LIMIT " + limit : "");
     const [rows] = await this.db!.execute<RowDataPacket[]>(sql, filters.map(f => f.value));
     return rows.map(row => row.doc);
+  }
+  async queueStats() {
+    if (this.data) {
+      const stats = { active: 0, pending: 0, delivered: 0, dead: 0, oldestPendingAt: null as string | null };
+      for (const i of this.data.incidents.values() as Iterable<Tables["incidents"]>) {
+        if (i.status === "firing") stats.active++;
+      }
+      for (const d of this.data.deliveries.values() as Iterable<Tables["deliveries"]>) {
+        if (d.status === "dead" || d.status === "delivered") stats[d.status]++;
+        else if (d.status !== "cancelled") {
+          stats.pending++;
+          if (!stats.oldestPendingAt || d.createdAt < stats.oldestPendingAt) stats.oldestPendingAt = d.createdAt;
+        }
+      }
+      return stats;
+    }
+    const [rows] = await this.db!.query<RowDataPacket[]>(`
+      SELECT (SELECT COUNT(*) FROM alert_incidents WHERE f_status='firing') AS active,
+        COUNT(CASE WHEN f_status='dead' THEN 1 END) AS dead,
+        COUNT(CASE WHEN f_status='delivered' THEN 1 END) AS delivered,
+        COUNT(CASE WHEN f_status IN ('queued','deferred','sending') THEN 1 END) AS pending,
+        MIN(CASE WHEN f_status IN ('queued','deferred','sending') THEN JSON_UNQUOTE(JSON_EXTRACT(doc,'$.createdAt')) END) AS oldest
+      FROM notification_outbox`);
+    const { active, dead, delivered, pending, oldest } = rows[0];
+    return { active: Number(active), dead: Number(dead), delivered: Number(delivered), pending: Number(pending),
+      oldestPendingAt: oldest as string | null };
   }
   async checkCapacity(sourceId: string, limit: number, hourStart?: string) {
     const source = eq("sourceId", sourceId);
@@ -140,6 +169,7 @@ export class Transaction {
 }
 
 export class AlertStore {
+  readonly metrics = new AlertMetrics();
   private snapshot?: Snapshot;
   private queue = new KeyedSerialQueue(256, 256);
   constructor(private pool: Pool | null, private path: string, private emit: (event: AlertChangedEvent) => void = () => { }) { }
@@ -194,10 +224,14 @@ export class AlertStore {
         result = await operation(tx);
         if (tx.dirty) await this.save(draft);
       }
+      this.metrics.committed(tx);
       for (const change of tx.changes) {
         try { this.emit(change); } catch { /* clients also reconcile on reconnect */ }
       }
       return result;
+    }).catch(error => {
+      if (!(error instanceof AlertError) && (error?.sqlState || error?.syscall || error?.fatal)) this.metrics.storageErrors++;
+      throw error;
     });
   }
 }

@@ -37,11 +37,11 @@ export async function startAlerts(app: FastifyInstance, pool: Pool | null, redis
     app.log.error("Alerts disabled. Check alert key configuration, database schema and local snapshot.");
     return null;
   }
-  const metrics = { accepted: 0, replayed: 0, rejected: 0, taskFailures: 0, lastScanAt: null as string | null };
+  const { metrics } = store;
   await registerAlerts(app, {
     options, store, origins, quotas: new Quotas(redis, redisNamespace), secret: env.SESSION_SECRET,
     session: req => getSession(req)?.issuedAt ?? null, reauth: value => safeEqual(env.ACCESS_KEY, value),
-    deviceExists: async id => !!await repos.devices.getOpenDevice(id), metrics
+    deviceExists: async id => !!await repos.devices.getOpenDevice(id)
   });
 
   const pending = new Map<string, DeviceRealtimeEvent>();
@@ -57,7 +57,10 @@ export async function startAlerts(app: FastifyInstance, pool: Pool | null, redis
     drains.push(task.drain);
     run();
   }
-  schedule("outbox", options.pollMs, () => poll(store, options));
+  schedule("outbox", options.pollMs, async () => {
+    await poll(store, options);
+    metrics.lastPollAt = new Date().toISOString();
+  });
   schedule("expiry", options.scanSeconds * 1000, async () => {
     const now = new Date().toISOString();
     await store.run(tx => scan(tx, options, now));

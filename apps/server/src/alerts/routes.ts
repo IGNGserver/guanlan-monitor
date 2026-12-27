@@ -19,7 +19,6 @@ interface Context {
   reauth: (s: string) => boolean;
   origins: Set<string>;
   deviceExists: (id: string) => Promise<boolean>;
-  metrics: { accepted: number; replayed: number; rejected: number; taskFailures: number; lastScanAt: string | null; };
 }
 
 function parseJson(raw: string) {
@@ -38,7 +37,11 @@ function parseJson(raw: string) {
       current.add(key);
     }
   }
-  return JSON.parse(raw);
+  return JSON.parse(raw, (key, value) => {
+    // Lone surrogate code units cannot round-trip through MySQL utf8mb4.
+    check(!/[\uD800-\uDFFF]/u.test(key) && (typeof value !== "string" || !/[\uD800-\uDFFF]/u.test(value)), 400, "invalid_json");
+    return value;
+  });
 }
 function failure(error: unknown) {
   if (error instanceof AlertError) return error;
@@ -60,11 +63,12 @@ const admin = [
   "GET /silences", "POST /silences", "GET /channels", "POST /channels", "GET /channels/:id", "PUT /channels/:id",
   "POST /channels/:id/test", "GET /routes", "POST /routes", "GET /routes/:id", "PUT /routes/:id", "POST /routes/preview",
   "GET /deliveries", "GET /deliveries/:id", "POST /deliveries/:id/retry", "GET /settings", "PUT /settings",
-  "GET /health", "GET /audit", "GET /rules", "POST /rules", "PUT /rules/:id"
+  "GET /health", "GET /metrics", "GET /audit", "GET /rules", "POST /rules", "PUT /rules/:id"
 ];
 
 export async function registerAlerts(app: FastifyInstance, ctx: Context) {
-  const { options, store, quotas, metrics } = ctx;
+  const { options, store, quotas } = ctx;
+  const { metrics } = store;
   const failures = new AuthFailureRateLimiter();
   const authorize = async (tx: Transaction, token: string, now: string) => {
     check(options.ingest && tx.settings.ingestEnabled, 503, "alerts_unavailable");
@@ -75,13 +79,17 @@ export async function registerAlerts(app: FastifyInstance, ctx: Context) {
   };
   await app.register(async api => {
     api.removeContentTypeParser("application/json");
-    api.addContentTypeParser("application/json", { parseAs: "string" }, (_req, raw, done) => {
-      try { done(null, parseJson(String(raw))); } catch { done(new AlertError(400, "invalid_json")); }
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    api.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, raw, done) => {
+      try { done(null, parseJson(typeof raw === "string" ? raw : decoder.decode(raw))); } catch { done(new AlertError(400, "invalid_json")); }
     });
     api.setErrorHandler((error, req, reply) => {
       const { statusCode, code } = failure(error);
-      metrics.rejected++;
-      if (statusCode === 429) reply.header("Retry-After", "60");
+      if (req.routeOptions.url?.startsWith("/api/alerts/v1/events") && req.method === "POST") metrics.rejected++;
+      if (statusCode === 429) {
+        metrics.limited++;
+        reply.header("Retry-After", "60");
+      }
       if (statusCode >= 500) req.log.warn({ code }, "alert request failed");
       return reply.code(statusCode).send({ ok: false, requestId: req.id, error: code, retryable: statusCode >= 500 || statusCode === 429 });
     });
@@ -146,6 +154,7 @@ export async function registerAlerts(app: FastifyInstance, ctx: Context) {
             const results = [];
             let accepted = 0, replayed = 0;
             for (const [index, input] of inputs.entries()) {
+              const start = performance.now();
               let eventId: string | null = null;
               try {
                 check(input && typeof input === "object" && !Array.isArray(input));
@@ -161,7 +170,11 @@ export async function registerAlerts(app: FastifyInstance, ctx: Context) {
                 const receipt = await execute(async (tx, p) => ingest(tx, options, p!.source, e, req.id, new Date().toISOString(), p!.key));
                 const statusCode = receipt.result === "created" ? 201 : 200;
                 if (receipt.idempotentReplay) { replayed++; metrics.replayed++; }
-                else { accepted++; metrics.accepted++; }
+                else {
+                  accepted++;
+                  metrics.accepted++;
+                  if (receipt.deduplicated) metrics.deduplicated++;
+                }
                 if (!batch) return reply.code(statusCode).send(receipt);
                 results.push({
                   index, eventId, statusCode, ok: true, incidentId: receipt.incidentId,
@@ -171,8 +184,9 @@ export async function registerAlerts(app: FastifyInstance, ctx: Context) {
                 if (!batch) throw e;
                 metrics.rejected++;
                 const { statusCode, code } = failure(e);
+                if (statusCode === 429) metrics.limited++;
                 results.push({ index, eventId, statusCode, ok: false, error: code, retryable: statusCode === 429 || statusCode >= 500 });
-              }
+              } finally { metrics.ingest.observe(start); }
             }
             return { ok: true, requestId: req.id, summary: { total: inputs.length, accepted, replayed, failed: inputs.length - accepted - replayed }, results };
           }
@@ -209,8 +223,10 @@ export async function registerAlerts(app: FastifyInstance, ctx: Context) {
               return incidentAction(tx, path, id, req.body, now, options, p, req.query, ctx.secret);
             }
             check(consoleApi, 403);
-            const resource = await manage(tx, method, path, id, req.body, now, options);
-            return path === "/health" ? { ...resource, ...metrics, redisDegraded: quotas.degraded } : resource;
+            if (path === "/health" || path === "/metrics") {
+              return metrics.read(tx, options, quotas.degraded, path === "/metrics", Date.now());
+            }
+            return manage(tx, method, path, id, req.body, now, options);
           });
         }
       });

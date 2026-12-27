@@ -61,7 +61,9 @@ await submit({ eventId: "backup-run-42-ok", action: "resolve", incidentId, resol
 
 管理路径为 `/api/admin/alerts/v1`，使用控制台签名会话。从 GET /capabilities 获取 csrfToken 并在写请求携带 X-CSRF-Token。密钥、渠道、路由、规则、重投、开关和来源管理还需通过 X-Alert-Reauth 重新校验控制台凭据。请勿记录这些请求头。管理端点见设计第 15 节，另有 GET/POST /rules 和 PUT /rules/{id}。
 
-- GET /health 返回队列、死信、接入、重放、拒绝、后台任务、Redis 降级和最近扫描状态。进程计数在重启后清零。GET /audit 返回最近 200 次管理操作。投递页可查看尝试记录并重投死信。默认最多尝试 6 次，延迟约 30 秒、2 分钟、10 分钟、30 分钟和 2 小时。至少一次投递，超时后接收方可能已经处理。
+- GET /health 返回队列、最早积压时长、死信、接入、重放、拒绝、后台任务、Redis 降级和最近扫描状态。启用通知时，最近成功轮询距今超过 30 秒且超过三倍轮询周期加两倍发送超时，标记为停滞。死信、停滞或 Redis 降级均在运行状态页显示警告。
+- GET /metrics 使用管理会话，返回设计第 19.1 节的 JSON 指标。接入耗时从逐项校验到事务结束，投递耗时按单次渠道调用统计，均返回 count、sum 和 max（毫秒）。投递次数含失败与重试，最近成功轮询为 Unix 秒。进程计数重启清零，当前队列与活跃数从存储获取。指标不包含来源名、事故 ID、地址或业务标签。
+-GET /audit 返回最近 200 次管理操作。投递页可查看尝试记录并重投死信。默认最多尝试 6 次，延迟约 30 秒、2 分钟、10 分钟、30 分钟和 2 小时。至少一次投递，超时后接收方可能已经处理。
 - MySQL 8.0+ 启动时执行 `apps/server/src/alerts/store.ts` 的 13 张表幂等建表。每条记录一个 JSON 文档，热字段使用区分大小写的生成列与索引。策略行锁串行化事务，慢渠道请求在提交后执行。规则与开关保存在 notification_state。Redis 限流不可用时降级到进程内保守配额。未配置 MySQL 时沿用 Hub 本地模式限制，单进程原子保存 data/alerts.json。存储初始化或必要配置失败时关闭告警并记录错误，禁止自动切换数据源。
 - 每小时分批清理。已结束事故 180 天、普通事件 90 天、心跳和回执 7 天、已结束投递及尝试 30 天、死信 90 天、审计 180 天。活跃事故和待发任务受保护。回滚时先停外部接入及通知，再关闭 DSC_ALERTS_ENABLED 并重启。保留表、快照和密钥，恢复前检查待发任务。
 - 仅在隔离环境运行 `pnpm --filter @dsc/server test:alerts` 和 `test:notifications`。真实 MySQL、Redis 测试使用 PR 的 Server query regression 工作流。未提供原生后台推送、Web Push、Alertmanager/Grafana 协议、角色系统和分组升级策略。

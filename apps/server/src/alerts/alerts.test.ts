@@ -43,6 +43,7 @@ test("canonical fingerprint vector, schema constraints", () => {
 });
 test("independent credentials, source isolation, CSRF, rotation and revoked keys", async t => {
   const { api, admin, app, source, key, secret, base } = await setup(t, (await local(t)).store);
+  assert.equal((await app.inject({ url: base + "/metrics" })).statusCode, 401);
   const other = await source("other");
   const limited = await source("limited", ["alerts:write"]);
   const id = (await api("/events", fire)).json().incidentId;
@@ -73,6 +74,8 @@ test("partial batch, paging, payload limits and duplicate JSON keys", async t =>
   assert.notEqual(page.items[0].incidentId, next.items[0].incidentId);
   assert.equal((await api("/incidents?limit=1&cursor=" + page.nextCursor)).statusCode, 422);
   assert.equal((await api("/events", '{"action":"fire","action":"update"}')).statusCode, 400);
+  assert.equal((await api("/events", { ...fire, title: "\uD800" })).statusCode, 400);
+  assert.equal((await api("/events", { ...fire, eventId: "emoji", key: "emoji", title: "报警🔔" })).statusCode, 201);
   assert.equal((await api("/events", fire, undefined, "POST", { "content-encoding": "gzip" })).statusCode, 415);
   assert.equal((await api("/events", { ...fire, title: "a".repeat(33000) })).statusCode, 413);
 });
@@ -111,15 +114,24 @@ test("outbox retries with stable ID, dead letters, recovery delivery and manual 
   assert.equal(retry.status, "queued");
   await deliver(store, options, job.id, async () => ({ ok: false, code: "http_400", retryable: false }), () => retry.nextAttemptAt);
   assert.equal((await lookup()).status, "dead");
+  assert.equal((await admin("/health")).status, "degraded");
   await admin("/deliveries/" + job.id + "/retry", {});
   await deliver(store, options, job.id, async (_, msg) => {
     assert.equal(msg.deliveryId, job.id);
     return { ok: true, code: "http_200", retryable: false };
   });
   assert.equal((await lookup()).history.length, 3);
+  const metrics = await admin("/metrics");
+  assert.equal(metrics.guanlan_notification_delivery_duration_ms.count, 3);
+  assert.equal(metrics.guanlan_notification_retry_total, 1);
+  assert.equal(metrics.guanlan_notification_dead_total, 1);
+  assert.equal((await admin("/health")).dead, 0);
+  store.metrics.lastPollAt = after(new Date().toISOString(), -600);
+  assert.equal((await admin("/health")).stalled, true);
   const resolved = await api("/events", { eventId: "end", action: "resolve", incidentId: first.incidentId });
   assert.equal(resolved.json().notification.queuedCount, 1);
-  assert.equal((await api("/events", { eventId: "end2", action: "resolve", incidentId: first.incidentId })).json().result, "already_resolved");
+  assert.equal((await api("/events", { eventId: "end2", action: "resolve", incidentId: first.incidentId, notify: false })).json().result, "already_resolved");
+  assert.equal((await admin("/health")).pending, 0);
 });
 test("quiet hours use the preceding weekday after midnight and respect DST", () => {
   const q = routeSchema.parse({

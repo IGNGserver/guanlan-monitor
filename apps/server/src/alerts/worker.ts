@@ -23,7 +23,11 @@ export async function deliver(store: AlertStore, options: Options, id: string, s
       return tx.put("deliveries", id, { ...d, status: "cancelled" });
     }
     if (decision.nextAttemptAt) return tx.put("deliveries", id, { ...d, status: "deferred", nextAttemptAt: decision.nextAttemptAt });
-    if (d.attempts >= options.attempts || after(d.createdAt, 86400) < now) return tx.put("deliveries", id, { ...d, status: "dead" });
+    if (d.attempts >= options.attempts || after(d.createdAt, 86400) < now) {
+      tx.dead++;
+      return tx.put("deliveries", id, { ...d, status: "dead" });
+    }
+    if (d.attempts) tx.retries++;
     d.status = "sending";
     d.lease = randomUUID();
     d.nextAttemptAt = after(now, 30 + Math.ceil(options.timeoutMs / 1000));
@@ -35,7 +39,9 @@ export async function deliver(store: AlertStore, options: Options, id: string, s
   });
   if (!claimed) return;
   const { attempt, channel, payload } = claimed;
-  const result = await send(channel, payload, options.encryptionKey, options.timeoutMs);
+  const start = performance.now();
+  const result = await send(channel, payload, options.encryptionKey, options.timeoutMs)
+    .finally(() => store.metrics.delivery.observe(start));
   await store.run(async tx => {
     const d = await tx.get("deliveries", id);
     if (!d || d.lease !== attempt.id || d.status !== "sending") return;
@@ -53,7 +59,10 @@ export async function deliver(store: AlertStore, options: Options, id: string, s
       d.status = "queued";
       const delay = backoff[Math.min(backoff.length - 1, d.attempts - 1)] * (1 + Math.random() * 0.2);
       d.nextAttemptAt = after(now, Math.max(delay, Math.min(7200, (result.retryAfterMs ?? 0) / 1000)));
-    } else d.status = "dead";
+    } else {
+      d.status = "dead";
+      tx.dead++;
+    }
     await tx.put("deliveries", id, d);
   });
 }
