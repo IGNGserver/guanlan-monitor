@@ -365,6 +365,10 @@ test("route Apple workloads by measured load and isolate installation on disposa
   assert.match(stepBlock(mac, "Install and verify LaunchDaemon lifecycle on ephemeral runner"),
     /runner\.environment == 'github-hosted'/);
   assert.match(jobBlock(mac, "lifecycle"), /runs-on: macos-latest/);
+  assert.match(stepBlock(mac, "Run Electron visual regression on macOS"), /runner\.environment == 'github-hosted'/);
+  const visual = stepBlock(mac, "Run Electron visual regression on the packaged x64 app");
+  assert.match(visual, /-verify_arch x86_64/);
+  assert.match(visual, /node scripts\/electron-visual-regression\.cjs .*"\$executable"/);
   assert.match(jobBlock(read(".github/workflows/ios.yml"), "simulators"), /runs-on: macos-latest/);
   assert.match(selector, /labels='"macos-26"'/);
   for (const file of ["ios", "release-test", "macos-native"]) {

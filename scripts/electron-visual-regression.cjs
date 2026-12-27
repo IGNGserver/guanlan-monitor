@@ -66,11 +66,12 @@ async function run() {
   const profile = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), "guanlan-visual-"));
 
   try {
-    const executablePath = resolveElectronExecutable();
+    const packaged = process.argv[3];
+    const executablePath = packaged ? path.resolve(packaged) : resolveElectronExecutable();
     assert.ok(fs.existsSync(executablePath), `Electron executable is missing: ${executablePath}`);
     electronApp = await electron.launch({
       executablePath,
-      args: ["--no-sandbox", "--lang=en-US", `--user-data-dir=${profile}`, desktopRoot],
+      args: ["--no-sandbox", "--lang=en-US", `--user-data-dir=${profile}`, packaged ? "--dsc-release-acceptance" : desktopRoot],
       env: {
         ...process.env,
         ELECTRON_ENABLE_LOGGING: "1",
@@ -81,7 +82,7 @@ async function run() {
     });
     electronApp.process().stderr?.on("data", (chunk) => mainStderr.push(chunk.toString("utf8")));
 
-    const page = await electronApp.firstWindow({ timeout: 60_000 });
+    const page = await electronApp.firstWindow();
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (message) => consoleMessages.push({ type: message.type(), text: message.text() }));
     page.on("requestfailed", (request) => failedRequests.push({ url: request.url(), error: request.failure()?.errorText ?? "unknown" }));

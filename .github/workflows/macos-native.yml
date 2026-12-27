@@ -129,6 +129,9 @@ jobs:
           bash deploy/build-macos-package.sh "$app_bundle" '${{ matrix.arch }}' "$RUNNER_TEMP/guanlan-macos-artifacts" unsigned
           bash deploy/verify-macos-host.sh "$RUNNER_TEMP/guanlan-macos-artifacts/ci-inventory.json"
       - name: Run Electron visual regression on macOS
+        # Persistent builders may have no interactive desktop. Their x64 app
+        # runs the same assertions in the required disposable job below.
+        if: runner.environment == 'github-hosted'
         run: |
           mkdir -p "$RUNNER_TEMP/guanlan-playwright"
           npm install --prefix "$RUNNER_TEMP/guanlan-playwright" --no-save playwright@1.55.0
@@ -163,6 +166,27 @@ jobs:
         with:
           name: macos-x64-UNSIGNED-validation
           path: ${{ runner.temp }}/package
+      - name: Run Electron visual regression on the packaged x64 app
+        run: |
+          set -euo pipefail
+          archive="$(find "$RUNNER_TEMP/package" -name '*-Portable-*-UNSIGNED.zip' -print -quit)"
+          test -f "$archive"
+          (cd "$RUNNER_TEMP/package" && shasum -a 256 -c "$(basename "$archive").sha256")
+          ditto -x -k "$archive" "$RUNNER_TEMP/desktop"
+          bundle="$(find "$RUNNER_TEMP/desktop" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
+          executable="$bundle/Contents/MacOS/$name"
+          lipo "$executable" -verify_arch x86_64
+          mkdir -p "$RUNNER_TEMP/guanlan-playwright"
+          npm install --prefix "$RUNNER_TEMP/guanlan-playwright" --no-save playwright@1.55.0
+          NODE_PATH="$RUNNER_TEMP/guanlan-playwright/node_modules" node scripts/electron-visual-regression.cjs "$RUNNER_TEMP/visual" "$executable"
+      - name: Preserve x64 visual evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-x64-visual
+          path: ${{ runner.temp }}/visual
+          if-no-files-found: error
+          retention-days: 3
       - name: Test the x64 LaunchDaemon on an ephemeral host only
         run: |
           package=$(find "$RUNNER_TEMP/package" -name '*-UNSIGNED.pkg' -print -quit)
