@@ -63,5 +63,5 @@ await submit({ eventId: "backup-run-42-ok", action: "resolve", incidentId, resol
 
 - GET /health 返回队列、死信、接入、重放、拒绝、后台任务、Redis 降级和最近扫描状态。进程计数在重启后清零。GET /audit 返回最近 200 次管理操作。投递页可查看尝试记录并重投死信。默认最多尝试 6 次，延迟约 30 秒、2 分钟、10 分钟、30 分钟和 2 小时。至少一次投递，超时后接收方可能已经处理。
 - MySQL 8.0+ 启动时执行 `apps/server/src/alerts/store.ts` 的 13 张表幂等建表。每条记录一个 JSON 文档，热字段使用区分大小写的生成列与索引。策略行锁串行化事务，慢渠道请求在提交后执行。规则与开关保存在 notification_state。Redis 限流不可用时降级到进程内保守配额。未配置 MySQL 时沿用 Hub 本地模式限制，单进程原子保存 data/alerts.json。存储初始化或必要配置失败时关闭告警并记录错误，禁止自动切换数据源。
-- 每小时分批清理。已结束事故 180 天、普通事件 90 天、回执 7 天、已结束投递及尝试 30 天、死信 90 天、审计 180 天。活跃事故和待发任务受保护。回滚时先停外部接入及通知，再关闭 DSC_ALERTS_ENABLED 并重启。保留表、快照和密钥，恢复前检查待发任务。
+- 每小时分批清理。已结束事故 180 天、普通事件 90 天、心跳和回执 7 天、已结束投递及尝试 30 天、死信 90 天、审计 180 天。活跃事故和待发任务受保护。回滚时先停外部接入及通知，再关闭 DSC_ALERTS_ENABLED 并重启。保留表、快照和密钥，恢复前检查待发任务。
 - 仅在隔离环境运行 `pnpm --filter @dsc/server test:alerts` 和 `test:notifications`。真实 MySQL、Redis 测试使用 PR 的 Server query regression 工作流。未提供原生后台推送、Web Push、Alertmanager/Grafana 协议、角色系统和分组升级策略。

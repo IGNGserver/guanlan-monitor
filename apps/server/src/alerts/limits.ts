@@ -23,32 +23,32 @@ end
 return 1
 `;
 export class Quotas {
-  private buckets = new Map<string,{tokens:number;at:number}>();
+  private buckets = new Map<string, { tokens: number; at: number; }>();
   degraded = false;
-  constructor(private redis: Redis | null, private namespace: string) {}
+  constructor(private redis: Redis | null, private namespace: string) { }
   async debit(p: Principal, cost: number, write: boolean) {
     const prefix = this.namespace + ":alerts:v1:{" + p.source.id + "}:";
-    const budgets: [string,number,number][] = write ? [
-      [prefix+"source",p.source.limits.eventsPerMinute,p.source.limits.eventsPerMinute],
-      [prefix+p.key.id,Math.max(60,cost),300]
-    ] : [[prefix+"read:"+p.key.id,120,120]];
+    const budgets: [string, number, number][] = write ? [
+      [prefix + "source", p.source.limits.eventsPerMinute, p.source.limits.eventsPerMinute],
+      [prefix + p.key.id, Math.max(60, cost), 300]
+    ] : [[prefix + "read:" + p.key.id, 120, 120]];
     if (this.redis) {
       let allowed;
       try {
         if (this.redis.status !== "ready") throw new Error("redis_unavailable");
-        allowed = await this.redis.eval(consume,budgets.length,...budgets.map(b => b[0]),cost,...budgets.flatMap(b => b.slice(1)));
+        allowed = await this.redis.eval(consume, budgets.length, ...budgets.map(b => b[0]), cost, ...budgets.flatMap(b => b.slice(1)));
         this.degraded = false;
       } catch { this.degraded = true; }
-      if (!this.degraded) return check(allowed === 1,429,"rate_limited");
+      if (!this.degraded) return check(allowed === 1, 429, "rate_limited");
     }
     const now = Date.now();
-    const updates = budgets.map(([id,capacity,rate]) => {
+    const updates = budgets.map(([id, capacity, rate]) => {
       const old = this.buckets.get(id);
-      const tokens = old ? Math.min(capacity,old.tokens + Math.max(0,now-old.at)*rate/(this.degraded ? 120000 : 60000)) : capacity;
-      check(tokens >= cost,429,"rate_limited");
-      return {id,tokens:tokens-cost,at:now};
+      const tokens = old ? Math.min(capacity, old.tokens + Math.max(0, now - old.at) * rate / (this.degraded ? 120000 : 60000)) : capacity;
+      check(tokens >= cost, 429, "rate_limited");
+      return { id, tokens: tokens - cost, at: now };
     });
-    for (const item of updates) this.buckets.set(item.id,item);
-    if (this.buckets.size > 2048) for (const [id,b] of this.buckets) if (now-b.at > 120000) this.buckets.delete(id);
+    for (const item of updates) this.buckets.set(item.id, item);
+    if (this.buckets.size > 2048) for (const [id, b] of this.buckets) if (now - b.at > 120000) this.buckets.delete(id);
   }
 }

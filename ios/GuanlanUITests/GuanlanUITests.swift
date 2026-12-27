@@ -139,7 +139,9 @@ final class GuanlanUITests: XCTestCase {
         XCTAssertTrue(connect.isEnabled)
         connect.tap()
 
-        _ = find("fleet.attention", timeout: 30)
+        // Cold simulators can take over 50s between session validation and
+        // the first inventory response. Keep the normal navigation deadlines.
+        _ = find("fleet.attention", timeout: 120)
         let wide = app.windows.firstMatch.frame.width >= 740 && app.windows.firstMatch.frame.height >= 480
         capture("overview")
         let trends = wide ? "fleet.trends" : "collection.fleet"

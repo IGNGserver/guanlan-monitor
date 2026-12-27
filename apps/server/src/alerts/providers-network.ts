@@ -17,7 +17,7 @@ export interface HttpMessage {
   accepts?: (reply: Record<string, unknown>) => boolean;
 }
 
-class UnsafeTarget extends Error {}
+class UnsafeTarget extends Error { }
 
 function isPublic(address: string): boolean {
   if (!isIP(address) || address.includes("%") || address === "168.63.129.16") return false;

@@ -167,20 +167,22 @@ test("SMTP pins the server, requires TLS, hides recipients and prevents header i
   assert.throws(() => sealConfig("smtp", { ...config, port: 25 }, key));
   assert.throws(() => sealConfig("smtp", { ...config, from: config.from + "\r\nCc: test@example.org" }, key));
   t.mock.method(dns, "lookup", async () => publicAnswer);
-  t.mock.method(nodemailer, "createTransport", (options: { host: string; secure: boolean; port: number;
-    requireTLS: boolean; tls: { servername: string; rejectUnauthorized: boolean } }) => {
+  t.mock.method(nodemailer, "createTransport", (options: {
+    host: string; secure: boolean; port: number;
+    requireTLS: boolean; tls: { servername: string; rejectUnauthorized: boolean; };
+  }) => {
     assert.equal(options.host, publicAnswer[0].address);
     assert.equal(options.secure, options.port === 465);
     assert.equal(options.requireTLS, true);
     assert.equal(options.tls.servername, config.host);
     assert.equal(options.tls.rejectUnauthorized, true);
     return {
-      async sendMail(mail: { subject: string; bcc: string[] }) {
+      async sendMail(mail: { subject: string; bcc: string[]; }) {
         assert.doesNotMatch(mail.subject, /[\r\n]/);
         assert.deepEqual(mail.bcc, config.to);
         return { rejected: [] };
       },
-      close() {}
+      close() { }
     };
   });
   for (const port of [465, 587]) assert.equal((await send("smtp", { ...config, port })).ok, true);

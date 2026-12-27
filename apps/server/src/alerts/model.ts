@@ -32,13 +32,13 @@ const unique = (x: string[]) => new Set(x).size === x.length;
 const deviceId = z.string().min(1).max(128);
 const environment = name.pipe(z.string().max(64));
 export const eventSchema = z.strictObject({
-  eventId: tokenId, action: z.enum(["fire","update","heartbeat","resolve"]),
+  eventId: tokenId, action: z.enum(["fire", "update", "heartbeat", "resolve"]),
   incidentId: z.uuid().optional(), fingerprint: z.string().min(1).max(256).normalize().optional(),
   service: name.optional(), environment: environment.optional(), deviceId: deviceId.optional(), key: tokenId.optional(),
   severity: severity.optional(), title: z.string().trim().min(1).max(256).optional(),
   description: z.string().max(4096).optional(), labels: labels(256).optional(), annotations: labels(1024).optional(),
   links: z.array(z.strictObject({
-    type: z.enum(["runbook","dashboard","logs","other"]), title: name,
+    type: z.enum(["runbook", "dashboard", "logs", "other"]), title: name,
     url: z.url({ protocol: /^https$/ }).max(2048).refine(s => {
       if (!URL.canParse(s)) return false;
       const u = new URL(s);
@@ -55,11 +55,11 @@ export const eventSchema = z.strictObject({
   if (e.action !== "resolve" && e.resolution !== undefined) return false;
   if (e.action === "fire") return !!(!e.incidentId && e.service && e.title && e.severity && (e.fingerprint || e.key));
   if (!e.incidentId && !e.fingerprint && !(e.service && e.key)) return false;
-  const content = [e.title,e.description,e.links,e.annotations,e.severity];
-  const intent = [e.notify,e.notifyOn,e.routeTags,e.bypassCooldown];
-  const lease = [e.expiresAt,e.heartbeatTtlSeconds];
-  if (e.action === "update") return [...content,...intent,...lease].some(x => x !== undefined);
-  return [...content,...(e.action === "heartbeat" ? intent : lease)].every(x => x === undefined);
+  const content = [e.title, e.description, e.links, e.annotations, e.severity];
+  const intent = [e.notify, e.notifyOn, e.routeTags, e.bypassCooldown];
+  const lease = [e.expiresAt, e.heartbeatTtlSeconds];
+  if (e.action === "update") return [...content, ...intent, ...lease].some(x => x !== undefined);
+  return [...content, ...(e.action === "heartbeat" ? intent : lease)].every(x => x === undefined);
 });
 export type Input = z.infer<typeof eventSchema>;
 
@@ -76,7 +76,7 @@ export const sourceSchema = z.strictObject({
   allowedDevices: z.array(deviceId).max(256).default([]), allowedRouteTags: tags.default([]),
   limits: quota.prefault({})
 });
-export type Source = z.infer<typeof sourceSchema> & { id: string; createdAt: string };
+export type Source = z.infer<typeof sourceSchema> & { id: string; createdAt: string; };
 export const internalId = "00000000-0000-4000-8000-000000000001";
 export const keySchema = z.strictObject({
   name, scopes: z.array(scopes).min(1).max(9).refine(unique), expiresAt: time.optional(),
@@ -88,7 +88,7 @@ export const keySchema = z.strictObject({
 export type Key = z.infer<typeof keySchema> & {
   id: string; sourceId: string; digest: string; createdAt: string; revokedAt?: string; lastUsedAt?: string;
 };
-export type Principal = { source: Source; key: Key };
+export type Principal = { source: Source; key: Key; };
 export function issue(sourceId: string, data: z.infer<typeof keySchema>, pepper: string, now: string) {
   check(pepper && sourceId !== internalId && (!data.expiresAt || data.expiresAt > now));
   const id = randomUUID();
@@ -119,9 +119,9 @@ const quiet = z.strictObject({
   timezone: z.string().max(80).refine(s => {
     try { new Intl.DateTimeFormat("en", { timeZone: s }); return true; } catch { return false; }
   }),
-  days: z.array(z.int().min(1).max(7)).min(1).max(7).default([1,2,3,4,5,6,7]),
+  days: z.array(z.int().min(1).max(7)).min(1).max(7).default([1, 2, 3, 4, 5, 6, 7]),
   start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  mode: z.enum(["suppress","defer"]).default("defer"), bypassMinSeverity: severity.optional()
+  mode: z.enum(["suppress", "defer"]).default("defer"), bypassMinSeverity: severity.optional()
 }).refine(q => q.start !== q.end);
 export const routeSchema = z.strictObject({
   name, enabled: z.boolean().default(true), priority: z.int().default(0), routeTag: tag.optional(),
@@ -135,27 +135,27 @@ export const routeSchema = z.strictObject({
   allowCooldownBypass: z.boolean().default(false), continueMatching: z.boolean().default(false),
   quietHours: quiet.optional()
 });
-export type Route = z.infer<typeof routeSchema> & { id: string };
+export type Route = z.infer<typeof routeSchema> & { id: string; };
 export const ruleSchema = z.strictObject({
-  name, enabled: z.boolean().default(true), metric: z.enum(["cpuUsagePercent","memoryUsagePercent","diskUsagePercent","cpuTemperatureC","offline"]),
+  name, enabled: z.boolean().default(true), metric: z.enum(["cpuUsagePercent", "memoryUsagePercent", "diskUsagePercent", "cpuTemperatureC", "offline"]),
   deviceId: deviceId.optional(), threshold: z.number().min(0).max(250), recoveryThreshold: z.number().min(0).max(250).optional(),
   severity: severity.default("warning"), notify: z.boolean().default(false), routeTags: tags.default([])
 }).refine(r => r.recoveryThreshold === undefined || r.recoveryThreshold <= r.threshold);
-export type Rule = z.infer<typeof ruleSchema> & { id: string };
-export interface Settings { ingestEnabled: boolean; notificationsEnabled: boolean; rules: Rule[] }
-export interface Channel { id: string; name: string; enabled: boolean; kind: ProviderKind; sealed: string; version: number }
+export type Rule = z.infer<typeof ruleSchema> & { id: string; };
+export interface Settings { ingestEnabled: boolean; notificationsEnabled: boolean; rules: Rule[]; }
+export interface Channel { id: string; name: string; enabled: boolean; kind: ProviderKind; sealed: string; version: number; }
 export interface Identity {
   id: string; sourceId: string; generation: number; lastIncidentId: string; sequence?: number;
   service: string; environment: string; deviceId: string | null; key: string | null; createdAt: string;
 }
-export interface Incident extends AlertIncident { identityId: string; generation: number; ttl?: number }
+export interface Incident extends AlertIncident { identityId: string; generation: number; ttl?: number; requestingKey?: string; }
 export interface Silence {
   id: string; incidentId?: string; sourceId?: string; service?: string; environment?: string; deviceId?: string;
   startsAt: string; endsAt: string; reason: string; external: boolean;
 }
 export interface Delivery {
   id: string; incidentId: string; sourceId: string; channelId: string; channelVersion: number; routeId: string;
-  event: NotificationEvent; revision: number; attempts: number; status: "queued"|"deferred"|"sending"|"delivered"|"dead"|"cancelled";
+  event: NotificationEvent; revision: number; attempts: number; status: "queued" | "deferred" | "sending" | "delivered" | "dead" | "cancelled";
   createdAt: string; nextAttemptAt: string; lease?: string; updatedAt: string; bypass: boolean;
 }
 export interface Tables {
@@ -163,15 +163,15 @@ export interface Tables {
   keys: Key;
   identities: Identity;
   incidents: Incident;
-  events: AlertTimelineEvent & { severity: AlertIncident["severity"]; comment?: string };
-  receipts: { hash: string; expiresAt: string; receipt: AlertReceipt };
+  events: AlertTimelineEvent & { severity: AlertIncident["severity"]; comment?: string; };
+  receipts: { hash: string; expiresAt: string; receipt: AlertReceipt; };
   silences: Silence;
   channels: Channel;
   routes: Route;
   deliveries: Delivery;
-  attempts: { id: string; deliveryId: string; code: string; at: string; channelId: string; sourceId: string };
-  state: Settings | { deliveredAt: string; repeats: number };
-  audit: { id: string; action: string; target: string; at: string };
+  attempts: { id: string; deliveryId: string; code: string; at: string; channelId: string; sourceId: string; };
+  state: Settings | { deliveredAt: string; repeats: number; };
+  audit: { id: string; action: string; target: string; at: string; };
 }
 export interface Options {
   ingest: boolean; notifications: boolean; https: boolean; pepper: string; encryptionKey: string;

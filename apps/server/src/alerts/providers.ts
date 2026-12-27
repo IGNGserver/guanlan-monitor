@@ -48,7 +48,7 @@ const schemas = {
 } satisfies Record<ProviderKind, z.ZodType>;
 
 type Channel = {
-  [K in ProviderKind]: { kind: K; config: z.infer<typeof schemas[K]> }
+  [K in ProviderKind]: { kind: K; config: z.infer<typeof schemas[K]>; }
 }[ProviderKind];
 
 function keyBytes(encryptionKey: string): Buffer {
@@ -141,7 +141,7 @@ function formatText(message: NotificationPayload) {
   return { subject, details, text: subject + "\n" + details };
 }
 
-function formatHttp(channel: Exclude<Channel, {kind: "smtp"}>, message: NotificationPayload): HttpMessage {
+function formatHttp(channel: Exclude<Channel, { kind: "smtp"; }>, message: NotificationPayload): HttpMessage {
   const { subject, details, text } = formatText(message);
   switch (channel.kind) {
     case "webhook":
@@ -201,7 +201,7 @@ async function sendMail(config: z.infer<typeof schemas.smtp>, message: Notificat
 }
 
 export async function sendNotification(
-  channel: { kind: ProviderKind; sealed: string },
+  channel: { kind: ProviderKind; sealed: string; },
   payload: NotificationPayload, encryptionKey: string, timeoutMs: number
 ): Promise<DeliveryResult> {
   let opened: Channel;
