@@ -1,3 +1,4 @@
+import { AlertSummary } from "./alerts/AlertBoundary";
 import React, { useEffect, useMemo, useState } from "react";
 import { useWorkspace } from "../WorkspaceContext";
 import { Button, Icon, StatusLabel, Surface, SummaryRow } from "../ui";
@@ -330,6 +331,7 @@ export function OverviewPage() {
       />
 
       {!hubAbnormal && <SnapshotFreshnessNotice />}
+      <AlertSummary />
 
       {hasNamedGroups && (
         <div className="workspace-group-filter-bar" role="group" aria-label="总览分组范围">

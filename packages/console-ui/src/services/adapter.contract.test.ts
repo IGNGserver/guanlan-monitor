@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConsoleAdapter } from "./adapter.ts";
 import { DESKTOP_CAPABILITIES, WEB_CAPABILITIES, emptyConsoleSnapshot } from "./adapter.ts";
+import { fieldsFor, payload, type Operation } from "../workspace/pages/alerts/adminForms.ts";
 import { MockConsoleAdapter } from "./mockAdapter.ts";
 function assertSnapshotContract(snapshot: Awaited<ReturnType<ConsoleAdapter["getSnapshot"]>>) {
   assert.equal(typeof snapshot.generatedAt, "string");
@@ -51,4 +52,42 @@ test("MockConsoleAdapter satisfies the shared read, session, and fleet contract"
   const loggedOut = await adapter.logout();
   assertSnapshotContract(loggedOut);
   assert.equal(loggedOut.session.authenticated, false);
+});
+
+test("alert management builds a strict channel payload and excludes reauthentication", () => {
+  const op: Operation = { title: "", fields: "channels", method: "POST", path: "channels" };
+  const fields = fieldsFor(op, "webhook", false, false, {});
+  const form = new FormData();
+  form.set("name", "monitor");
+  form.set("kind", "webhook");
+  form.set("enabled", "true");
+  form.set("config.url", "https://example.invalid");
+  form.set("reauth", "ignored");
+  form.set("config.user", "ignored");
+  assert.deepEqual(payload(fields, form), {
+    name: "monitor", kind: "webhook", enabled: true, config: { url: "https://example.invalid", include: [] }
+  });
+  const update = fieldsFor({ ...op, method: "PUT", initial: { id: "test" } }, "webhook", false, false, {});
+  assert.deepEqual(payload(update, form), { name: "monitor", kind: "webhook", enabled: true });
+});
+
+test("alert route editor preserves cooldown, quiet hours and multiselects", () => {
+  const op: Operation = { title: "", fields: "routes", method: "POST", path: "routes" };
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    name: "ops", priority: "2", cooldownSeconds: "900", maxRepeats: "2", "match.services": "a, b",
+    "quietHours.enabled": "true", "quietHours.timezone": "Asia/Shanghai", "quietHours.days": "1,2",
+    "quietHours.start": "22:00", "quietHours.end": "06:00", "quietHours.mode": "defer"
+  })) form.set(key, value);
+  form.append("channels", "one");
+  form.append("channels", "two");
+  const route = payload(fieldsFor(op, "", false, true, {}), form);
+  assert.deepEqual(route.channels, ["one", "two"]);
+  assert.equal(route.cooldownSeconds, 900);
+  assert.deepEqual(route.match, { services: ["a", "b"] });
+  assert.deepEqual(route.quietHours, {
+    enabled: true, timezone: "Asia/Shanghai", days: [1, 2], start: "22:00", end: "06:00", mode: "defer"
+  });
+  form.set("quietHours.enabled", "false");
+  assert.equal(payload(fieldsFor(op, "", false, false, {}), form).quietHours, undefined);
 });

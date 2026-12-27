@@ -990,7 +990,7 @@ function refreshSession(reply: FastifyReply, session: SessionValue): SessionValu
   return renewed ?? session;
 }
 
-function getSession(request: FastifyRequest): SessionValue | null {
+export function getSession(request: FastifyRequest): SessionValue | null {
   const raw = request.cookies.dsc_session;
   if (!raw) return null;
   try {

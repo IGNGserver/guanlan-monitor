@@ -3,6 +3,8 @@ import type {
   ConsoleSnapshot,
   DesktopStartupSettings,
   ConsoleLivePort,
+  ConsoleAlertsPort,
+  AlertChangedEvent,
   LiveConnection,
   LiveSnapshot,
   LiveTopic,
@@ -19,7 +21,7 @@ import type {
 // The adapter contract module directly, not the UI barrel: the transport has no
 // business loading React components, and it keeps this file runnable under
 // `node --test`.
-import type { ConsoleAdapter } from "@dsc/console-ui/services/adapter";
+import type { ConsoleAdapter, AlertAdminPort } from "@dsc/console-ui/services/adapter";
 import { WEB_CAPABILITIES, emptyConsoleSnapshot, networkPolicy, pollDelay } from "@dsc/console-ui/services/adapter";
 import {
   ApiError,
@@ -74,6 +76,70 @@ export function resolveInclude(include: ConsoleSnapshotInclude | undefined): Req
 interface TimedValue<T> { value: T; fetchedAt: number; ttl: number }
 
 export class WebConsoleAdapter implements ConsoleAdapter {
+  // Device-route navigation cancels snapshot reads. It must not cancel the
+  // newly mounted alert page's first request or an in-flight admin write.
+  private alertSession = new AbortController();
+  private readonly alertListeners = new Set<(event?: AlertChangedEvent) => void>();
+
+  readonly alerts: ConsoleAlertsPort = {
+    getCapabilities: async () => {
+      try {
+        const { enabled, notifications, ingest } = await this.alertRequest<{ enabled: boolean; notifications?: boolean; ingest?: boolean }>("capabilities");
+        return { enabled: enabled === true, notifications, ingest };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { enabled: false };
+        throw error;
+      }
+    },
+    getSummary: () => this.alertRequest("summary"),
+    listIncidents: (query) => this.alertRequest(`incidents?${new URLSearchParams(query)}`),
+    getIncident: (id) => this.alertRequest(`incidents/${encodeURIComponent(id)}`),
+    getTimeline: (id) => this.alertRequest(`incidents/${encodeURIComponent(id)}/events`),
+    act: async (incidentId, action, revision) => {
+      if (action === "silence") {
+        await this.alertAdmin.write("silences", "POST", {
+          incidentId, endsAt: new Date(Date.now() + 3600000).toISOString(), reason: "控制台静默一小时"
+        });
+      } else {
+        await this.alertAdmin.write(`incidents/${encodeURIComponent(incidentId)}/${action}`, "POST", { expectedRevision: revision });
+      }
+    },
+    subscribe: (listener) => {
+      this.alertListeners.add(listener);
+      return () => this.alertListeners.delete(listener);
+    }
+  };
+
+  readonly alertAdmin: AlertAdminPort = {
+    read: (path) => this.alertRequest(path),
+    write: (path, method, body, reauth) => this.alertRequest(path, { method, body, reauth })
+  };
+
+  private async alertRequest<T>(path: string, mutation?: { method: string; body: object; reauth?: string }): Promise<T> {
+    const scope = this.sessionScope;
+    const signal = this.alertSession.signal;
+    if (!scope || this.snapshot.source !== "live" || !this.snapshot.session.authenticated) throw new Error("live_session_required");
+    if (!/^[a-zA-Z0-9/-]+(?:\?[^#]*)?$/.test(path)) throw new Error("invalid_alert_path");
+    const current = () => !signal.aborted && scope === this.sessionScope && this.snapshot.source === "live";
+    const root = "/api/admin/alerts/v1/";
+    try {
+      const init: RequestInit = { signal, redirect: "error" };
+      if (mutation) {
+        const { csrfToken } = await apiFetch<{ csrfToken: string }>(root + "capabilities", init);
+        if (!current() || !csrfToken) throw new Error("session_changed");
+        init.method = mutation.method;
+        init.headers = { "X-CSRF-Token": csrfToken, ...(mutation.reauth ? { "X-Alert-Reauth": mutation.reauth } : {}) };
+        if (mutation.method !== "DELETE") init.body = JSON.stringify(mutation.body);
+      }
+      const result = await apiFetch<T>(root + path, init);
+      if (!current()) throw new Error("session_changed");
+      return result;
+    } catch (error) {
+      if (current() && isUnauthorized(error)) await this.markSessionExpired();
+      throw error;
+    }
+  }
+
   readonly live: ConsoleLivePort = {
     getLiveConnection: (deviceId) => this.liveRequest<LiveConnection>(deviceId),
     readLive: <T extends LiveTopic>(deviceId: string, topic: T) => this.liveRequest<LiveSnapshot<T>>(deviceId, topic),
@@ -167,6 +233,8 @@ export class WebConsoleAdapter implements ConsoleAdapter {
       const changedCacheScope = await this.cache.activate(session.issuedAt, current);
       if (!current()) throw new Error("session_changed");
       if (changedCacheScope || (this.identityScope && this.identityScope !== session.issuedAt)) {
+        this.alertSession.abort(new Error("session_changed"));
+        this.alertSession = new AbortController();
         this.identityAbort.abort(new Error("session_changed"));
         this.identityAbort = new AbortController();
         this.calendars.clear();
@@ -534,6 +602,8 @@ export class WebConsoleAdapter implements ConsoleAdapter {
 
   private async markSessionExpired(broadcast = true): Promise<void> {
     this.cancelSnapshot();
+    this.alertSession.abort(new Error("session_changed"));
+    this.alertSession = new AbortController();
     this.identityAbort.abort(new Error("session_changed"));
     this.identityAbort = new AbortController();
     const generation = ++this.generation;
@@ -568,6 +638,12 @@ export class WebConsoleAdapter implements ConsoleAdapter {
       transports: ["websocket"],
       withCredentials: true
     });
+    const notifyAlerts = (event?: AlertChangedEvent) => {
+      if (!this.sessionScope || this.snapshot.source !== "live") return;
+      for (const listener of this.alertListeners) listener(event);
+    };
+    this.socket.on("connect", () => notifyAlerts());
+    this.socket.on("alert:changed", notifyAlerts);
     this.socket.on("device:update", (event: DeviceRealtimeEvent) => {
       if (this.snapshot.source !== "live" || !this.sessionScope) return;
       if (event.removed) {

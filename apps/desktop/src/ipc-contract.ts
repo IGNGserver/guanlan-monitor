@@ -1,4 +1,5 @@
 export const IPC_CHANNELS = {
+  alerts: "dsc:alerts",
   getLiveConnection: "dsc:get-live-connection",
   readLive: "dsc:read-live",
   resetLiveCredentials: "dsc:reset-live-credentials",

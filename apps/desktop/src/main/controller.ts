@@ -95,6 +95,7 @@ export class DesktopController {
       this.scheduleNextRead();
     };
     this.bridge = {
+      alerts: this.hub.alerts,
       live: {
         getLiveConnection: (deviceId) => this.hub.getLiveConnection(deviceId),
         readLive: (deviceId, topic) => this.hub.readLive(deviceId, topic),

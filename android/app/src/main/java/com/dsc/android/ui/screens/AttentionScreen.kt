@@ -35,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dsc.android.AppState
+import com.dsc.android.alerts.AlertCommand
+import com.dsc.android.ui.oneui.OneUiButton
+import com.dsc.android.ui.oneui.OneUiButtonVariant
 import com.dsc.android.AttentionItem
 import com.dsc.android.AttentionSeverity
 import com.dsc.android.DeviceSummaryDto
@@ -127,7 +130,12 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
         actions = {
           OneUiIconButton(
             contentDescription = "重新检查",
-            onClick = { if (!state.refreshing) actions.onRefresh() },
+            onClick = {
+              if (!state.refreshing) {
+                actions.onRefresh()
+                actions.onAlert(AlertCommand.Refresh)
+              }
+            },
             enabled = !state.refreshing,
             spinning = state.refreshing
           ) {
@@ -181,6 +189,26 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
         contentPadding = oneUiListContentPadding(),
         verticalArrangement = Arrangement.spacedBy(metrics.groupGap)
       ) {
+        val center = state.alertCenter
+        if (center.visible) {
+          item(key = "hub-alerts") { AlertHeader(center, actions.onAlert) }
+          items(
+            count = center.items.size,
+            key = { index -> "hub-alert:" + center.items[index].incidentId },
+            contentType = { "hub-alert" }
+          ) { index ->
+            AlertRow(center.items[index], center, now, actions.onAlert)
+          }
+          if (center.next != null) {
+            item(key = "more-alerts") {
+              OneUiButton(
+                "加载更多告警", { actions.onAlert(AlertCommand.LoadMore) },
+                enabled = !center.busy, variant = OneUiButtonVariant.Text
+              )
+            }
+          }
+          item(key = "device-checks") { OneUiGroupHeader(label = "本地设备检查") }
+        }
         item(key = "counts") {
           SeverityCounts(
             critical = groups[AttentionSeverity.Critical].orEmpty().size,
@@ -207,7 +235,7 @@ fun AttentionScreen(state: AppState, actions: GuanlanActions, embedded: Boolean)
         if (items.isEmpty() && (scopeDevices.isEmpty() || complete)) {
           item(key = "all-clear", contentType = "empty") {
             OneUiEmptyState(
-              title = if (scopeDevices.isEmpty()) "暂无设备" else "一切正常",
+              title = if (scopeDevices.isEmpty()) "暂无设备" else "设备检查正常",
               description = if (scopeDevices.isEmpty()) {
                 "中枢收到设备上报后，这里会汇总离线、高负载、过热和硬盘健康等问题。"
               } else {

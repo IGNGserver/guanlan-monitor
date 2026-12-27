@@ -3,7 +3,7 @@ import { resolveWebPresentation, supportsTouchSplit, type WebPresentation } from
 import { useWorkspace, useWorkspaceUi } from "../WorkspaceContext";
 import { WorkspaceFrame } from "../shell/WorkspaceFrame";
 import { RouteView } from "../WorkspacePages";
-import { LazyDeviceDetailsPage as DeviceDetailsPage, LazySettingsPage as SettingsPage } from "../LazyPages";
+import { LazyAlertsPage, LazyDeviceDetailsPage as DeviceDetailsPage, LazySettingsPage as SettingsPage } from "../LazyPages";
 import { LoadingSurface, ErrorSurface, EmptyState } from "../pages/shared";
 import { visibleSettingsNavigation } from "../shell/PrimaryNavigation";
 import { RefreshProgress, SessionRecoveryBanner, ShellNotice } from "../shell/AppTopBar";
@@ -88,7 +88,7 @@ function TouchWorkspace({ presentation, split }: { presentation: WebPresentation
   const main = useRef<HTMLElement>(null);
   const directory = useRef<HTMLElement>(null);
   const activeCategory = route.kind === "settings" && route.section !== "general" ? route.section : settingsCategory;
-  const routeKey = route.kind === "device" ? `device:${route.deviceId}` : route.kind === "settings" ? `settings:${activeCategory ?? "list"}` : route.kind;
+  const routeKey = route.kind === "alerts" ? serializeWorkspaceRoute(route) : route.kind === "device" ? `device:${route.deviceId}` : route.kind === "settings" ? `settings:${activeCategory ?? "list"}` : route.kind;
   const previousKey = useRef(routeKey);
   const backward = useRef(false);
   useLayoutEffect(() => {
@@ -157,12 +157,13 @@ function TouchWorkspace({ presentation, split }: { presentation: WebPresentation
     else if (route.kind === "settings") { setSettingsCategory(null); navigate({ kind: "settings", section: "general" }); }
     else navigate({ kind: "devices" });
   };
-  const destinations: Array<{ label: string; icon: "overview" | "device" | "settings"; target: WorkspaceRoute; active: boolean }> = [
+  const destinations: Array<{ label: string; icon: "overview" | "device" | "warning" | "settings"; target: WorkspaceRoute; active: boolean }> = [
     { label: "总览", icon: "overview", target: { kind: "overview" }, active: route.kind === "overview" },
     { label: "设备", icon: "device", target: { kind: "devices" }, active: inDevices },
+    { label: "告警", icon: "warning", target: { kind: "alerts" }, active: route.kind === "alerts" },
     { label: "设置", icon: "settings", target: { kind: "settings", section: "general" }, active: route.kind === "settings" }
   ];
-  const title = route.kind === "device" ? selectedDevice?.hostname ?? "设备详情" : route.kind === "settings" ? "设置" : "观澜";
+  const title = route.kind === "alerts" ? "告警" : route.kind === "device" ? selectedDevice?.hostname ?? "设备详情" : route.kind === "settings" ? "设置" : "观澜";
   const hasBack = route.kind === "device" || (route.kind === "settings" && (!!settingsCategory || route.section !== "general"));
   const emptyDetails = <EmptyState title="选择一台设备" detail="从左侧目录选择设备，查看它的状态、趋势和硬件。" />;
   // A narrow native window is a touch-shell window too; it keeps its caption
@@ -190,6 +191,7 @@ function TouchWorkspace({ presentation, split }: { presentation: WebPresentation
           <RenderBoundary scope="page" resetKey={serializeWorkspaceRoute(route)}>
           {loading && !snapshot ? <LoadingSurface /> : !snapshot ? <ErrorSurface title="暂时无法读取状态" detail={error ?? "请检查网络后重试"} onRetry={() => void refresh()} />
             : route.kind === "device" ? <TouchDetail deviceId={route.deviceId} />
+            : route.kind === "alerts" ? <LazyAlertsPage />
             : route.kind === "settings" ? <TouchSettings split={split} />
             : route.kind === "devices" ? (split ? <TouchOverview /> : emptyDetails)
             : <PullToRefresh onRefresh={refresh} disabled={!isTouch || mutationPending}><TouchOverview /></PullToRefresh>}

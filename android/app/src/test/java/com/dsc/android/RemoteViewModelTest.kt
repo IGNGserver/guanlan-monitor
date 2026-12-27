@@ -1,6 +1,12 @@
 package com.dsc.android
 
 import androidx.lifecycle.ViewModelStore
+import com.dsc.android.alerts.AlertCapabilities
+import com.dsc.android.alerts.AlertCommand
+import com.dsc.android.alerts.AlertEvent
+import com.dsc.android.alerts.AlertPage
+import com.dsc.android.alerts.Incident
+import com.dsc.android.alerts.Silence
 import com.dsc.android.update.UpdateChannel
 import com.dsc.android.widget.WidgetSnapshot
 import com.dsc.android.widget.WidgetSnapshotStore
@@ -209,17 +215,76 @@ class RemoteViewModelTest {
     }
   }
 
+  @Test fun alertActionsAreScopedAndAvailableWithoutDevices() = runTest {
+    var incident = Incident(
+      "incident", "Service interrupted", "service", "test", "future-level", "firing",
+      acknowledged = false, silenced = false, occurrenceCount = 1, lastSeenAt = Instant.now().toString(), revision = 2
+    )
+    val token = java.util.UUID.randomUUID().toString()
+    var writes = 0
+    var stale = false
+    withHub(respond = { name, args -> when (name) {
+      "login" -> LoginResponseDto(true)
+      "devices" -> emptyList<DeviceSummaryDto>()
+      "overviewMetrics" -> OverviewMetricsDto("1h")
+      "alertCapabilities" -> AlertCapabilities(true, token)
+      "incidents" -> AlertPage(listOf(incident))
+      "incident" -> incident
+      "alertEvents" -> AlertPage(listOf(AlertEvent("event", "future-event", incident.lastSeenAt)))
+      "acknowledge" -> {
+        check(args[0] == incident.incidentId && args[2] == token)
+        check(args[3] == mapOf("expectedRevision" to incident.revision))
+        writes++
+        if (stale) throw denied(403)
+        incident = incident.copy(acknowledged = args[1] == "ack", revision = incident.revision + 1)
+        Unit
+      }
+      "silence" -> {
+        check(args[0] == token && (args[1] as Silence).incidentId == incident.incidentId)
+        writes++
+        incident = incident.copy(silenced = true, revision = incident.revision + 1)
+        Unit
+      }
+      else -> error("unexpected $name")
+    } }) { vm ->
+      vm.showAttention()
+      runCurrent()
+      assertEquals(incident, vm.state.value.alertCenter.items.single())
+      vm.handleAlert(AlertCommand.Expand(incident.incidentId))
+      runCurrent()
+      assertEquals("future-event", vm.state.value.alertCenter.timeline.single().type)
+      vm.handleAlert(AlertCommand.ToggleAcknowledgment)
+      vm.handleAlert(AlertCommand.ToggleAcknowledgment)
+      runCurrent()
+      assertEquals(1, writes)
+      assertTrue(vm.state.value.alertCenter.detail!!.acknowledged)
+      vm.handleAlert(AlertCommand.SilenceHour)
+      runCurrent()
+      assertTrue(vm.state.value.alertCenter.detail!!.silenced)
+      stale = true
+      vm.handleAlert(AlertCommand.ToggleAcknowledgment)
+      runCurrent()
+      assertEquals(3, writes)
+      assertNotNull(vm.state.value.alertCenter.error)
+      assertTrue(vm.state.value.authenticated)
+      vm.logout()
+      assertTrue(vm.state.value.alertCenter.items.isEmpty())
+    }
+  }
+
   @Test fun failedAttentionCheckDoesNotClaimAnOldReadingAsFresh() = runTest {
     var failSecond = false
     withHub(respond = { name, args -> when (name) {
       "login" -> LoginResponseDto(true)
       "devices" -> listOf(device, device.copy(deviceId = "b"))
       "overviewMetrics" -> OverviewMetricsDto("1h")
+      "alertCapabilities" -> throw denied(404)
       "metrics" -> if (failSecond && args[0] == "b") throw java.io.IOException() else metric(args[0] as String)
       else -> error("unexpected $name")
     } }) { vm ->
       vm.showAttention()
       runCurrent()
+      assertFalse(vm.state.value.alertCenter.visible)
       val ids = listOf("a", "b")
       assertTrue(vm.state.value.attentionCoverage.complete(ids))
       val previous = vm.state.value.attentionCoverage.lastSuccess["b"]
@@ -354,6 +419,7 @@ class RemoteViewModelTest {
     val release = CompletableDeferred<Unit>(); var calls = 0
     val fake = api { name, args -> when (name) {
       "login" -> LoginResponseDto(true)
+      "alertCapabilities" -> AlertCapabilities(false)
       "devices" -> (1..20).map { device.copy(deviceId = it.toString()) }
       "overviewMetrics" -> OverviewMetricsDto("5m")
       "metrics" -> {

@@ -5,6 +5,7 @@ import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import type {
   AuthLoginResponse,
+  ConsoleAlertsPort,
   DeviceSummary,
   LiveConnection,
   LiveSnapshot,
@@ -20,6 +21,8 @@ import type {
 import { writeJsonAtomically } from "./atomic-json.js";
 import { hubRequestHeaders } from "./hub-request-headers.js";
 import { withReadDeadline } from "./read-deadline.js";
+
+const alertRoot = "/api/admin/alerts/v1";
 
 interface StoredAccessKey {
   version: 1 | 2;
@@ -205,6 +208,35 @@ export class HubClient {
     }
     return devices;
   }
+
+  readonly alerts: ConsoleAlertsPort = {
+    getCapabilities: async () => {
+      try {
+        const { enabled, notifications, ingest } = await this.authorized<{ enabled: boolean; notifications?: boolean; ingest?: boolean }>(`${alertRoot}/capabilities`);
+        return { enabled: enabled === true, notifications, ingest };
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("hub_404:")) return { enabled: false };
+        throw error;
+      }
+    },
+    getSummary: () => this.authorized(`${alertRoot}/summary`),
+    listIncidents: (query) => this.authorized(`${alertRoot}/incidents?${new URLSearchParams(query)}`),
+    getIncident: (id) => this.authorized(`${alertRoot}/incidents/${id}`),
+    getTimeline: (id) => this.authorized(`${alertRoot}/incidents/${id}/events`),
+    act: async (incidentId, action, revision) => {
+      const epoch = this.connectionEpoch;
+      const { csrfToken } = await this.authorized<{ csrfToken: string }>(`${alertRoot}/capabilities`);
+      if (epoch !== this.connectionEpoch || !csrfToken) throw new Error("hub_session_changed");
+      const silence = action === "silence";
+      const path = silence ? "/silences" : `/incidents/${incidentId}/${action}`;
+      const body = silence
+        ? { incidentId, endsAt: new Date(Date.now() + 3600000).toISOString(), reason: "控制台静默一小时" }
+        : { expectedRevision: revision };
+      await this.authorized(alertRoot + path, {
+        method: "POST", redirect: "error", headers: { "X-CSRF-Token": csrfToken }, body: JSON.stringify(body)
+      });
+    }
+  };
 
   async getLiveConnection(deviceId: string): Promise<LiveConnection> {
     return this.liveRequest<LiveConnection>(`/api/devices/${encodeURIComponent(deviceId)}/live`);

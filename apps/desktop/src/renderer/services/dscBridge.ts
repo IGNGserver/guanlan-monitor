@@ -27,6 +27,8 @@ function createFallbackRuntimeProfile(): DesktopRuntimeProfile {
 }
 
 class SafeDscBridge implements DesktopRendererBridge, WindowMaterialBridge {
+  get alerts() { return this.bridge?.alerts; }
+
   readonly live: ConsoleLivePort = {
     getLiveConnection: (deviceId) => {
       const port = this.requireBridge().live;

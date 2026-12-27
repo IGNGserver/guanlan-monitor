@@ -18,3 +18,5 @@ type DeviceDetailsProps = NonNullable<Parameters<typeof import("./pages/DeviceDe
 type SettingsProps = NonNullable<Parameters<typeof import("./pages/SettingsPage").SettingsPage>[0]>;
 export const LazyDeviceDetailsPage = deferredPage<DeviceDetailsProps>(() => import(/* webpackChunkName: "guanlan-device" */ "./pages/DeviceDetailsPage").then((module) => ({ default: module.DeviceDetailsPage })));
 export const LazySettingsPage = deferredPage<SettingsProps>(() => import(/* webpackChunkName: "guanlan-settings" */ "./pages/SettingsPage").then((module) => ({ default: module.SettingsPage })));
+export const LazyAlertsPage = deferredPage(() => import("./pages/alerts/AlertsPage").then((module) => ({ default: module.AlertsPage })));
+export const LazyAlertSettings = deferredPage(() => import("./pages/alerts/AlertSettings").then((module) => ({ default: module.AlertSettings })));

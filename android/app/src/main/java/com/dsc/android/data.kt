@@ -45,7 +45,7 @@ import retrofit2.http.Query
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "dsc_android_settings")
 
-interface DeviceStateApi {
+interface DeviceStateApi : com.dsc.android.alerts.AlertApi {
   @POST("/api/auth/login")
   suspend fun login(@Body payload: LoginRequestDto): LoginResponseDto
 
@@ -271,6 +271,9 @@ class ApiFactory(private val application: Application) {
       .writeTimeout(15, TimeUnit.SECONDS)
       .callTimeout(15, TimeUnit.SECONDS)
       .retryOnConnectionFailure(false)
+    // Same session and dispatcher. Do not follow redirects or log incident IDs and cursors.
+    val alertClient = clientBuilder.followRedirects(false).build()
+    clientBuilder.followRedirects(true)
     if (isDebuggable) {
       clientBuilder.addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
     }
@@ -278,7 +281,11 @@ class ApiFactory(private val application: Application) {
 
     val retrofit = Retrofit.Builder()
       .baseUrl(resolveApiBaseUrl(baseUrl))
-      .client(client)
+      .callFactory(object : okhttp3.Call.Factory {
+        override fun newCall(request: okhttp3.Request): okhttp3.Call =
+          if (request.url.encodedPath.startsWith("/api/admin/alerts/")) alertClient.newCall(request)
+          else client.newCall(request)
+      })
       .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
       .build()
 

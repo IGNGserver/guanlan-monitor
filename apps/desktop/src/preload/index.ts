@@ -14,6 +14,14 @@ import { IPC_CHANNELS } from "../ipc-contract.js";
 import { parseWindowMaterialArgument, type WindowMaterialBridge } from "../window-material.js";
 
 const bridge: DesktopRendererBridge & WindowMaterialBridge = {
+  alerts: {
+    getCapabilities: () => ipcRenderer.invoke(IPC_CHANNELS.alerts, "capabilities"),
+    getSummary: () => ipcRenderer.invoke(IPC_CHANNELS.alerts, "summary"),
+    listIncidents: (query) => ipcRenderer.invoke(IPC_CHANNELS.alerts, "list", query),
+    getIncident: (id) => ipcRenderer.invoke(IPC_CHANNELS.alerts, "detail", id),
+    getTimeline: (id) => ipcRenderer.invoke(IPC_CHANNELS.alerts, "events", id),
+    act: (id, action, revision) => ipcRenderer.invoke(IPC_CHANNELS.alerts, "act", id, action, revision)
+  },
   live: {
     getLiveConnection: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.getLiveConnection, deviceId),
     readLive: (deviceId: string, topic: LiveTopic) => ipcRenderer.invoke(IPC_CHANNELS.readLive, deviceId, topic),

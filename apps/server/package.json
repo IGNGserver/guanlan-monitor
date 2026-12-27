@@ -9,7 +9,11 @@
     "dev": "tsx watch src/index.ts",
     "lint": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test src/auth.test.ts src/auth.routes.test.ts src/config.test.ts src/metrics-schema.test.ts src/hub-contract-fixtures.test.ts src/lifecycle.test.ts src/serial-queue.test.ts src/query-work.test.ts src/overview.test.ts src/utils.test.ts src/request-timing.test.ts src/http-compression.test.ts src/device-rename.routes.test.ts src/device-delete.routes.test.ts src/loading-queries.test.ts src/series-budget*.test.ts src/storage/cache.test.ts src/storage/device-id-collation.test.ts src/storage/mysql-write-batcher.test.ts src/storage/store-metadata.test.ts src/repositories/cached-history.test.ts src/repositories/history-projection.test.ts src/repositories/local.test.ts src/repositories/devices.test.ts src/repositories/realtime.test.ts src/repositories/realtime-read-models.test.ts src/repositories/realtime.redis.test.ts src/services/metrics-*.test.ts src/live/*.test.ts",
+    "test": "node --import tsx --test src/auth.test.ts src/auth.routes.test.ts src/config.test.ts src/metrics-schema.test.ts src/hub-contract-fixtures.test.ts src/lifecycle.test.ts src/serial-queue.test.ts src/query-work.test.ts src/overview.test.ts src/utils.test.ts src/request-timing.test.ts src/http-compression.test.ts src/device-rename.routes.test.ts src/device-delete.routes.test.ts src/loading-queries.test.ts src/series-budget*.test.ts src/storage/cache.test.ts src/storage/device-id-collation.test.ts src/storage/mysql-write-batcher.test.ts src/storage/store-metadata.test.ts src/repositories/cached-history.test.ts src/repositories/history-projection.test.ts src/repositories/local.test.ts src/repositories/devices.test.ts src/repositories/realtime.test.ts src/repositories/realtime-read-models.test.ts src/repositories/realtime.redis.test.ts src/services/metrics-*.test.ts src/live/*.test.ts src/alerts/*.test.ts",
+    "test:alerts": "node --import tsx --test src/alerts/alerts.test.ts",
+    "test:notifications": "node --import tsx --test src/alerts/providers.test.ts src/alerts/alerts.test.ts",
+    "test:alerts-mysql": "node --import tsx --test src/alerts/storage.mysql.test.ts",
+    "test:alerts-redis": "node --import tsx --test src/alerts/limits.redis.test.ts",
     "test:mysql-queries": "node --import tsx --test src/repositories/history.mysql.test.ts",
     "test:aggregation-prototype": "node --import tsx --test src/aggregation-prototype.test.ts",
     "test:redis-contracts": "node --import tsx --test src/repositories/realtime.redis.test.ts src/repositories/realtime-read-models.redis.test.ts"
@@ -22,7 +26,9 @@
     "dotenv": "^17.2.0",
     "fastify": "^5.6.1",
     "ioredis": "^5.8.2",
+    "ipaddr.js": "2.4.0",
     "mysql2": "^3.15.3",
+    "nodemailer": "^11.4.0",
     "socket.io": "^4.8.1",
     "zod": "^4.1.5"
   },

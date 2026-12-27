@@ -1,3 +1,4 @@
+import { AlertSummary } from "./alerts/AlertBoundary";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DeviceBlockKey, DeviceMetricKey, MetricsLatest } from "@dsc/shared";
 import { M3SegmentedControl, M3Tabs, M3Select } from "../m3";
@@ -552,6 +553,7 @@ export function DeviceDetailsPage({ presentation = "desktop", touchPanel = "stat
         </header>
       )}
 
+      <AlertSummary key={selectedDevice.deviceId} deviceId={selectedDevice.deviceId} />
       {showGroupPeersBar && (
         <nav className="workspace-group-peers" aria-label={`${groupPeers.groupLabel} 同组设备切换`}>
           <div className="workspace-group-peers__lead">
