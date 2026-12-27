@@ -39,6 +39,32 @@ export function registerIpc(
 
   handle(IPC_CHANNELS.getSnapshot, (_event, request?: DesktopSnapshotRequest) => controller.getSnapshot(asSnapshotRequest(request)));
   handle(IPC_CHANNELS.cancelSnapshot, () => controller.cancelSnapshot());
+  // Dispatch a fixed set of operations. Never accept renderer-supplied URLs,
+  // method names for property lookup, credentials or arbitrary request bodies.
+  handle(IPC_CHANNELS.alerts, (_event, operation: unknown, arg: unknown, action: unknown, revision: unknown) => {
+    if (!isWindowVisible(getWindow)) throw new Error("alert_view_hidden");
+    const alerts = controller.bridge.alerts!;
+    if (operation === "capabilities") return alerts.getCapabilities();
+    if (operation === "summary") return alerts.getSummary();
+    if (operation === "list") {
+      const fields = ["status", "severity", "service", "environment", "deviceId", "sourceId", "acknowledged", "silenced", "limit", "cursor"];
+      if (!arg || typeof arg !== "object" || Array.isArray(arg)) throw new Error("invalid_alert_query");
+      const query: Record<string, string> = {};
+      for (const [key, value] of Object.entries(arg)) {
+        if (!fields.includes(key) || typeof value !== "string" || value.length > 4096) throw new Error("invalid_alert_query");
+        query[key] = value;
+      }
+      return alerts.listIncidents(query);
+    }
+    if (typeof arg !== "string" || !/^[a-f0-9-]{36}$/i.test(arg)) throw new Error("invalid_incident");
+    if (operation === "detail") return alerts.getIncident(arg);
+    if (operation === "events") return alerts.getTimeline(arg);
+    if (operation === "act" && (action === "ack" || action === "unack" || action === "silence" || action === "resolve")
+      && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0) {
+      return alerts.act(arg, action, revision);
+    }
+    throw new Error("invalid_alert_operation");
+  });
   handle(IPC_CHANNELS.getLiveConnection, (_event, deviceId: unknown) => {
     if (!isWindowVisible(getWindow)) throw new Error("live_view_hidden");
     return controller.bridge.live!.getLiveConnection(asString(deviceId, "device_id"));

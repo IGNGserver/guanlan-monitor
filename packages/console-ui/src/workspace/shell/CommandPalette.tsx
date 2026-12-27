@@ -54,6 +54,7 @@ export function CommandPalette() {
   // happens to be named "外观设置" neighbours with nothing to tell them apart.
   const commands = React.useMemo<Command[]>(() => [
     { group: "页面", label: "打开总览", detail: "全部设备的健康状态、分组对比与中枢连接", keywords: ["首页", "状态", "dashboard", "中枢"], action: () => navigate({ kind: "overview" }) },
+    { group: "页面", label: "打开告警中心", detail: "查询、确认、静默和关闭告警", keywords: ["告警", "通知", "alerts"], action: () => navigate({ kind: "alerts" }) },
     { group: "页面", label: "打开设备目录与分组管理", detail: "搜索、按分组对比、拖拽或批量管理全部设备", keywords: ["设备", "列表", "目录", "新建分组", "批量分组", "管组"], action: () => navigate({ kind: "devices" }) },
     ...(hasNamedGroups
       ? deviceGroups.flatMap((group): Command[] => [

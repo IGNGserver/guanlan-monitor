@@ -42,8 +42,17 @@ test("retired section and hub hashes resolve to their replacements", () => {
 });
 
 test("every settings section round-trips through the hash", () => {
-  for (const section of ["general", "appearance", "connections", "data", "shortcuts", "about"] as const) {
+  for (const section of ["general", "alerts", "appearance", "connections", "data", "shortcuts", "about"] as const) {
     const route = { kind: "settings", section } as const;
     assert.deepEqual(parseWorkspaceHash(serializeWorkspaceRoute(route)), route, `#${section} must parse back to itself`);
   }
+});
+
+test("alert links retain their incident or escaped device filter", () => {
+  for (const route of [
+    { kind: "alerts" },
+    { kind: "alerts", incidentId: "22222222-2222-4222-8222-222222222222" },
+    { kind: "alerts", deviceId: "rack/A" }
+  ] as const) assert.deepEqual(parseWorkspaceHash(serializeWorkspaceRoute(route)), route);
+  assert.deepEqual(parseWorkspaceHash("#alerts/.."), { kind: "alerts" });
 });

@@ -260,3 +260,30 @@
 "Record %@" = "Recorded %@";
 "No record time" = "No record time";
 "No processes" = "No processes";
+
+/* Hub alerts */
+"Hub alerts" = "Hub alerts";
+"Retry Hub alerts" = "Retry Hub alerts";
+"Firing" = "Firing";
+"No matching alerts" = "No matching alerts";
+"Load more" = "Load more";
+"Information" = "Information";
+"Error" = "Error";
+"Emergency" = "Emergency";
+"Resolved" = "Resolved";
+"Expired" = "Expired";
+"Acknowledged" = "Acknowledged";
+"Silenced" = "Silenced";
+"Occurrences" = "Occurrences";
+"The alert may have changed. Refresh before trying again." = "The alert may have changed. Refresh before trying again.";
+"Undo acknowledgment" = "Undo acknowledgment";
+"Acknowledge" = "Acknowledge";
+"Silence for 1 hour" = "Silence for 1 hour";
+"Timeline" = "Timeline";
+"Alert details" = "Alert details";
+"Repeated" = "Repeated";
+"Acknowledgment removed" = "Acknowledgment removed";
+"Heartbeat" = "Heartbeat";
+"Updated" = "Updated";
+"Severity changed" = "Severity changed";
+"Other event" = "Other event";

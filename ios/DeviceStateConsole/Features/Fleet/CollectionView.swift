@@ -94,6 +94,10 @@ struct CollectionView: View {
             List(selection: split && tab == .devices ? selected : nil) {
                 if tab != .attention { OverviewControls(tab: tab) }
                 if tab != .attention || monitor.problem != nil || !verified { CheckSection() }
+                if tab == .attention, let scope = monitor.session?.id {
+                    AlertCenterSection(scope: scope, active: clockActive)
+                        .id(scope)
+                }
                 if monitor.fleet.devices.isEmpty && !verified {
                     if monitor.problem == nil {
                         InventoryPlaceholder(busy: monitor.refreshing && !pulling)

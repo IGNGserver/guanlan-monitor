@@ -76,9 +76,15 @@ importers:
       ioredis:
         specifier: ^5.8.2
         version: 5.11.1
+      ipaddr.js:
+        specifier: 2.4.0
+        version: 2.4.0
       mysql2:
         specifier: ^3.15.3
         version: 3.22.5(@types/node@24.13.2)
+      nodemailer:
+        specifier: ^11.4.0
+        version: 11.4.0
       socket.io:
         specifier: ^4.8.1
         version: 4.8.3
@@ -3377,6 +3383,10 @@ packages:
   node-releases@2.0.60:
     resolution: {integrity: sha512-OmO8+GM1JUZqXET720VrJCwkjUCXmCMQm0Z3UDDRbfNLHS4NEAvY60j5jiFv0tkKw2PNNlqOLhahVmwJIOLDIQ==}
     engines: {node: '>=18'}
+
+  nodemailer@11.4.0:
+    resolution: {integrity: sha512-QBKGdTjfrPZQaqVYiq8fORsH4/kDb3gSoYtARkD0RPTP51OXm1eZdWW1lBapbTpHWq5vQrrL7vj60O3fYZzUSw==}
+    engines: {node: '>=20.0.0'}
 
   nopt@9.0.0:
     resolution: {integrity: sha512-Zhq3a+yFKrYwSBluL4H9XP3m3y5uvQkB/09CwDruCiRmR/UJYnn9W4R48ry0uGC70aeTPKLynBtscP9efFFcPw==}
@@ -7875,6 +7885,8 @@ snapshots:
   node-releases@2.0.53: {}
 
   node-releases@2.0.60: {}
+
+  nodemailer@11.4.0: {}
 
   nopt@9.0.0:
     dependencies:

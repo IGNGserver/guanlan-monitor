@@ -260,13 +260,20 @@ actor HubClient {
     }
 
     private func fetch(
-        scope: UUID, path: [String], query: [URLQueryItem] = [], validator: String? = nil
+        scope: UUID, path: [String], query: [URLQueryItem] = [], validator: String? = nil,
+        mutation: (csrf: String, body: Data)? = nil
     ) async throws -> HubResponse {
         try Task.checkCancellation()
         let initial = try checked(scope)
         guard let network = transport else { throw CancellationError() }
         let hub = try HubAddress(initial.base, testOrigin: testOrigin)
         var request = try request(hub, path: path, query: query, cookie: initial.cookie)
+        if let mutation {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(mutation.csrf, forHTTPHeaderField: "X-CSRF-Token")
+            request.httpBody = mutation.body
+        }
         if let validator { request.setValue(validator, forHTTPHeaderField: "If-None-Match") }
         let live = path.count >= 3 && path[2] == "live"
         if live { request.timeoutInterval = 6 }
@@ -289,6 +296,8 @@ actor HubClient {
             throw HubError.expired
         }
         if result.status == 403 {
+            // A rejected CSRF token or missing alert permission is scoped to this feature.
+            if path.starts(with: ["admin", "alerts"]) { throw HubError.unavailable(status: 403) }
             blocked = true
             throw HubError.forbidden
         }
@@ -303,9 +312,22 @@ actor HubClient {
                 throw HubError.expired
             }
         }
+        if mutation != nil, (200..<300).contains(result.status) { return result }
         guard result.status == 200 || result.status == 304 else { throw result.error }
         if live && start.duration(to: .now) > .seconds(6) { throw HubError.timeout }
         return result
+    }
+
+    func applyAlertAction(_ action: HubAlertAction, incident: HubAlert, scope: UUID) async throws {
+        // Obtain the current session's token just in time. Never persist or replay a write.
+        let capabilities = try await alertCapabilities(scope: scope)
+        guard capabilities.enabled, let csrf = capabilities.csrfToken, !csrf.isEmpty,
+              csrf.count <= 512, csrf.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw HubError.invalidResponse }
+        let payload = try action.payload(for: incident)
+        let response = try await fetch(scope: scope, path: Self.alertRoot + payload.path,
+                                       mutation: (csrf, payload.body))
+        guard (200..<300).contains(response.status) else { throw HubError.invalidResponse }
     }
 
     func get<T: Decodable & Sendable>(

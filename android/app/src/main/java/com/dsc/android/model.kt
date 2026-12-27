@@ -629,6 +629,7 @@ data class AppState(
   val attentionMetrics: Map<String, MetricsDto> = emptyMap(),
   val attentionCheckedAt: String? = null,
   val attentionCoverage: AttentionCoverage = AttentionCoverage(),
+  val alertCenter: com.dsc.android.alerts.AlertCenterState = com.dsc.android.alerts.AlertCenterState(),
   val overviewMetrics: OverviewMetricsDto? = null,
   val trafficCalendar: TrafficCalendarDto? = null,
   val trafficMode: TrafficCalendarMode = TrafficCalendarMode.Day,

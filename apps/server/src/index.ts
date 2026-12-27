@@ -1,3 +1,4 @@
+import { startAlerts } from "./alerts/runtime.js";
 import Fastify, { type FastifyBaseLogger } from "fastify";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
@@ -224,10 +225,13 @@ async function removeLegacyVirtualMachineData(pool: mysql.Pool, log: FastifyBase
 }
 
 let io: SocketIOServer | null = null;
+const alerts = await startAlerts(app, mysqlPool, redisClient, repositories, configuredCorsOrigins,
+  event => io?.emit("alert:changed", event));
 const metricsService = new MetricsService(
   repositories,
   (event: DeviceRealtimeEvent) => {
     try {
+      alerts?.device(event);
       io?.emit("device:update", event);
     } catch (error) {
       app.log.warn({ error, deviceId: event.deviceId }, "device realtime broadcast failed");
@@ -343,6 +347,7 @@ const shutdown = async (signal: string) => {
   // Drain accepted HTTP ingests before the final aggregate snapshot. Flushing
   // first could miss samples that were already queued when shutdown began.
   await app.close();
+  await alerts?.stop();
   try {
     await metricsService.flushAfterDrain();
   } catch (error) {

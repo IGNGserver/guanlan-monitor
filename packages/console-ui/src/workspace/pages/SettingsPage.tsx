@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentProbeProvider, AgentProbeTarget, DeviceBlockKey, DeviceMetricKey, DesktopAgentBackendState, DesktopDetectedTargetGroup } from "@dsc/shared";
 import { useWorkspace, type SettingsSection } from "../WorkspaceContext";
+import { LazyAlertSettings } from "../LazyPages";
 import { M3Checkbox, M3SegmentedControl, M3Select, M3Switch, M3TextField } from "../m3";
 import { Button, CopyButton, Icon, StatusLabel, Surface, SummaryRow } from "../ui";
 import { formatDate, formatPreciseDateTime, formatReleaseChannel } from "../formatters";
@@ -45,6 +46,7 @@ export function SettingsPage({ presentation = "desktop" }: { presentation?: "des
     if (route.kind === "settings" && route.section !== section) navigate({ kind: "settings", section });
   }, [route, section, navigate]);
   const pages: Record<SettingsSection, React.ReactNode> = {
+    alerts: <LazyAlertSettings />,
     general: <GeneralSettings />,
     appearance: <AppearanceSettings />,
     connections: capabilities.canConfigureConnection ? <ConnectionSettings /> : <WebConnectionSettings />,
@@ -55,6 +57,7 @@ export function SettingsPage({ presentation = "desktop" }: { presentation?: "des
   const heading = visibleSettings.find((item) => item.id === section);
   // One line each: long enough to orient, short enough to read in one pass.
   const descriptions: Partial<Record<SettingsSection, string>> = {
+    alerts: "管理告警来源、通知策略与设备阈值。",
     general: "启动方式、刷新频率与资源阈值。",
     appearance: "主题、控件大小与动画。",
     connections: "中枢连接、本机 Agent 与设备名称。",

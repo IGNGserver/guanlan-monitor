@@ -30,7 +30,15 @@ export interface ConsoleCapabilities {
   liveDataTransport: "push" | "poll";
 }
 
+/** Only exposed by Web. Secrets never enter snapshots or the Electron bridge. */
+export interface AlertAdminPort {
+  read<T>(path: string): Promise<T>;
+  write<T>(path: string, method: "POST" | "PUT" | "DELETE", body: object, reauth?: string): Promise<T>;
+}
+
 export interface ConsoleAdapter extends ConsoleReadPort, ConsoleSessionPort, ConsoleFleetPort {
+  readonly alerts?: import("@dsc/shared").ConsoleAlertsPort;
+  readonly alertAdmin?: AlertAdminPort;
   readonly live?: ConsoleLivePort;
   readonly capabilities: ConsoleCapabilities;
   updateLocalConfig?(patch: DesktopConfigPatch): Promise<ConsoleSnapshot>;

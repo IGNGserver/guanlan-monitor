@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
             onShowDeviceList = appViewModel::showDeviceList,
             onShowSettings = appViewModel::showSettings,
             onShowAttention = appViewModel::showAttention,
+            onAlert = appViewModel::handleAlert,
             onSelectOverviewWindow = appViewModel::selectOverviewWindow,
             onSelectWindow = appViewModel::selectWindow,
             onSelectTrafficMode = appViewModel::selectTrafficMode,

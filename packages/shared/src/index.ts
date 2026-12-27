@@ -1,3 +1,4 @@
+export type * from "./alerts.js";
 export type MetricWindow =
   | "1m"
   | "5m"
@@ -1079,6 +1080,7 @@ export interface DesktopRuntimeProfile {
 }
 
 export interface DesktopRendererBridge {
+  readonly alerts?: import("./alerts.js").ConsoleAlertsPort;
   readonly live?: import("./live.js").ConsoleLivePort;
   getSnapshot(request?: DesktopSnapshotRequest): Promise<DesktopSnapshot>;
   refresh(request?: DesktopSnapshotRequest): Promise<DesktopSnapshot>;

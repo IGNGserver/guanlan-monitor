@@ -94,6 +94,8 @@ export interface WorkspaceContextValue {
   logout: () => Promise<void>;
   disconnectAgent: () => Promise<boolean>;
   openExternal: (url: string) => Promise<void>;
+  alerts?: ConsoleAdapter["alerts"];
+  alertAdmin?: ConsoleAdapter["alertAdmin"];
   capabilities: ConsoleAdapter["capabilities"];
   orientation: "portrait" | "landscape";
   isTouch: boolean;

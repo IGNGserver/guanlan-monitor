@@ -1,3 +1,4 @@
+import { AlertSummary } from "../pages/alerts/AlertBoundary";
 import React, { useEffect, useMemo, useState } from "react";
 import { useWorkspace } from "../WorkspaceContext";
 import { useTouchState } from "./TouchState";
@@ -238,6 +239,7 @@ export function TouchOverview() {
         <small>{health.sourceDetail}</small>
       </section>
 
+      <AlertSummary />
       <TouchFleetTrend />
 
       {!!attention.length && (

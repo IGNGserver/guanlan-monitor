@@ -1,6 +1,8 @@
 package com.dsc.android
 
 import android.app.Application
+import com.dsc.android.alerts.AlertCommand
+import com.dsc.android.alerts.AlertRepository
 import com.dsc.android.update.UpdateController
 import com.dsc.android.update.UpdateCoordinator
 import androidx.lifecycle.AndroidViewModel
@@ -71,6 +73,7 @@ class MainViewModel(
   private var trafficLoadJob: Job? = null
   private var overviewLoadJob: Job? = null
   private var attentionLoadJob: Job? = null
+  private var alertJob: Job? = null
   private var liveJob: Job? = null
   private var livePreviousDocker: LiveDockerDto? = null
   private var cacheWriteJob: Job? = null
@@ -204,6 +207,7 @@ class MainViewModel(
     appInForeground = true
     if (_state.value.live?.paused == false) launchLiveLoop()
     if (_state.value.authenticated) {
+      handleAlert(AlertCommand.Refresh)
       startRefreshLoop()
       refresh()
     } else if (!_state.value.needsCredentials && !_state.value.savingConfig && _state.value.serverConfig.accessKey.isNotBlank()) {
@@ -789,6 +793,28 @@ class MainViewModel(
       )
     }
     loadAttentionMetrics()
+    handleAlert(AlertCommand.Refresh)
+  }
+
+  fun handleAlert(command: AlertCommand) {
+    val current = _state.value
+    if (!appInForeground || current.currentScreen != AppScreen.Attention ||
+      !current.authenticated || current.alertCenter.busy) return
+    val write = command == AlertCommand.ToggleAcknowledgment || command == AlertCommand.SilenceHour
+    _state.update { it.copy(alertCenter = current.alertCenter.copy(busy = true)) }
+    alertJob = sessionScope.launch {
+      val result = remoteResult {
+        executeRemote(read = !write) { api -> AlertRepository(api).execute(current.alertCenter, command) }
+      }
+      _state.update { state ->
+        val alerts = result.getOrNull()?.copy(busy = false, error = null)
+          ?: current.alertCenter.copy(
+            visible = true, busy = false,
+            error = if (write) "告警状态可能已变化，请刷新后重试。" else "无法加载中枢告警，请重新加载。"
+          )
+        state.copy(alertCenter = alerts)
+      }
+    }
   }
 
   fun selectTrafficMode(mode: TrafficCalendarMode) {
@@ -1405,6 +1431,8 @@ class MainViewModel(
     overviewLoadJob = null
     attentionLoadJob?.cancel()
     attentionLoadJob = null
+    alertJob?.cancel()
+    alertJob = null
     liveJob?.cancel()
     liveJob = null
     _state.update {
@@ -1414,6 +1442,7 @@ class MainViewModel(
         loadingMetrics = false,
         loadingTraffic = false,
         loadingOverview = false,
+        alertCenter = it.alertCenter.copy(busy = false),
         attentionCoverage = it.attentionCoverage.copy(running = false)
       )
     }

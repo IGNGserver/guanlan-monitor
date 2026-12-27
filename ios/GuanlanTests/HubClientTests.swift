@@ -190,6 +190,55 @@ final class HubClientTests: XCTestCase {
         XCTAssertEqual(resumedCount, 5)
     }
 
+    func testAlertContractAndPermissionFailuresStayInsideTheCurrentSession() async throws {
+        let csrf = UUID().uuidString
+        let capabilities = #"{"enabled":true,"csrfToken":"\#(csrf)"}"#
+        let incident = #"""
+        {"incidentId":"a","service":"service","environment":"test","title":"Unavailable",
+         "severity":"future-level","status":"firing","lastSeenAt":"2026-10-01T00:00:00.123Z",
+         "acknowledged":false,"silenced":false,"occurrenceCount":1,"revision":3,"future":1}
+        """#
+        let script = HubScript(HubResponse.login() + [
+            .reply(404), .reply(200, #"{"items":[\#(incident)],"nextCursor":"next"}"#),
+            .reply(200, incident),
+            .reply(200, #"{"items":[{"id":"e","type":"future-event","receivedAt":"2026-10-01T00:00:00Z"}]}"#),
+            .reply(200, capabilities), .reply(200, "{}"),
+            .reply(200, capabilities), .reply(201, "{}"),
+            .reply(200, capabilities), .reply(403), .inventory
+        ])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = HubClient(cacheDirectory: directory, vault: HubTestVault(), makeTransport: { script })
+        let session = try await client.login(address: "example.org/prefix", accessKey: UUID().uuidString)
+        do {
+            _ = try await client.alertCapabilities(scope: session.id)
+            XCTFail("An older Hub must leave alerts unavailable")
+        } catch HubError.unavailable(status: 404) {}
+        let page = try await client.alerts(scope: session.id, activeOnly: true)
+        XCTAssertEqual(page.nextCursor, "next")
+        XCTAssertEqual(page.items.first?.severity, "future-level")
+        let detail = try await client.alert(scope: session.id, id: "a")
+        let events = try await client.alertEvents(scope: session.id, id: detail.id)
+        XCTAssertEqual(events.items.first?.type, "future-event")
+        try await client.applyAlertAction(.acknowledge, incident: detail, scope: session.id)
+        try await client.applyAlertAction(.silence, incident: detail, scope: session.id)
+        do {
+            try await client.applyAlertAction(.unacknowledge, incident: detail, scope: session.id)
+            XCTFail("Rejected alert writes must not be replayed")
+        } catch HubError.unavailable(status: 403) {}
+        _ = try await client.inventory(scope: session.id)
+        let requests = await script.requests
+        let writes = requests.filter { $0.httpMethod == "POST" && $0.url?.path.contains("/admin/alerts/") == true }
+        XCTAssertEqual(writes.map { $0.url?.path }, [
+            "/prefix/api/admin/alerts/v1/incidents/a/ack",
+            "/prefix/api/admin/alerts/v1/silences",
+            "/prefix/api/admin/alerts/v1/incidents/a/unack"
+        ])
+        XCTAssertTrue(writes.allSatisfy { $0.value(forHTTPHeaderField: "X-CSRF-Token") == csrf })
+        let body = try XCTUnwrap(writes.first?.httpBody)
+        XCTAssertEqual(try JSONDecoder().decode([String: Int].self, from: body), ["expectedRevision": 3])
+    }
+
     func testConditionalInventoryRenewalRestoreAndExpiry() async throws {
         let script = HubScript(HubResponse.login() + [
             .inventory,

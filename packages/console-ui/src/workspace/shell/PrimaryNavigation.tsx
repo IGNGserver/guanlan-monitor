@@ -24,6 +24,7 @@ const webSettingsNav: Array<{ id: SettingsSection; label: string; icon: IconName
   { id: "general", label: "通用", icon: "settings" },
   { id: "appearance", label: "外观", icon: "appearance" },
   { id: "connections", label: "连接", icon: "connection" },
+  { id: "alerts", label: "告警与通知", icon: "warning" },
   { id: "data", label: "数据与更新", icon: "data" },
   { id: "shortcuts", label: "快捷键参考", icon: "keyboard" },
   { id: "about", label: "关于观澜", icon: "about" }
@@ -458,6 +459,16 @@ export function PrimaryNavigation({
             aria-label="设备"
           >
             设备
+          </M3NavigationItem>
+          <M3NavigationItem
+            className="workspace-nav-item"
+            icon={<Icon name="warning" />}
+            selected={route.kind === "alerts"}
+            onClick={() => navigate({ kind: "alerts" })}
+            title="告警"
+            aria-label="告警"
+          >
+            告警
           </M3NavigationItem>
           {sidebarCollapsed && !sidebarPeek && hasNamedGroups && onRequestPeek && (
             <M3IconButton

@@ -514,3 +514,61 @@ test("a changed persisted scope clears an early restored view before the new Hub
     assert.equal(internal.snapshot.session.authenticated, true);
   } finally { hub.restore(); }
 });
+
+test("alert writes fetch CSRF for this session and never enter device snapshots", async () => {
+  const hub = installHub();
+  try {
+    const adapter = adapterAt({ now: 1_000_000 });
+    await assert.rejects(adapter.alerts.getCapabilities(), /live_session_required/);
+    await adapter.refresh({ include: {} });
+    const fromHub = globalThis.fetch;
+    const expected = crypto.randomUUID();
+    let writes = 0;
+    globalThis.fetch = (async (input, init) => {
+      const path = new URL(String(input), "http://hub.invalid").pathname;
+      if (!path.startsWith("/api/admin/alerts/")) return fromHub(input, init);
+      assert.equal(init?.cache, "no-store");
+      assert.equal(init?.redirect, "error");
+      if (path.endsWith("/capabilities")) return Response.json({ enabled: true, csrfToken: expected });
+      assert.equal(new Headers(init?.headers).get("X-CSRF-Token") === expected, true);
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.body, JSON.stringify({ expectedRevision: 3 }));
+      writes++;
+      return Response.json({ revision: 4 });
+    }) as typeof fetch;
+    assert.equal((await adapter.alerts.getCapabilities()).enabled, true);
+    await adapter.alerts.act("22222222-2222-4222-8222-222222222222", "ack", 3);
+    assert.equal(writes, 1);
+    assert.equal(JSON.stringify(await adapter.getSnapshot()).includes(expected), false);
+    await adapter.forgetOfflineData();
+    await assert.rejects(adapter.alerts.getSummary(), /live_session_required/);
+  } finally { hub.restore(); }
+});
+
+test("an older hub without alert routes remains usable", async () => {
+  const hub = installHub();
+  try {
+    const adapter = adapterAt({ now: 1_000_000 });
+    await adapter.refresh({ include: {} });
+    globalThis.fetch = async () => Response.json({}, { status: 404 });
+    assert.deepEqual(await adapter.alerts.getCapabilities(), { enabled: false });
+  } finally { hub.restore(); }
+});
+
+test("alert reads outlive device-route cancellation but cannot cross logout", async () => {
+  const hub = installHub();
+  try {
+    const adapter = adapterAt({ now: 1_000_000 });
+    await adapter.refresh({ include: {} });
+    let resolve: (response: Response) => void = () => {};
+    globalThis.fetch = () => new Promise<Response>((done) => { resolve = done; });
+    const active = adapter.alerts.getSummary();
+    adapter.cancelSnapshot();
+    resolve(Response.json({ active: 1 }));
+    assert.equal((await active).active, 1);
+    const stale = assert.rejects(adapter.alerts.getSummary(), /session_changed/);
+    await adapter.forgetOfflineData();
+    resolve(Response.json({ active: 2 }));
+    await stale;
+  } finally { hub.restore(); }
+});

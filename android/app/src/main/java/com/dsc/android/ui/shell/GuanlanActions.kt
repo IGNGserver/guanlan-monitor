@@ -33,6 +33,7 @@ data class GuanlanActions(
   val onShowDeviceList: () -> Unit,
   val onShowSettings: () -> Unit,
   val onShowAttention: () -> Unit,
+  val onAlert: (com.dsc.android.alerts.AlertCommand) -> Unit = {},
   val onSelectOverviewWindow: (MetricWindow) -> Unit,
   val onSelectWindow: (MetricWindow) -> Unit,
   val onSelectTrafficMode: (TrafficCalendarMode) -> Unit,

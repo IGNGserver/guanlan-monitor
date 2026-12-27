@@ -43,10 +43,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @dsc/server...
       - name: Verify real SQL against connection-scoped temporary fixtures
-        run: pnpm --filter @dsc/server test:mysql-queries
+        run: |
+          pnpm --filter @dsc/server test:mysql-queries
+          pnpm --filter @dsc/server test:alerts-mysql
         env:
           MYSQL_TEST_URL: mysql://root@127.0.0.1:3306/guanlan_query_test
       - name: Verify atomic Redis append and narrow read models in isolated fixtures
-        run: pnpm --filter @dsc/server test:redis-contracts
+        run: |
+          pnpm --filter @dsc/server test:redis-contracts
+          pnpm --filter @dsc/server test:alerts-redis
         env:
           REDIS_TEST_URL: redis://127.0.0.1:6379/15

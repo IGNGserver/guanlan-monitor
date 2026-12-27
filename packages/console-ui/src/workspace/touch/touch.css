@@ -28,7 +28,7 @@
 .touch-topbar > div { display: flex; align-items: center; gap: var(--md-sys-space-2); min-width: 0; }
 .touch-topbar strong { font-size: var(--md-sys-typescale-title-l-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .touch-navigation {
-  grid-row: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--md-sys-space-1);
+  grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--md-sys-space-1);
   padding: var(--md-sys-space-2) max(var(--md-sys-space-2), env(safe-area-inset-right, 0px)) max(var(--md-sys-space-2), env(safe-area-inset-bottom, 0px)) max(var(--md-sys-space-2), env(safe-area-inset-left, 0px));
   background: var(--md-sys-color-surface-container); z-index: var(--md-sys-layer-shell);
 }

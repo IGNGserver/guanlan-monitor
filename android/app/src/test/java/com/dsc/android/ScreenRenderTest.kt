@@ -9,6 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.dsc.android.ui.oneui.OneUiTheme
+import com.dsc.android.alerts.AlertCenterState
+import com.dsc.android.alerts.AlertCommand
+import com.dsc.android.alerts.AlertEvent
+import com.dsc.android.alerts.Incident
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -250,6 +254,31 @@ class ScreenRenderTest {
       actions = actions,
       embedded = false
     )
+  }
+
+  @Test
+  fun hubAlertsWithoutDevices() {
+    val incident = Incident(
+      "first", "备份超时", "backup", "test", "future-level", "firing",
+      acknowledged = false, silenced = false, occurrenceCount = 1, lastSeenAt = ago(3), revision = 2
+    )
+    val center = AlertCenterState(
+      visible = true, items = listOf(incident), detail = incident,
+      timeline = listOf(AlertEvent("first-event", "future-event", ago(5)))
+    )
+    var selected: AlertCommand? = null
+    render("12-hub-alerts", interact = {
+      compose.onNodeWithText("中枢告警").assertExists()
+      compose.onNodeWithText("未知级别", substring = true).assertExists()
+      compose.onNodeWithText("其他事件").assertExists()
+      compose.onNodeWithText("确认告警").performClick()
+      check(selected == AlertCommand.ToggleAcknowledgment)
+    }) {
+      AttentionScreen(
+        state = baseState.copy(currentScreen = AppScreen.Attention, devices = emptyList(), alertCenter = center),
+        actions = actions.copy(onAlert = { selected = it }), embedded = false
+      )
+    }
   }
 
   @Test

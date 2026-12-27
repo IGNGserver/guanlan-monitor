@@ -8,6 +8,7 @@
  * chat screenshots still carry the old hashes.
  */
 export type SettingsSection =
+  | "alerts"
   | "general"
   | "appearance"
   | "connections"
@@ -24,6 +25,7 @@ export type DeviceLiveView = "processes" | "containers";
 const deviceLiveViews = new Set<string>(["processes", "containers"]);
 
 export type WorkspaceRoute =
+  | { kind: "alerts"; incidentId?: string; deviceId?: string }
   | { kind: "overview"; group?: string }
   | { kind: "devices"; group?: string }
   | { kind: "device"; deviceId: string; view?: DeviceLiveView }
@@ -32,6 +34,7 @@ export type WorkspaceRoute =
 export const defaultRoute: WorkspaceRoute = { kind: "overview" };
 
 const settingsSections = new Set<SettingsSection>([
+  "alerts",
   "general",
   "appearance",
   "connections",
@@ -66,6 +69,11 @@ export function parseWorkspaceHash(hash: string): WorkspaceRoute {
   if (value === "overview" || value === "") return defaultRoute;
   const [kind, rawId, rawView] = value.split("/");
   const id = rawId ? decodeSegment(rawId) : null;
+  if (kind === "alerts") {
+    const deviceId = rawView && id === "device" ? decodeSegment(rawView) : null;
+    if (deviceId) return { kind: "alerts", deviceId };
+    return id && /^[a-f0-9-]{36}$/i.test(id) ? { kind: "alerts", incidentId: id } : { kind: "alerts" };
+  }
   if (kind === "devices") {
     const rawGroup = rawId === "group" ? (rawView ? decodeSegment(rawView) : null) : id;
     const group = normalizeRouteGroup(rawGroup);
@@ -99,6 +107,9 @@ export function routeFromLocation(): WorkspaceRoute {
 
 export function serializeWorkspaceRoute(route: WorkspaceRoute): string {
   switch (route.kind) {
+    case "alerts":
+      if (route.incidentId) return `#alerts/${encodeURIComponent(route.incidentId)}`;
+      return route.deviceId ? `#alerts/device/${encodeURIComponent(route.deviceId)}` : "#alerts";
     case "devices": {
       const group = normalizeRouteGroup(route.group);
       return group ? `#devices/group/${encodeURIComponent(group)}` : "#devices";

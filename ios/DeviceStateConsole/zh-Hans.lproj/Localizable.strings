@@ -260,3 +260,30 @@
 "Record %@" = "记录 %@";
 "No record time" = "暂无记录时间";
 "No processes" = "没有进程";
+
+/* Hub alerts */
+"Hub alerts" = "中枢告警";
+"Retry Hub alerts" = "重新加载中枢告警";
+"Firing" = "进行中";
+"No matching alerts" = "没有符合条件的告警";
+"Load more" = "加载更多";
+"Information" = "信息";
+"Error" = "错误";
+"Emergency" = "紧急";
+"Resolved" = "已恢复";
+"Expired" = "已过期";
+"Acknowledged" = "已确认";
+"Silenced" = "已静默";
+"Occurrences" = "触发次数";
+"The alert may have changed. Refresh before trying again." = "告警状态可能已变化，请刷新后重试。";
+"Undo acknowledgment" = "取消确认";
+"Acknowledge" = "确认告警";
+"Silence for 1 hour" = "静默 1 小时";
+"Timeline" = "时间线";
+"Alert details" = "告警详情";
+"Repeated" = "重复触发";
+"Acknowledgment removed" = "已取消确认";
+"Heartbeat" = "心跳";
+"Updated" = "已更新";
+"Severity changed" = "严重程度已变化";
+"Other event" = "其他事件";
