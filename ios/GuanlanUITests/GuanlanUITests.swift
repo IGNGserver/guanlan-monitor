@@ -137,7 +137,19 @@ final class GuanlanUITests: XCTestCase {
         key.typeText(fixture.accessKey)
         let connect = app.buttons["login.connect"]
         XCTAssertTrue(connect.isEnabled)
-        connect.tap()
+        // The iPad keyboard can cover the bottom safe-area button during a
+        // focus change. Exercise the field's Go action there and the button
+        // on phones. Only tap again if the form stayed completely idle.
+        if app.windows.firstMatch.frame.width >= 740 {
+            key.typeText("\n")
+        } else {
+            connect.tap()
+        }
+        let loginError = app.descendants(matching: .any).matching(identifier: "login.connection.error").firstMatch
+        if !connect.waitForNonExistence(timeout: 10), connect.exists, connect.isEnabled, !loginError.exists {
+            connect.tap()
+        }
+        XCTAssertTrue(connect.waitForNonExistence(timeout: 60), "The loopback sign-in form did not close")
 
         // Cold simulators can take over 50s between session validation and
         // the first inventory response. Keep the normal navigation deadlines.
