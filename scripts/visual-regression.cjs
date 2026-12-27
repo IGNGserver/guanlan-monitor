@@ -121,6 +121,14 @@ async function run() {
      second page has to install the same routes on it, or `/api/auth/session`
      reaches the real dev server, answers 401, and the console renders the login
      form instead of the workspace. */
+  const firedAt = "2026-08-21T00:00:00.000Z";
+  const incident = {
+    incidentId: "5fca7941-1bcb-4dca-b0c3-2a8f1f30f716", revision: 1, sourceId: "visual",
+    title: "备份任务超时", service: "backup", environment: "test", deviceId: null,
+    severity: "critical", status: "firing", acknowledged: false, silenced: false,
+    firstFiredAt: firedAt, lastSeenAt: firedAt, lastChangedAt: firedAt, occurrenceCount: 1,
+    labels: {}, annotations: {}, links: [], notificationIntent: { notify: false, notifyOn: [], routeTags: [] }
+  };
   const installFixtureRoutes = async (target) => {
     await target.route("**/socket.io/**", (route) => route.abort());
     await target.route("**/api/**", async (route) => {
@@ -129,6 +137,16 @@ async function run() {
       if (fixtureMode === "unauthorized") return fulfillJson(route, { error: "unauthorized" }, 401);
       if (fixtureMode === "login" && pathname === "/api/auth/session") return fulfillJson(route, { error: "unauthorized" }, 401);
       if (pathname === "/api/auth/session") return fulfillJson(route, { ok: true, issuedAt: "2026-08-21T00:00:00.000Z" });
+      const alerts = "/api/admin/alerts/v1";
+      if (pathname === `${alerts}/capabilities`) return fulfillJson(route, { enabled: fixtureMode === "empty" });
+      if (pathname === `${alerts}/summary`) return fulfillJson(route, { active: 1, critical: 1, unacknowledged: 1, silenced: 0 });
+      if (pathname === `${alerts}/incidents`) return fulfillJson(route, { items: requestUrl.searchParams.get("status") === "firing" ? [incident] : [] });
+      const detail = `${alerts}/incidents/${incident.incidentId}`;
+      if (pathname === detail) return fulfillJson(route, incident);
+      if (pathname === `${detail}/notifications`) return fulfillJson(route, { items: [] });
+      if (pathname === `${detail}/events`) return fulfillJson(route, { items: [
+        { id: "event-1", type: "fired", revision: 1, receivedAt: firedAt, notification: { status: "suppressed" } }
+      ] });
       if (pathname === "/api/instances") return fulfillJson(route, fixtureMode === "empty" ? [] : fixtureDevices);
       if (pathname === "/api/overview/metrics") return fulfillJson(route, fixtureMode === "empty" ? { ...overviewMetrics, instances: [] } : overviewMetrics);
       if (/^\/api\/devices\/[^/]+\/metrics$/.test(pathname)) {
@@ -203,7 +221,7 @@ async function run() {
   assert.equal(desktopMetrics.themeHeight, desktopMetrics.viewportHeight, "the themed wrapper must be viewport-height, not content-height");
   assert.equal(desktopMetrics.contentFitsViewport, true, "the content scroller must fit the viewport, not grow with the page");
   assert.equal(await page.locator(".workspace-device-item").count(), 0, "primary navigation must not contain a device list");
-  assert.deepEqual((await page.locator(".workspace-sidebar .m3e-nav-item").allTextContents()).map((label) => label.trim()), ["总览", "设备", "设置"], "sidebar contains destinations only");
+  assert.deepEqual((await page.locator(".workspace-sidebar .m3e-nav-item").allTextContents()).map((label) => label.trim()), ["总览", "设备", "告警", "设置"], "sidebar contains destinations only");
   assert.equal(await page.getByRole("button", { name: "中枢状态" }).count(), 0, "the retired hub destination must not come back");
   assert.equal(await page.locator(".workspace-hub-card").count(), 1, "the overview must own the hub connection facts");
   // One brand, not two. AppTopBar and PrimaryNavigation each render 观澜 on the
@@ -265,11 +283,10 @@ async function run() {
 
   await page.goto(`${baseUrl}#settings/appearance`, { waitUntil: "domcontentloaded" });
   await page.locator(".workspace-page--settings").waitFor({ state: "visible", timeout: 15_000 });
-  // The browser console and the desktop client must offer the same section names;
-  // only 本机 Agent is allowed to differ, and that is the desktop's own run.
+  // Alert administration is web-only. Desktop settings include the local agent.
   assert.deepEqual(
     (await page.locator(".workspace-sidebar__nav .workspace-nav-item .m3e-nav-item__label").allTextContents()).map((label) => label.trim()),
-    ["通用", "外观", "连接", "数据与更新", "快捷键参考", "关于观澜"],
+    ["通用", "外观", "连接", "告警与通知", "数据与更新", "快捷键参考", "关于观澜"],
     "web settings must use the shared section vocabulary"
   );
   assert.equal(await page.locator(".workspace-page--settings h2").innerText(), "外观", "the settings heading must name the open section");
@@ -447,7 +464,7 @@ async function run() {
     bodyScrollWidth: document.body.scrollWidth,
     viewportWidth: window.innerWidth
   }));
-  assert.deepEqual((await page.locator(".touch-navigation button").allTextContents()).map((label) => label.trim()), ["总览", "设备", "设置"], "compact destinations must match the rail one-for-one");
+  assert.deepEqual((await page.locator(".touch-navigation button").allTextContents()).map((label) => label.trim()), ["总览", "设备", "告警", "设置"], "compact destinations must match the rail one-for-one");
   assert.ok(mobileMetrics.rootWidth > 0);
   assert.ok(mobileMetrics.bodyScrollWidth <= mobileMetrics.viewportWidth + 1, "mobile shell overflows horizontally");
   await page.screenshot({ path: path.join(outputDir, "web-workspace-mobile.png"), fullPage: true, animations: "disabled" });
@@ -526,6 +543,18 @@ async function run() {
   assert.notEqual((await page.locator(".workspace-topbar .workspace-status-label").innerText()).trim(), "未连接", "an authenticated empty hub is connected");
   await page.screenshot({ path: path.join(outputDir, "web-state-empty.png"), fullPage: true, animations: "disabled" });
   stateEvidence.push({ state: "empty", screenshot: "web-state-empty.png" });
+
+  // A hub with no registered devices can still receive external incidents.
+  await page.locator(".workspace-sidebar .m3e-nav-item").filter({ hasText: "告警" }).click();
+  const entry = page.locator(".alert-entry").filter({ hasText: incident.title });
+  await entry.waitFor({ state: "visible", timeout: 15_000 });
+  assert.match(await entry.innerText(), /未关联设备/);
+  await entry.click();
+  await page.locator(".alert-event").waitFor({ state: "visible", timeout: 15_000 });
+  assert.match(await page.locator(".alert-event").innerText(), /首次触发.*未发送/s);
+  assert.match(await page.locator(".alert-center").innerText(), /只记录/);
+  await page.screenshot({ path: path.join(outputDir, "web-state-alert.png"), fullPage: true, animations: "disabled" });
+  stateEvidence.push({ state: "alert", screenshot: "web-state-alert.png" });
 
   fixtureMode = "live";
   await page.goto(`${baseUrl}?visual-state=live#overview`, { waitUntil: "domcontentloaded" });

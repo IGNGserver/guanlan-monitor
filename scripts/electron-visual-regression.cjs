@@ -127,7 +127,7 @@ async function run() {
     }
     assert.equal(await page.locator(".workspace-device-item").count(), 0, "Electron primary navigation must not contain a device list");
     const desktopNavLabels = (await page.locator(".workspace-sidebar .m3e-nav-item").allTextContents()).map((label) => label.trim());
-    const expectedDesktopNav = desktopNavLabels.includes("连接与本机") ? ["总览", "设备", "连接与本机", "设置"] : ["总览", "设备", "设置"];
+    const expectedDesktopNav = desktopNavLabels.includes("连接与本机") ? ["总览", "设备", "告警", "连接与本机", "设置"] : ["总览", "设备", "告警", "设置"];
     assert.deepEqual(desktopNavLabels, expectedDesktopNav, "Electron primary navigation contains non-destination commands");
     await page.screenshot({ path: path.join(outputDir, "electron-workspace-desktop.png"), fullPage: true, animations: "disabled" });
 
@@ -230,7 +230,7 @@ async function run() {
     assert.equal(mobileMetrics.captionHeight, 32, "the narrow window keeps its 32px caption bar");
     assert.equal(mobileMetrics.captionButtons.length, process.platform === "darwin" ? 0 : 3, "macOS uses native traffic lights; other platforms keep three caption buttons");
     assert.ok(mobileMetrics.captionButtons.every((button) => button.height === 32 && button.width <= 46), `caption buttons keep the OS geometry (${JSON.stringify(mobileMetrics.captionButtons)})`);
-    assert.deepEqual((await page.locator(".touch-navigation button").allTextContents()).map((label) => label.trim()), ["总览", "设备", "设置"], "compact destinations must match the desktop rail");
+    assert.deepEqual((await page.locator(".touch-navigation button").allTextContents()).map((label) => label.trim()), ["总览", "设备", "告警", "设置"], "compact destinations must match the desktop rail");
     assert.equal(await page.locator(".workspace-root").count(), 0, "the desktop shell must not render in a narrow window");
     assert.ok(mobileMetrics.rootWidth > 0);
     assert.ok(mobileMetrics.bodyScrollWidth <= mobileMetrics.viewportWidth + 1, "Electron narrow shell overflows horizontally");
