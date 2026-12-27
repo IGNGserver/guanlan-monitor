@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { _electron: electron } = require("playwright");
 
@@ -60,13 +61,16 @@ async function run() {
   const consoleMessages = [];
   const failedRequests = [];
   const mainStderr = [];
+  // Each run must own its Chromium profile and single-instance lock, including
+  // on persistent macOS runners where an earlier GUI session may still exist.
+  const profile = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), "guanlan-visual-"));
 
   try {
     const executablePath = resolveElectronExecutable();
     assert.ok(fs.existsSync(executablePath), `Electron executable is missing: ${executablePath}`);
     electronApp = await electron.launch({
       executablePath,
-      args: ["--no-sandbox", "--lang=en-US", desktopRoot],
+      args: ["--no-sandbox", "--lang=en-US", `--user-data-dir=${profile}`, desktopRoot],
       env: {
         ...process.env,
         ELECTRON_ENABLE_LOGGING: "1",
@@ -77,7 +81,7 @@ async function run() {
     });
     electronApp.process().stderr?.on("data", (chunk) => mainStderr.push(chunk.toString("utf8")));
 
-    const page = await electronApp.firstWindow();
+    const page = await electronApp.firstWindow({ timeout: 60_000 });
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (message) => consoleMessages.push({ type: message.type(), text: message.text() }));
     page.on("requestfailed", (request) => failedRequests.push({ url: request.url(), error: request.failure()?.errorText ?? "unknown" }));
@@ -252,6 +256,7 @@ async function run() {
     console.log(JSON.stringify(report, null, 2));
   } finally {
     if (electronApp) await electronApp.close();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

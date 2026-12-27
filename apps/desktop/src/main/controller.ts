@@ -122,6 +122,9 @@ export class DesktopController {
   }
 
   async initialize(): Promise<void> {
+    // The synthetic session must never import saved Hub credentials, migrate
+    // local agent settings or change login items on the test host.
+    if (this.visualFixtureEnabled) return;
     await Promise.all([this.hub.initialize(), this.localConfig.migrateIfNeeded()]);
     const config = await this.localConfig.read().catch(() => null);
     if (!this.hub.configuredUrl && config?.connection.serverUrl) this.hub.setServerUrl(config.connection.serverUrl);
