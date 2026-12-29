@@ -235,11 +235,22 @@ function compactCpuInstance(cpu: InstanceMetricRecord): Record<string, unknown> 
 }
 
 function compactNetworkInstance(network: InstanceMetricRecord): Record<string, unknown> {
-  const result: Record<string, unknown> = { id: network.id, name: network.name };
-  assignDefined(result, "rxBytesPerSec", network.rxBytesPerSec);
-  assignDefined(result, "txBytesPerSec", network.txBytesPerSec);
-  assignDefined(result, "trafficRxBytes", network.trafficRxBytes);
-  assignDefined(result, "trafficTxBytes", network.trafficTxBytes);
+  const result: Record<string, unknown> = { id: network.id };
+  if (network.name && network.name !== network.id) {
+    result.name = network.name;
+  }
+  if (typeof network.rxBytesPerSec === "number" && Number.isFinite(network.rxBytesPerSec) && network.rxBytesPerSec > 0) {
+    result.rxBytesPerSec = network.rxBytesPerSec;
+  }
+  if (typeof network.txBytesPerSec === "number" && Number.isFinite(network.txBytesPerSec) && network.txBytesPerSec > 0) {
+    result.txBytesPerSec = network.txBytesPerSec;
+  }
+  if (typeof network.trafficRxBytes === "number" && Number.isFinite(network.trafficRxBytes) && network.trafficRxBytes > 0) {
+    result.trafficRxBytes = network.trafficRxBytes;
+  }
+  if (typeof network.trafficTxBytes === "number" && Number.isFinite(network.trafficTxBytes) && network.trafficTxBytes > 0) {
+    result.trafficTxBytes = network.trafficTxBytes;
+  }
   return result;
 }
 
@@ -309,12 +320,8 @@ export function compactHistoryPoint(point: TimeSeriesRecord): CompactHistoryPayl
   }
   if (details.storagePools?.length) {
     compactDetails.storagePools = details.storagePools.map((pool) => {
-      const compactPool: Record<string, unknown> = { id: pool.id, name: pool.name };
-      assignDefined(compactPool, "kind", pool.kind);
-      assignDefined(compactPool, "node", pool.node);
-      assignDefined(compactPool, "mountPoint", pool.mountPoint);
-      assignDefined(compactPool, "active", pool.active);
-      assignDefined(compactPool, "shared", pool.shared);
+      const compactPool: Record<string, unknown> = { id: pool.id };
+      if (pool.active === false) compactPool.active = false;
       assignDefined(compactPool, "totalBytes", pool.totalBytes);
       assignDefined(compactPool, "usedBytes", pool.usedBytes);
       assignDefined(compactPool, "availableBytes", pool.availableBytes);
@@ -322,25 +329,23 @@ export function compactHistoryPoint(point: TimeSeriesRecord): CompactHistoryPayl
     });
   }
   if (details.temperatureSensors?.length) {
-    compactDetails.temperatureSensors = details.temperatureSensors.map((sensor) => {
+    const validSensors = details.temperatureSensors.flatMap((sensor) => {
+      const isValid = sensor.status === undefined || sensor.status === "valid";
+      if (!isValid || typeof sensor.currentC !== "number" || !Number.isFinite(sensor.currentC) || sensor.currentC <= 0) {
+        return [];
+      }
       const compactSensor: Record<string, unknown> = {
         id: sensor.id,
-        rawName: sensor.rawName,
-        source: sensor.source,
-        backend: sensor.backend,
-        hardware: sensor.hardware,
-        role: sensor.role,
-        confidence: sensor.confidence,
-        status: sensor.status
+        currentC: sensor.currentC
       };
-      assignDefined(compactSensor, "displayName", sensor.displayName);
-      assignDefined(compactSensor, "currentC", sensor.currentC);
-      assignDefined(compactSensor, "highC", sensor.highC);
-      assignDefined(compactSensor, "criticalC", sensor.criticalC);
-      assignDefined(compactSensor, "emergencyC", sensor.emergencyC);
-      assignDefined(compactSensor, "observedAt", sensor.observedAt);
-      return compactSensor;
+      if (sensor.observedAt !== undefined && sensor.observedAt !== details.hardwareSampledAt) {
+        compactSensor.observedAt = sensor.observedAt;
+      }
+      return [compactSensor];
     });
+    if (validSensors.length) {
+      compactDetails.temperatureSensors = validSensors;
+    }
   }
 
   const rawAggregated = details.aggregatedInstances;

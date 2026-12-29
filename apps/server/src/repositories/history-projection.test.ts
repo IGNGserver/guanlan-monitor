@@ -137,6 +137,118 @@ test("compactHistoryPoint strips bulky static/SMART fields while preserving char
   assert.deepEqual(noBudgetSeries.gpus[0]?.memoryUsagePercent, []);
 });
 
+test("compactHistoryPoint slims temperatureSensors, storagePools, and idle networks with latest hydration", () => {
+  const hardwareSampledAt = "2026-12-29T12:00:00.000Z";
+  const distinctObservedAt = "2026-12-29T11:59:30.000Z";
+  const payload = createHubContractPayload({ deviceId: "slim-v2" });
+  payload.hardwareSampledAt = hardwareSampledAt;
+  payload.temperatureSensors = [
+    {
+      id: "temp-cpu",
+      source: "linux-hwmon",
+      backend: "hwmon",
+      hardware: "AMD Ryzen",
+      rawName: "Tctl",
+      displayName: "CPU Tctl",
+      role: "cpu_package",
+      confidence: "direct",
+      status: "valid",
+      currentC: 61.5,
+      highC: 85,
+      criticalC: 95,
+      observedAt: hardwareSampledAt
+    },
+    {
+      id: "temp-nvme",
+      source: "linux-hwmon",
+      backend: "nvme",
+      hardware: "Samsung 990",
+      rawName: "Composite",
+      role: "unknown",
+      confidence: "direct",
+      status: "valid",
+      currentC: 42,
+      observedAt: distinctObservedAt
+    },
+    {
+      id: "temp-dead",
+      source: "linux-hwmon",
+      rawName: "Dead",
+      role: "unknown",
+      confidence: "derived",
+      status: "unavailable",
+      currentC: null
+    }
+  ];
+  payload.storagePools = [
+    {
+      id: "pool-zfs",
+      name: "tank",
+      kind: "zfs",
+      node: "pve3",
+      mountPoint: "/tank",
+      active: true,
+      shared: false,
+      totalBytes: 4000,
+      usedBytes: 1000,
+      availableBytes: 3000
+    }
+  ];
+  payload.networkInterfaces = [
+    {
+      id: "veth-idle",
+      name: "veth-idle",
+      rxBytesPerSec: 0,
+      txBytesPerSec: 0,
+      totalRxBytes: 0,
+      totalTxBytes: 0
+    },
+    {
+      id: "eth0",
+      name: "Primary NIC",
+      rxBytesPerSec: 1200,
+      txBytesPerSec: 800,
+      totalRxBytes: 50000,
+      totalTxBytes: 25000
+    }
+  ];
+
+  const raw = payloadToTimeSeries(payload);
+  const aggregated = averageRecord([raw], raw.timestamp);
+  const compacted = compactHistoryPoint(aggregated);
+  const details = compacted.recordedDetails as Record<string, unknown>;
+  const sensors = details.temperatureSensors as Array<Record<string, unknown>>;
+  assert.deepEqual(sensors, [
+    { id: "temp-cpu", currentC: 61.5 },
+    { id: "temp-nvme", currentC: 42, observedAt: distinctObservedAt }
+  ]);
+  const pools = details.storagePools as Array<Record<string, unknown>>;
+  assert.deepEqual(pools, [{ id: "pool-zfs", totalBytes: 4000, usedBytes: 1000, availableBytes: 3000 }]);
+  const nets = (details.aggregatedInstances as { networks: Array<Record<string, unknown>> }).networks;
+  assert.deepEqual(nets, [
+    { id: "veth-idle" },
+    { id: "eth0", name: "Primary NIC", rxBytesPerSec: 1200, txBytesPerSec: 800, trafficRxBytes: 50000, trafficTxBytes: 25000 }
+  ]);
+
+  const roundTripped = mapHistoryRow({
+    ...aggregated,
+    diskInstancesJson: JSON.stringify(compacted.disks),
+    gpuInstancesJson: JSON.stringify(compacted.gpus),
+    recordedDetailsJson: JSON.stringify(compacted.recordedDetails)
+  });
+  const legacySeries = timeSeriesToMetricSeries([aggregated]);
+  const hydratedSeries = timeSeriesToMetricSeries([roundTripped], undefined, payload);
+  assert.deepEqual(hydratedSeries.temperatureSensors, legacySeries.temperatureSensors.filter((s) => s.id !== "temp-dead"));
+  assert.deepEqual(hydratedSeries.storagePools, legacySeries.storagePools);
+  assert.deepEqual(hydratedSeries.networks, legacySeries.networks);
+
+  // Without `latest`, compacted rows still produce safe id-based series.
+  const bareSeries = timeSeriesToMetricSeries([roundTripped]);
+  assert.equal(bareSeries.temperatureSensors[0]?.name, "temp-cpu");
+  assert.equal(bareSeries.storagePools[0]?.name, "pool-zfs");
+  assert.equal(bareSeries.networks[0]?.name, "veth-idle");
+});
+
 test("partition helpers emit off-by-one-free daily RANGE COLUMNS definitions", () => {
   const now = new Date("2026-12-29T10:00:00.000Z");
   const start = new Date("2026-12-26T05:00:00.000Z");

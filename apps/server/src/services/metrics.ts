@@ -713,8 +713,10 @@ function averageObservedTemperature(
   return values.size ? [...values.values()].reduce((sum, value) => sum + value, 0) / values.size : 0;
 }
 
-function mergeTemperatureSensorDetails(samples: ReturnType<typeof payloadToTimeSeries>[]): TemperatureSensorReading[] {
-  const sensors = new Map<string, TemperatureSensorReading>();
+function mergeTemperatureSensorDetails(
+  samples: ReturnType<typeof payloadToTimeSeries>[]
+): Array<Partial<TemperatureSensorReading> & { id: string }> {
+  const sensors = new Map<string, Partial<TemperatureSensorReading> & { id: string }>();
   const values = new Map<string, { readings: Map<string, number> }>();
   for (const sample of samples) {
     for (const sensor of sample.recordedDetails?.temperatureSensors ?? []) {
