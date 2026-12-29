@@ -76,7 +76,7 @@ test("the full conversion chain preserves units, instance identity, sourceKey jo
   assert.equal(record.disks![0].readBytesPerSec, 2_048);
   assert.equal(record.diskReadBytesPerSec, 7_168);
   assert.equal(record.disks![0].physicalDevice, "/dev/synthetic-0");
-  assert.equal(record.recordedDetails!.memory.usedBytes, 16 * 1024 ** 3);
+  assert.equal(record.recordedDetails!.memory!.usedBytes, 16 * 1024 ** 3);
   assert.deepEqual(values(series.memoryUsagePercent), [50]);
   assert.deepEqual(values(series.diskUsagePercent), [25]);
   assert.deepEqual(values(series.gpuMemoryUsagePercent), [25]);

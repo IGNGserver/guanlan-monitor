@@ -37,7 +37,8 @@ export class MetricsService {
   private readonly dirtyAccumulators = new WeakSet<MetricAccumulator>();
   private readonly deviceQueues = new KeyedSerialQueue();
   private readonly ingestQueues = new KeyedSerialQueue();
-  private readonly flushTask = nonOverlappingTask(() => this.performAggregateFlush());
+  private readonly minuteFlushTask = nonOverlappingTask(() => this.performMinuteFlush());
+  private readonly hourlyFlushTask = nonOverlappingTask(() => this.performHourlyFlush());
   private readonly offlineTask = nonOverlappingTask(() => this.performOfflineScan());
   constructor(
     private readonly repositories: Repositories,
@@ -402,21 +403,31 @@ export class MetricsService {
     await this.deviceMetricConfigs.set(deviceId, config);
   }
 
-  flushAggregates(): Promise<void> {
-    return this.flushTask();
+  flushAggregates(options: { includeHourly?: boolean } = {}): Promise<void> {
+    const includeHourly = options.includeHourly ?? true;
+    if (!includeHourly) return this.minuteFlushTask();
+    return Promise.allSettled([this.minuteFlushTask(), this.hourlyFlushTask()]).then((results) => {
+      const failures = results.flatMap((result) => result.status === "rejected"
+        ? (result.reason instanceof AggregateError ? result.reason.errors : [result.reason])
+        : []);
+      if (failures.length) throw new AggregateError(failures, "one or more metric aggregate flushes failed");
+    });
   }
 
   async flushAfterDrain(): Promise<void> {
     // An existing periodic flush may have captured its device set before the
     // last admitted request. Wait, then take a fresh snapshot after HTTP drain.
-    await this.flushTask.drain().catch(() => undefined);
+    await Promise.all([
+      this.minuteFlushTask.drain().catch(() => undefined),
+      this.hourlyFlushTask.drain().catch(() => undefined)
+    ]);
     await this.offlineTask.drain();
-    await this.flushTask();
+    await this.flushAggregates({ includeHourly: true });
   }
 
-  private async performAggregateFlush(): Promise<void> {
+  private async performMinuteFlush(): Promise<void> {
     const failures: unknown[] = [];
-    const deviceIds = new Set([...this.minuteAccumulators.keys(), ...this.hourlyAccumulators.keys()]);
+    const deviceIds = new Set(this.minuteAccumulators.keys());
     await forEachBounded(deviceIds, (deviceId) =>
       this.runDeviceAggregateOperation(deviceId, async () => {
         const minAcc = this.minuteAccumulators.get(deviceId);
@@ -427,7 +438,17 @@ export class MetricsService {
             failures.push(error);
           }
         }
+      })
+    );
 
+    if (failures.length) throw new AggregateError(failures, "one or more metric aggregate flushes failed");
+  }
+
+  private async performHourlyFlush(): Promise<void> {
+    const failures: unknown[] = [];
+    const deviceIds = new Set(this.hourlyAccumulators.keys());
+    await forEachBounded(deviceIds, (deviceId) =>
+      this.runDeviceAggregateOperation(deviceId, async () => {
         const hrAcc = this.hourlyAccumulators.get(deviceId);
         if (hrAcc?.samples.length && this.dirtyAccumulators.has(hrAcc)) {
           try {
@@ -815,6 +836,11 @@ function averageInstanceMetrics(
       }
       if (item.temperatureSource === "cpuPackageShared" || (!current.meta.temperatureSource && item.temperatureSource)) {
         current.meta.temperatureSource = item.temperatureSource;
+      }
+      if (typeof item.memoryTotalBytes === "number" && Number.isFinite(item.memoryTotalBytes) && item.memoryTotalBytes > 0) {
+        current.meta.memoryTotalBytes = item.memoryTotalBytes;
+      } else if (current.meta.memoryTotalBytes === undefined && item.memoryTotalBytes !== undefined) {
+        current.meta.memoryTotalBytes = item.memoryTotalBytes;
       }
       if (typeof item.usagePercent === "number" && Number.isFinite(item.usagePercent)) {
         current.sums.usagePercent += item.usagePercent;

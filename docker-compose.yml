@@ -18,7 +18,11 @@ services:
   mysql:
     image: ${DSC_MYSQL_IMAGE_REF:-mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb}
     restart: unless-stopped
-    command: ["mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    # Binary logging is disabled by default for single-host monitoring to avoid
+    # 30 days of FULL row-image binlog bloat. If you need replication or PITR,
+    # replace --skip-log-bin with:
+    #   --binlog-expire-logs-seconds=86400 --binlog-row-image=minimal
+    command: ["mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--skip-log-bin"]
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-}
@@ -51,6 +55,12 @@ services:
       TRUST_PROXY: "true"
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL to an authenticated Redis URL}
       MYSQL_URL: "${MYSQL_URL:-mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}}"
+      # History auto-pruning is enabled by default. Set DSC_HISTORY_PRUNE_ENABLED=false to keep all rows.
+      DSC_HISTORY_PRUNE_ENABLED: "${DSC_HISTORY_PRUNE_ENABLED:-true}"
+      DSC_MINUTE_RETENTION_DAYS: "${DSC_MINUTE_RETENTION_DAYS:-3}"
+      DSC_HOURLY_RETENTION_DAYS: "${DSC_HOURLY_RETENTION_DAYS:-370}"
+      DSC_MINUTE_PARTITIONING_ENABLED: "${DSC_MINUTE_PARTITIONING_ENABLED:-true}"
+      DSC_HOURLY_FLUSH_INTERVAL_MS: "${DSC_HOURLY_FLUSH_INTERVAL_MS:-300000}"
     volumes:
       - ./data:/app/data
     depends_on:

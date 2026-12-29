@@ -102,6 +102,41 @@ test("local history retention removes expired points", async () => {
   });
 });
 
+test("local history respects pruneEnabled=false and custom retention days", async () => {
+  await withTempStore(async (filePath) => {
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    await writeFile(filePath, JSON.stringify({
+      history: { "device-1": [{ timestamp: now - 10 * dayMs }, { timestamp: now }] },
+      minuteHistory: { "device-1": [{ timestamp: now - 5 * dayMs }, { timestamp: now }] }
+    }), "utf8");
+    const store = createLocalStore(filePath);
+    await new LocalHistoryRepository(store, {
+      pruneEnabled: false,
+      minuteRetentionDays: 2,
+      hourlyRetentionDays: 5
+    }).runRetentionCleanup(undefined, new Date(now));
+    let persisted = JSON.parse(await readFile(filePath, "utf8")) as {
+      history: Record<string, Array<{ timestamp: number }>>;
+      minuteHistory: Record<string, Array<{ timestamp: number }>>;
+    };
+    assert.equal(persisted.history["device-1"].length, 2);
+    assert.equal(persisted.minuteHistory["device-1"].length, 2);
+
+    await new LocalHistoryRepository(store, {
+      pruneEnabled: true,
+      minuteRetentionDays: 2,
+      hourlyRetentionDays: 5
+    }).runRetentionCleanup(undefined, new Date(now));
+    persisted = JSON.parse(await readFile(filePath, "utf8")) as {
+      history: Record<string, Array<{ timestamp: number }>>;
+      minuteHistory: Record<string, Array<{ timestamp: number }>>;
+    };
+    assert.deepEqual(persisted.history["device-1"].map((point) => point.timestamp), [now]);
+    assert.deepEqual(persisted.minuteHistory["device-1"].map((point) => point.timestamp), [now]);
+  });
+});
+
 test("local traffic projection has exclusive bounds, one-year horizon and no hardware detail", async () => {
   await withTempStore(async (filePath) => {
     const now = Date.now();

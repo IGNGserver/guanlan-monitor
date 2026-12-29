@@ -61,17 +61,17 @@ export interface TimeSeriesRecord {
       networks: InstanceMetricRecord[];
       fans: InstanceMetricRecord[];
     };
-    system: AgentMetricsPayload["system"];
-    memory: AgentMetricsPayload["memory"];
-    cpuPackages: AgentMetricsPayload["cpuPackages"];
-    disks: AgentMetricsPayload["disks"];
-    storagePools: AgentMetricsPayload["storagePools"];
-    networkInterfaces: AgentMetricsPayload["networkInterfaces"];
-    gpus: AgentMetricsPayload["gpus"];
-    fans: AgentMetricsPayload["fans"];
-    temperatureSensors: AgentMetricsPayload["temperatureSensors"];
-    diskRate: AgentMetricsPayload["diskRate"];
-    networkRate: AgentMetricsPayload["networkRate"];
+    system?: Partial<AgentMetricsPayload["system"]>;
+    memory?: Partial<AgentMetricsPayload["memory"]>;
+    cpuPackages?: AgentMetricsPayload["cpuPackages"];
+    disks?: AgentMetricsPayload["disks"];
+    storagePools?: AgentMetricsPayload["storagePools"];
+    networkInterfaces?: AgentMetricsPayload["networkInterfaces"];
+    gpus?: AgentMetricsPayload["gpus"];
+    fans?: AgentMetricsPayload["fans"];
+    temperatureSensors?: AgentMetricsPayload["temperatureSensors"];
+    diskRate?: AgentMetricsPayload["diskRate"];
+    networkRate?: AgentMetricsPayload["networkRate"];
     power?: AgentMetricsPayload["power"];
     battery?: AgentMetricsPayload["battery"];
     thermal?: AgentMetricsPayload["thermal"];
@@ -111,6 +111,7 @@ export interface InstanceMetricRecord {
   frequencyMHz?: number;
   memoryUsagePercent?: number;
   memoryUsedBytes?: number;
+  memoryTotalBytes?: number;
   integrated?: boolean;
   memoryKind?: GpuMemoryKind | null;
   temperatureC?: number | null;
@@ -240,7 +241,7 @@ export interface HistoryRepository {
     selectedStart?: string
   ): Promise<TrafficCalendarResponse>;
   listKnownDevices(): Promise<Array<{ deviceId: string; lastSeenAt: string }>>;
-  runRetentionCleanup?(): Promise<void>;
+  runRetentionCleanup?(batchSize?: number, now?: Date): Promise<void>;
   /** Drain buffered durable writes before shutting the pool down. */
   flushWrites?(): Promise<void>;
 }

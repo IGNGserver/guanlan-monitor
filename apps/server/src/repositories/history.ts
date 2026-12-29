@@ -7,8 +7,12 @@ import { ensureCaseSensitiveDeviceId } from "../storage/device-id-collation.js";
 import {
   HISTORY_COLUMNS,
   HISTORY_INDEXES,
+  LEGACY_DUPLICATE_HISTORY_INDEXES,
+  buildMinutePartitionClause,
+  buildMinutePartitionDefinitions,
   createHistoryTableSql,
-  formatRecordedAt
+  formatRecordedAt,
+  parsePartitionDate
 } from "./history-schema.js";
 
 const WINDOW_RANGES: Record<Extract<MetricWindow, "1d" | "7d" | "1w" | "30d" | "1mo" | "90d" | "1y">, number> = {
@@ -20,20 +24,52 @@ const WINDOW_RANGES: Record<Extract<MetricWindow, "1d" | "7d" | "1w" | "30d" | "
   "90d": 24 * 90,
   "1y": 24 * 366
 };
-const MINUTE_RETENTION_DAYS = 90;
-const HOURLY_RETENTION_DAYS = 370;
+const DEFAULT_MINUTE_RETENTION_DAYS = 3;
+const DEFAULT_HOURLY_RETENTION_DAYS = 370;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FUTURE_PARTITION_DAYS = 7;
 
 export interface MysqlHistoryOptions {
   queryTimeoutMs?: number;
   batch?: HistoryWriteBatcherOptions;
+  pruneEnabled?: boolean;
+  minuteRetentionDays?: number;
+  hourlyRetentionDays?: number;
+  minutePartitioningEnabled?: boolean;
+}
+
+interface PartitionInfo {
+  partitioned: boolean;
+  datedPartitions: Array<{ name: string; dateMs: number }>;
+  hasFuturePartition: boolean;
+}
+
+function startOfUtcDay(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function parseUtcDateValue(value: unknown): Date | null {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const normalized = value.includes("T") ? value : `${value.trim().replace(" ", "T")}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? new Date(parsed) : null;
 }
 
 export class MysqlHistoryRepository implements HistoryRepository {
   private readonly writer: MysqlHistoryWriteBatcher;
   private readonly queryTimeoutMs: number;
+  private readonly pruneEnabled: boolean;
+  private readonly minuteRetentionDays: number;
+  private readonly hourlyRetentionDays: number;
+  private readonly minutePartitioningEnabled: boolean;
 
   constructor(private readonly pool: mysql.Pool, options: MysqlHistoryOptions = {}) {
     this.queryTimeoutMs = options.queryTimeoutMs ?? 15_000;
+    this.pruneEnabled = options.pruneEnabled ?? true;
+    this.minuteRetentionDays = options.minuteRetentionDays ?? DEFAULT_MINUTE_RETENTION_DAYS;
+    this.hourlyRetentionDays = options.hourlyRetentionDays ?? DEFAULT_HOURLY_RETENTION_DAYS;
+    this.minutePartitioningEnabled = options.minutePartitioningEnabled ?? true;
     this.writer = new MysqlHistoryWriteBatcher(pool, {
       queryTimeoutMs: this.queryTimeoutMs,
       ...options.batch
@@ -56,9 +92,20 @@ export class MysqlHistoryRepository implements HistoryRepository {
 
   /** Create missing tables/columns/indexes in a bounded number of round trips. */
   async init() {
-    await this.pool.query(createHistoryTableSql("device_minute_metrics", "uniq_device_minute"));
+    await this.pool.query(
+      createHistoryTableSql("device_minute_metrics", "uniq_device_minute", {
+        partitioned: this.minutePartitioningEnabled,
+        retentionDays: this.minuteRetentionDays
+      })
+    );
     await this.pool.query(createHistoryTableSql("device_hourly_metrics", "uniq_device_hour"));
     await this.ensureSchema();
+    await this.ensureMinutePartitions().catch((error) => {
+      console.warn(
+        "Could not ensure minute history partitions:",
+        error instanceof Error ? error.message : error
+      );
+    });
   }
 
   /** Flush buffered multi-row writes before the pool is closed. */
@@ -111,36 +158,174 @@ export class MysqlHistoryRepository implements HistoryRepository {
     for (const table of ["device_minute_metrics", "device_hourly_metrics"] as const) {
       const existing = indexesByTable.get(table) ?? new Set<string>();
       const missing = HISTORY_INDEXES[table].filter((index) => !existing.has(index.name));
-      if (!missing.length) continue;
-      const clauses = missing.map((index) => `ADD INDEX ${index.name} ${index.definition}`).join(", ");
-      await this.pool.query(`ALTER TABLE ${table} ${clauses}`).catch((error) => {
-        console.warn(`Could not add history index on ${table}; queries may be slower:`, error instanceof Error ? error.message : error);
-      });
+      if (missing.length) {
+        const clauses = missing.map((index) => `ADD INDEX ${index.name} ${index.definition}`).join(", ");
+        await this.pool.query(`ALTER TABLE ${table} ${clauses}`).catch((error) => {
+          console.warn(`Could not add history index on ${table}; queries may be slower:`, error instanceof Error ? error.message : error);
+        });
+      }
+      const duplicates = LEGACY_DUPLICATE_HISTORY_INDEXES[table].filter((indexName) => existing.has(indexName));
+      for (const indexName of duplicates) {
+        await this.pool.query(`ALTER TABLE ${table} DROP INDEX ${indexName}`).catch((error) => {
+          console.warn(`Could not drop legacy duplicate index ${indexName} on ${table}:`, error instanceof Error ? error.message : error);
+        });
+      }
     }
   }
 
-  async runRetentionCleanup(batchSize = 5000) {
-    // Bounded batch deletion using index on recorded_at to avoid long table locks
+  private async inspectMinutePartitions(): Promise<PartitionInfo> {
+    const [rows] = await this.pool.query<RowDataPacket[]>({
+      sql: `
+        SELECT PARTITION_NAME AS partitionName
+        FROM INFORMATION_SCHEMA.PARTITIONS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'device_minute_metrics'
+      `,
+      timeout: this.queryTimeoutMs
+    });
+    const names = rows
+      .map((row) => row.partitionName)
+      .filter((name): name is string => typeof name === "string" && name.length > 0);
+    if (!names.length) {
+      return { partitioned: false, datedPartitions: [], hasFuturePartition: false };
+    }
+    const datedPartitions: Array<{ name: string; dateMs: number }> = [];
+    let hasFuturePartition = false;
+    for (const name of names) {
+      if (name === "p_future") {
+        hasFuturePartition = true;
+        continue;
+      }
+      const dateMs = parsePartitionDate(name);
+      if (dateMs !== null) datedPartitions.push({ name, dateMs });
+    }
+    datedPartitions.sort((left, right) => left.dateMs - right.dateMs);
+    return { partitioned: true, datedPartitions, hasFuturePartition };
+  }
+
+  /**
+   * Ensure daily range partitions exist up to `now + FUTURE_PARTITION_DAYS`
+   * when `device_minute_metrics` is already partitioned. Safe to call even when
+   * automatic pruning is disabled so inserts never stall on missing partitions.
+   */
+  async ensureMinutePartitions(now = new Date()): Promise<boolean> {
+    const info = await this.inspectMinutePartitions();
+    if (!info.partitioned) return false;
+    if (!info.hasFuturePartition) {
+      console.warn("device_minute_metrics is partitioned without a p_future catch-all partition; skipping future partition creation");
+      return true;
+    }
+    const today = startOfUtcDay(now);
+    const latestExisting = info.datedPartitions.at(-1)?.dateMs ?? null;
+    const startMs = latestExisting !== null ? latestExisting + DAY_MS : today.getTime();
+    const targetEndMs = today.getTime() + FUTURE_PARTITION_DAYS * DAY_MS;
+    if (startMs > targetEndMs) return true;
+    const defs = buildMinutePartitionDefinitions(now, new Date(startMs), FUTURE_PARTITION_DAYS)
+      .filter((def) => {
+        const ms = parsePartitionDate(def.name);
+        return ms !== null && ms >= startMs;
+      });
+    if (!defs.length) return true;
+    const partitionList = [
+      ...defs.map((def) => `PARTITION ${def.name} VALUES LESS THAN ('${def.lessThan}')`),
+      "PARTITION p_future VALUES LESS THAN (MAXVALUE)"
+    ].join(", ");
+    await this.pool.query({
+      sql: `ALTER TABLE device_minute_metrics REORGANIZE PARTITION p_future INTO (${partitionList})`,
+      timeout: Math.max(this.queryTimeoutMs, 60_000)
+    });
+    return true;
+  }
+
+  /**
+   * Best-effort one-time migration from an unpartitioned minute table to daily
+   * range partitioning. Run after expired rows have already been purged.
+   */
+  async migrateMinuteTableToPartitioned(now = new Date()): Promise<boolean> {
+    try {
+      const [rows] = await this.pool.query<RowDataPacket[]>({
+        sql: "SELECT MIN(recorded_at) AS minRecordedAt FROM device_minute_metrics",
+        timeout: Math.max(this.queryTimeoutMs, 60_000)
+      });
+      const minDate = parseUtcDateValue(rows[0]?.minRecordedAt);
+      const today = startOfUtcDay(now);
+      const startDate = minDate ? startOfUtcDay(minDate) : new Date(today.getTime() - DAY_MS);
+      const partitionClause = buildMinutePartitionClause(now, startDate, FUTURE_PARTITION_DAYS);
+      await this.pool.query({
+        sql: `ALTER TABLE device_minute_metrics DROP PRIMARY KEY, ADD PRIMARY KEY (id, recorded_at), ${partitionClause}`,
+        timeout: Math.max(this.queryTimeoutMs, 120_000)
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        "Could not migrate device_minute_metrics to daily partitions; continuing with batched DELETE:",
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  async runRetentionCleanup(batchSize = 5000, now = new Date()) {
+    // Always maintain future partitions on an already-partitioned table even
+    // when pruning is disabled so incoming writes never fail.
+    let info: PartitionInfo = { partitioned: false, datedPartitions: [], hasFuturePartition: false };
+    try {
+      info = await this.inspectMinutePartitions();
+      if (info.partitioned) {
+        await this.ensureMinutePartitions(now);
+      }
+    } catch (error) {
+      console.warn(
+        "Could not maintain device_minute_metrics partitions:",
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    if (!this.pruneEnabled) return;
+
+    if (info.partitioned) {
+      // Drop only partitions whose exclusive upper bound (date + 1 day) is at or
+      // before UTC_DATE(now) - minuteRetentionDays, guaranteeing every row in
+      // each dropped partition is strictly older than now - minuteRetentionDays.
+      const dropCutoffMs = startOfUtcDay(now).getTime() - this.minuteRetentionDays * DAY_MS;
+      const expiredPartitions = info.datedPartitions
+        .filter((partition) => partition.dateMs + DAY_MS <= dropCutoffMs)
+        .map((partition) => partition.name);
+      if (expiredPartitions.length) {
+        await this.pool.query({
+          sql: `ALTER TABLE device_minute_metrics DROP PARTITION ${expiredPartitions.join(", ")}`,
+          timeout: Math.max(this.queryTimeoutMs, 60_000)
+        });
+      }
+    }
+
+    // Bounded batch deletion using index on recorded_at to avoid long table locks.
+    // On partitioned tables this also clears straggler rows inside the oldest kept partition.
     while (true) {
       const [result] = await this.pool.query<any>({
         sql: `
           DELETE FROM device_minute_metrics
-          WHERE recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ${MINUTE_RETENTION_DAYS} DAY)
+          WHERE recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)
           LIMIT ?
         `,
-        values: [batchSize],
+        values: [this.minuteRetentionDays, batchSize],
         timeout: Math.max(this.queryTimeoutMs, 60_000)
       });
       if (!result || result.affectedRows === 0 || result.affectedRows < batchSize) break;
     }
+
+    if (!info.partitioned && this.minutePartitioningEnabled) {
+      await this.migrateMinuteTableToPartitioned(now);
+    }
+
     while (true) {
       const [result] = await this.pool.query<any>({
         sql: `
           DELETE FROM device_hourly_metrics
-          WHERE recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ${HOURLY_RETENTION_DAYS} DAY)
+          WHERE recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)
           LIMIT ?
         `,
-        values: [batchSize],
+        values: [this.hourlyRetentionDays, batchSize],
         timeout: Math.max(this.queryTimeoutMs, 60_000)
       });
       if (!result || result.affectedRows === 0 || result.affectedRows < batchSize) break;
@@ -335,7 +520,7 @@ export class MysqlHistoryRepository implements HistoryRepository {
           AND recorded_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)
         ORDER BY recorded_at ASC
       `,
-      values: [deviceId, MINUTE_RETENTION_DAYS],
+      values: [deviceId, this.minuteRetentionDays],
       timeout: this.queryTimeoutMs
     });
 
@@ -350,7 +535,7 @@ export class MysqlHistoryRepository implements HistoryRepository {
           AND recorded_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? DAY)
         ORDER BY recorded_at ASC
       `,
-      values: [deviceId, HOURLY_RETENTION_DAYS, MINUTE_RETENTION_DAYS],
+      values: [deviceId, this.hourlyRetentionDays, this.minuteRetentionDays],
       timeout: this.queryTimeoutMs
     });
 

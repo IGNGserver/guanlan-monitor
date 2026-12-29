@@ -280,6 +280,7 @@ export function payloadToTimeSeries(
         frequencyMHz: enabled.has("gpuFrequency") && instanceEnabled.has("gpuFrequency") ? gpu.frequencyMHz ?? 0 : 0,
         memoryUsagePercent: enabled.has("gpuMemory") && instanceEnabled.has("gpuMemory") ? percent(gpu.memoryUsedBytes, gpu.memoryTotalBytes) : 0,
         memoryUsedBytes: enabled.has("gpuMemory") && instanceEnabled.has("gpuMemory") ? gpu.memoryUsedBytes : 0,
+        memoryTotalBytes: enabled.has("gpuMemory") && instanceEnabled.has("gpuMemory") ? gpu.memoryTotalBytes : undefined,
         integrated: gpu.integrated,
         memoryKind: gpu.memoryKind,
         temperatureC: enabled.has("gpuTemperature") && instanceEnabled.has("gpuTemperature") ? gpu.temperatureC : undefined,
@@ -458,16 +459,16 @@ export function timeSeriesToMetricSeries(
     swapUsagePercent: mapPoint("swapUsagePercent"),
     memoryUsedBytes: detailSeries(points, (point) => {
       if (Number(point.memoryUsedBytes) > 0) return point.memoryUsedBytes;
-      return point.recordedDetails?.memory.usedBytes;
+      return point.recordedDetails?.memory?.usedBytes;
     }),
     swapUsedBytes: mapPoint("swapUsedBytes"),
-    memoryAvailableBytes: detailSeries(points, (point) => enabled.has("memoryAvailable") ? point.recordedDetails?.memory.availableBytes : 0),
-    memoryCachedBytes: detailSeries(points, (point) => enabled.has("memoryCached") ? point.recordedDetails?.memory.cachedBytes : 0),
-    memoryCommittedBytes: detailSeries(points, (point) => enabled.has("memoryCommitted") ? point.recordedDetails?.memory.committedBytes : 0),
-    memoryCommitLimitBytes: detailSeries(points, (point) => enabled.has("memoryCommitted") ? point.recordedDetails?.memory.commitLimitBytes : 0),
-    systemProcessCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system.processCount : 0),
-    systemThreadCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system.threadCount : 0),
-    systemHandleCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system.handleCount : 0),
+    memoryAvailableBytes: detailSeries(points, (point) => enabled.has("memoryAvailable") ? point.recordedDetails?.memory?.availableBytes : 0),
+    memoryCachedBytes: detailSeries(points, (point) => enabled.has("memoryCached") ? point.recordedDetails?.memory?.cachedBytes : 0),
+    memoryCommittedBytes: detailSeries(points, (point) => enabled.has("memoryCommitted") ? point.recordedDetails?.memory?.committedBytes : 0),
+    memoryCommitLimitBytes: detailSeries(points, (point) => enabled.has("memoryCommitted") ? point.recordedDetails?.memory?.commitLimitBytes : 0),
+    systemProcessCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system?.processCount : 0),
+    systemThreadCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system?.threadCount : 0),
+    systemHandleCount: detailSeries(points, (point) => enabled.has("systemOverview") ? point.recordedDetails?.system?.handleCount : 0),
     diskUsagePercent: mapPoint("diskUsagePercent"),
     diskUsedBytes: detailSeries(points, (point) => {
       if (Number(point.diskUsedBytes) > 0) return point.diskUsedBytes;
@@ -534,12 +535,22 @@ export function timeSeriesToMetricSeries(
   for (const gpu of series.gpus) {
     gpu.usagePercent = gate(gpu.usagePercent, "gpuUsage"); gpu.encodePercent = gate(gpu.encodePercent, "gpuEncode"); gpu.decodePercent = gate(gpu.decodePercent, "gpuDecode");
     gpu.frequencyMHz = gate(gpu.frequencyMHz, "gpuFrequency"); gpu.memoryUsagePercent = gate(gpu.memoryUsagePercent, "gpuMemory"); gpu.memoryUsedBytes = gate(gpu.memoryUsedBytes, "gpuMemory"); gpu.temperatureC = gate(gpu.temperatureC, "gpuTemperature");
-    const noBudget = new Set(points.filter((point) => point.recordedDetails?.metricQuality && !(point.recordedDetails.gpus.find((entry) => entry.id === gpu.id)?.memoryTotalBytes ?? 0))
-      .map((point) => new Date(point.timestamp).toISOString()));
+    const noBudget = new Set(points.filter((point) => {
+      if (!point.recordedDetails?.metricQuality) return false;
+      const budget = point.gpus?.find((entry) => entry.id === gpu.id)?.memoryTotalBytes
+        ?? point.recordedDetails.gpus?.find((entry) => entry.id === gpu.id)?.memoryTotalBytes
+        ?? 0;
+      return !(budget > 0);
+    }).map((point) => new Date(point.timestamp).toISOString()));
     gpu.memoryUsagePercent = gpu.memoryUsagePercent.filter((sample) => !noBudget.has(sample.timestamp));
   }
-  const noGpuBudget = new Set(points.filter((point) => point.recordedDetails?.metricQuality && !point.recordedDetails.gpus.some((gpu) => gpu.memoryTotalBytes > 0))
-    .map((point) => new Date(point.timestamp).toISOString()));
+  const noGpuBudget = new Set(points.filter((point) => {
+    if (!point.recordedDetails?.metricQuality) return false;
+    return !(
+      point.gpus?.some((gpu) => (gpu.memoryTotalBytes ?? 0) > 0)
+      || point.recordedDetails.gpus?.some((gpu) => gpu.memoryTotalBytes > 0)
+    );
+  }).map((point) => new Date(point.timestamp).toISOString()));
   series.gpuMemoryUsagePercent = series.gpuMemoryUsagePercent.filter((sample) => !noGpuBudget.has(sample.timestamp));
   for (const disk of series.disks) {
     disk.readBytesPerSec = gate(disk.readBytesPerSec, "diskRead"); disk.writeBytesPerSec = gate(disk.writeBytesPerSec, "diskWrite"); disk.activePercent = gate(disk.activePercent, "diskActivity");

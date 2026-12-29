@@ -120,3 +120,45 @@ after the cache, so a short TTL cannot make the live minute stale.
 The traffic-calendar endpoint deliberately queries only timestamp and counter
 columns. Do not add hardware-detail columns to that read path: 90 days of
 minute rows would otherwise transfer the full hardware document per row.
+
+## Retention, partitioning, and disk usage
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DSC_HISTORY_PRUNE_ENABLED` | `true` | Automatic retention cleanup. Set to `false` in Compose or `.env` to disable row deletion and partition drops. |
+| `DSC_MINUTE_RETENTION_DAYS` | `3` | Days retained in `device_minute_metrics` (serves `15m`/`1h`/`6h`/`24h`/`1d` windows). |
+| `DSC_HOURLY_RETENTION_DAYS` | `370` | Days retained in `device_hourly_metrics` (serves `7d`–`1y` windows and traffic calendars). |
+| `DSC_MINUTE_PARTITIONING_ENABLED` | `true` | Enables daily `RANGE COLUMNS(recorded_at)` partitions on `device_minute_metrics` so expired days are dropped instantly with `DROP PARTITION`. |
+| `DSC_HOURLY_FLUSH_INTERVAL_MS` | `300000` | Periodic flush interval (ms) for `device_hourly_metrics`. Hour rollovers and shutdown still flush immediately. |
+
+Even when `DSC_HISTORY_PRUNE_ENABLED=false`, the Hub continues creating future
+daily partitions on an already-partitioned `device_minute_metrics` table so
+incoming writes never stall.
+
+### External MySQL privileges and partitioning
+
+On an external MySQL server, `ALTER` privilege on the Hub database is used for
+adding/dropping future/expired partitions, removing legacy duplicate indexes
+(`idx_device_minute_recorded_at`, `idx_device_recorded_at`), and attempting a
+one-time migration of an existing unpartitioned `device_minute_metrics` table
+after expired rows have been purged. If the database account lacks those
+privileges or the table rebuild times out, the Hub logs a warning and keeps
+running with bounded `DELETE` batches.
+
+### Reclaiming disk space on existing installations
+
+1. **InnoDB data files:** `DELETE` marks pages reusable without shrinking
+   `.ibd` files. After upgrading and letting the initial cleanup finish (or
+   after pruning manually), reclaim space once with:
+   ```sql
+   OPTIMIZE TABLE device_minute_metrics, device_hourly_metrics;
+   ```
+   Once `device_minute_metrics` is daily-partitioned, subsequent pruning uses
+   `DROP PARTITION`, which returns space to the OS immediately.
+2. **MySQL binary logs:** The bundled `docker-compose.yml` passes
+   `--skip-log-bin` to `mysqld`. If you need replication or point-in-time
+   recovery, replace `--skip-log-bin` with
+   `--binlog-expire-logs-seconds=86400 --binlog-row-image=minimal`. On an
+   existing instance with large `binlog.*` files, restart with the new flag or
+   run `RESET BINARY LOGS AND GTIDS;` (MySQL 8.4) / `PURGE BINARY LOGS BEFORE NOW();`
+   after confirming no replica depends on them.

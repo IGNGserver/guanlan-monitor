@@ -49,10 +49,15 @@ const EMPTY_DB: LocalDbShape = {
   deviceMetricConfigs: {}
 };
 
-const MINUTE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-const HOURLY_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
-const MAX_MINUTE_POINTS = 60 * 24 * 90;
-const MAX_HOURLY_POINTS = 24 * 370;
+const DEFAULT_MINUTE_RETENTION_DAYS = 3;
+const DEFAULT_HOURLY_RETENTION_DAYS = 370;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface LocalHistoryOptions {
+  pruneEnabled?: boolean;
+  minuteRetentionDays?: number;
+  hourlyRetentionDays?: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -317,7 +322,23 @@ export class LocalRealtimeRepository implements RealtimeRepository {
 }
 
 export class LocalHistoryRepository implements HistoryRepository {
-  constructor(private readonly store: LocalJsonStore) {}
+  private readonly pruneEnabled: boolean;
+  private readonly minuteRetentionDays: number;
+  private readonly hourlyRetentionDays: number;
+  private readonly minuteRetentionMs: number;
+  private readonly hourlyRetentionMs: number;
+  private readonly maxMinutePoints: number;
+  private readonly maxHourlyPoints: number;
+
+  constructor(private readonly store: LocalJsonStore, options: LocalHistoryOptions = {}) {
+    this.pruneEnabled = options.pruneEnabled ?? true;
+    this.minuteRetentionDays = options.minuteRetentionDays ?? DEFAULT_MINUTE_RETENTION_DAYS;
+    this.hourlyRetentionDays = options.hourlyRetentionDays ?? DEFAULT_HOURLY_RETENTION_DAYS;
+    this.minuteRetentionMs = this.minuteRetentionDays * DAY_MS;
+    this.hourlyRetentionMs = this.hourlyRetentionDays * DAY_MS;
+    this.maxMinutePoints = 60 * 24 * this.minuteRetentionDays;
+    this.maxHourlyPoints = 24 * this.hourlyRetentionDays;
+  }
 
   async insertMinutePoint(deviceId: string, point: TimeSeriesRecord) {
     await this.store.update((db) => {
@@ -334,7 +355,9 @@ export class LocalHistoryRepository implements HistoryRepository {
         db.minuteHistory[deviceId].push(point);
         db.minuteHistory[deviceId].sort((a, b) => a.timestamp - b.timestamp);
       }
-      db.minuteHistory[deviceId] = db.minuteHistory[deviceId].slice(-MAX_MINUTE_POINTS);
+      if (this.pruneEnabled) {
+        db.minuteHistory[deviceId] = db.minuteHistory[deviceId].slice(-this.maxMinutePoints);
+      }
     });
   }
 
@@ -353,22 +376,25 @@ export class LocalHistoryRepository implements HistoryRepository {
         db.history[deviceId].push(point);
         db.history[deviceId].sort((a, b) => a.timestamp - b.timestamp);
       }
-      db.history[deviceId] = db.history[deviceId].slice(-MAX_HOURLY_POINTS);
+      if (this.pruneEnabled) {
+        db.history[deviceId] = db.history[deviceId].slice(-this.maxHourlyPoints);
+      }
     });
   }
 
-  async runRetentionCleanup() {
-    const now = Date.now();
-    const minuteThreshold = now - MINUTE_RETENTION_MS;
-    const hourlyThreshold = now - HOURLY_RETENTION_MS;
+  async runRetentionCleanup(_batchSize?: number, nowDate = new Date()) {
+    if (!this.pruneEnabled) return;
+    const now = nowDate.getTime();
+    const minuteThreshold = now - this.minuteRetentionMs;
+    const hourlyThreshold = now - this.hourlyRetentionMs;
     await this.store.update((db) => {
       for (const [deviceId, points] of Object.entries(db.minuteHistory)) {
-        const retained = points.filter((point) => point.timestamp >= minuteThreshold).slice(-MAX_MINUTE_POINTS);
+        const retained = points.filter((point) => point.timestamp >= minuteThreshold).slice(-this.maxMinutePoints);
         if (retained.length) db.minuteHistory[deviceId] = retained;
         else delete db.minuteHistory[deviceId];
       }
       for (const [deviceId, points] of Object.entries(db.history)) {
-        const retained = points.filter((point) => point.timestamp >= hourlyThreshold).slice(-MAX_HOURLY_POINTS);
+        const retained = points.filter((point) => point.timestamp >= hourlyThreshold).slice(-this.maxHourlyPoints);
         if (retained.length) db.history[deviceId] = retained;
         else delete db.history[deviceId];
       }
