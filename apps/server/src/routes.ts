@@ -472,7 +472,8 @@ export async function registerRoutes(
         alignMetricSeriesToWindow(
           timeSeriesToMetricSeries(
             await metricsService.getSeries(request.params.deviceId, query.window),
-            metricConfig
+            metricConfig,
+            latest
           ),
           query.window
         ),

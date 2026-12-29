@@ -400,9 +400,12 @@ function getInstanceEnabledMetrics(config: DeviceMetricConfigValue, instanceId: 
   return new Set(config.instanceMetricConfig?.[instanceId] ?? ALL_DEVICE_METRIC_KEYS);
 }
 
+export type HistoryLatestMetadata = Pick<AgentMetricsPayload, "temperatureSensors" | "storagePools" | "networkInterfaces">;
+
 export function timeSeriesToMetricSeries(
   points: TimeSeriesRecord[],
-  config: DeviceMetricConfigValue = { enabledMetrics: ALL_DEVICE_METRIC_KEYS }
+  config: DeviceMetricConfigValue = { enabledMetrics: ALL_DEVICE_METRIC_KEYS },
+  latest?: HistoryLatestMetadata
 ): MetricSeries {
   const enabled = new Set(config.enabledMetrics);
   const trafficSeriesRx = normalizeTrafficSeries(points.map((point) => point.trafficRxBytes));
@@ -433,11 +436,11 @@ export function timeSeriesToMetricSeries(
 
   const cpus = buildCpuMetricSeries(points, config);
   const disks = buildDiskMetricSeries(points, config);
-  const storagePools = buildStoragePoolMetricSeries(points, config);
-  const networks = buildNetworkMetricSeries(points, config);
+  const storagePools = buildStoragePoolMetricSeries(points, config, latest);
+  const networks = buildNetworkMetricSeries(points, config, latest);
   const gpus = buildGpuMetricSeries(points, config);
   const fans = buildFanMetricSeries(points, config);
-  const temperatureSensors = buildTemperatureMetricSeries(points, config);
+  const temperatureSensors = buildTemperatureMetricSeries(points, config, latest);
 
   const series: MetricSeries = {
     cpuUsagePercent: mapPoint("cpuUsagePercent"),
@@ -708,7 +711,7 @@ function buildCpuMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricCo
       if (!grouped.has(cpu.id)) {
         grouped.set(cpu.id, {
           id: cpu.id,
-          name: cpu.name,
+          name: cpu.name ?? cpu.id,
           socketIndex: cpu.socketIndex,
           model: cpu.model,
           coreCount: cpu.coreCount,
@@ -745,7 +748,7 @@ function buildDiskMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricC
       if (!grouped.has(disk.id)) {
         grouped.set(disk.id, {
           id: disk.id,
-          name: disk.name,
+          name: disk.name ?? disk.id,
           mountPoint: disk.mountPoint ?? "",
           filesystem: disk.filesystem,
           model: disk.model,
@@ -777,20 +780,26 @@ function buildDiskMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricC
   return [...grouped.values()];
 }
 
-function buildStoragePoolMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricConfigValue): StoragePoolMetricSeries[] {
+function buildStoragePoolMetricSeries(
+  points: TimeSeriesRecord[],
+  config: DeviceMetricConfigValue,
+  latest?: HistoryLatestMetadata
+): StoragePoolMetricSeries[] {
   if (!config.enabledMetrics.includes("storagePools")) return [];
+  const latestById = new Map((latest?.storagePools ?? []).map((pool) => [pool.id, pool]));
   const grouped = new Map<string, StoragePoolMetricSeries>();
   for (const point of points) {
     for (const pool of point.recordedDetails?.storagePools ?? []) {
+      const meta = latestById.get(pool.id);
       if (!grouped.has(pool.id)) {
         grouped.set(pool.id, {
           id: pool.id,
-          name: pool.name,
-          kind: pool.kind,
-          node: pool.node,
-          mountPoint: pool.mountPoint,
+          name: pool.name ?? meta?.name ?? pool.id,
+          kind: pool.kind ?? meta?.kind ?? "unknown",
+          node: pool.node ?? meta?.node,
+          mountPoint: pool.mountPoint ?? meta?.mountPoint,
           active: pool.active !== false,
-          shared: pool.shared === true,
+          shared: (pool.shared ?? meta?.shared) === true,
           totalBytes: [],
           usedBytes: [],
           availableBytes: [],
@@ -801,6 +810,7 @@ function buildStoragePoolMetricSeries(points: TimeSeriesRecord[], config: Device
       // Descriptive fields follow the newest observation, so a pool that was
       // renamed, mounted or disabled keeps the current label on the chart.
       if (pool.name) target.name = pool.name;
+      else if (meta?.name && target.name === pool.id) target.name = meta.name;
       if (pool.kind) target.kind = pool.kind;
       if (pool.node != null) target.node = pool.node;
       if (pool.mountPoint != null) target.mountPoint = pool.mountPoint;
@@ -826,23 +836,36 @@ function buildStoragePoolMetricSeries(points: TimeSeriesRecord[], config: Device
   return [...grouped.values()];
 }
 
-function buildNetworkMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricConfigValue): NetworkMetricSeries[] {
+function buildNetworkMetricSeries(
+  points: TimeSeriesRecord[],
+  config: DeviceMetricConfigValue,
+  latest?: HistoryLatestMetadata
+): NetworkMetricSeries[] {
+  const latestById = new Map((latest?.networkInterfaces ?? []).map((network) => [network.id, network]));
   const grouped = new Map<string, NetworkMetricSeries>();
   for (const point of points) {
     for (const network of networkInstancesAtPoint(point, config)) {
+      const meta = latestById.get(network.id);
       if (!grouped.has(network.id)) {
         grouped.set(network.id, {
           id: network.id,
-          name: network.name,
-          model: network.model,
-          macAddress: network.macAddress,
-          ipv4: network.ipv4,
-          ipv6: network.ipv6,
+          name: network.name ?? meta?.name ?? network.id,
+          model: network.model ?? meta?.model,
+          macAddress: network.macAddress ?? meta?.macAddress,
+          ipv4: network.ipv4 ?? meta?.ipv4,
+          ipv6: network.ipv6 ?? meta?.ipv6,
           rxBytesPerSec: [],
           txBytesPerSec: [],
           trafficRxBytes: [],
           trafficTxBytes: []
         });
+      } else {
+        const target = grouped.get(network.id)!;
+        if (network.name && target.name === network.id) target.name = network.name;
+        if (!target.model && network.model) target.model = network.model;
+        if (!target.macAddress && network.macAddress) target.macAddress = network.macAddress;
+        if (!target.ipv4 && network.ipv4) target.ipv4 = network.ipv4;
+        if (!target.ipv6 && network.ipv6) target.ipv6 = network.ipv6;
       }
     }
   }
@@ -880,7 +903,7 @@ function buildGpuMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricCo
       if (!grouped.has(gpu.id)) {
         grouped.set(gpu.id, {
           id: gpu.id,
-          name: gpu.name,
+          name: gpu.name ?? gpu.id,
           integrated: gpu.integrated,
           memoryKind: gpu.memoryKind,
           usagePercent: [],
@@ -930,7 +953,7 @@ function buildFanMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricCo
       if (!grouped.has(fan.id)) {
         grouped.set(fan.id, {
           id: fan.id,
-          name: fan.name,
+          name: fan.name ?? fan.id,
           interface: fan.interface ?? "",
           rpm: []
         });
@@ -947,37 +970,51 @@ function buildFanMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricCo
   return [...grouped.values()];
 }
 
-function buildTemperatureMetricSeries(points: TimeSeriesRecord[], config: DeviceMetricConfigValue): TemperatureMetricSeries[] {
+function buildTemperatureMetricSeries(
+  points: TimeSeriesRecord[],
+  config: DeviceMetricConfigValue,
+  latest?: HistoryLatestMetadata
+): TemperatureMetricSeries[] {
   if (!new Set(config.enabledMetrics).has("temperatureSources")) return [];
+  const latestById = new Map((latest?.temperatureSensors ?? []).map((sensor) => [sensor.id, sensor]));
   const grouped = new Map<string, TemperatureMetricSeries>();
   const lastReadingAt = new Map<string, string>();
   for (const point of points) {
     for (const sensor of point.recordedDetails?.temperatureSensors ?? []) {
-      const name = sensor.displayName || [sensor.hardware, sensor.rawName].filter(Boolean).join(" · ") || sensor.rawName;
+      const meta = latestById.get(sensor.id);
+      const rawName = sensor.rawName ?? meta?.rawName ?? sensor.id;
+      const displayName = sensor.displayName ?? meta?.displayName;
+      const hardware = sensor.hardware ?? meta?.hardware;
+      const source = sensor.source ?? meta?.source ?? "unknown";
+      const backend = sensor.backend ?? meta?.backend;
+      const role = sensor.role ?? meta?.role ?? "unknown";
+      const confidence = sensor.confidence ?? meta?.confidence ?? "direct";
+      const status = sensor.status ?? "valid";
+      const name = displayName || [hardware, rawName].filter(Boolean).join(" · ") || rawName;
       if (!grouped.has(sensor.id)) {
         grouped.set(sensor.id, {
           id: sensor.id,
           name,
-          rawName: sensor.rawName,
-          source: sensor.source,
-          backend: sensor.backend,
-          hardware: sensor.hardware,
-          role: sensor.role,
-          confidence: sensor.confidence,
-          status: sensor.status,
+          rawName,
+          source,
+          backend,
+          hardware,
+          role,
+          confidence,
+          status,
           currentC: []
         });
       }
       const target = grouped.get(sensor.id)!;
       target.name = name;
-      target.status = sensor.status;
-      target.confidence = sensor.confidence;
-      target.highC = sensor.highC ?? target.highC;
-      target.criticalC = sensor.criticalC ?? target.criticalC;
-      target.emergencyC = sensor.emergencyC ?? target.emergencyC;
+      target.status = status;
+      target.confidence = confidence;
+      target.highC = sensor.highC ?? meta?.highC ?? target.highC;
+      target.criticalC = sensor.criticalC ?? meta?.criticalC ?? target.criticalC;
+      target.emergencyC = sensor.emergencyC ?? meta?.emergencyC ?? target.emergencyC;
       const current = Number(sensor.currentC);
       const observedAt = sensor.observedAt ?? point.hardwareSampledAt;
-      if (sensor.status === "valid" && Number.isFinite(current) && current > 0 &&
+      if (status === "valid" && Number.isFinite(current) && current > 0 &&
         (!observedAt || lastReadingAt.get(sensor.id) !== observedAt)) {
         target.currentC.push({ timestamp: observedAt ?? new Date(point.timestamp).toISOString(), value: current });
         if (observedAt) lastReadingAt.set(sensor.id, observedAt);

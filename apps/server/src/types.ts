@@ -65,11 +65,11 @@ export interface TimeSeriesRecord {
     memory?: Partial<AgentMetricsPayload["memory"]>;
     cpuPackages?: AgentMetricsPayload["cpuPackages"];
     disks?: AgentMetricsPayload["disks"];
-    storagePools?: AgentMetricsPayload["storagePools"];
+    storagePools?: Array<Partial<NonNullable<AgentMetricsPayload["storagePools"]>[number]> & { id: string }>;
     networkInterfaces?: AgentMetricsPayload["networkInterfaces"];
     gpus?: AgentMetricsPayload["gpus"];
     fans?: AgentMetricsPayload["fans"];
-    temperatureSensors?: AgentMetricsPayload["temperatureSensors"];
+    temperatureSensors?: Array<Partial<NonNullable<AgentMetricsPayload["temperatureSensors"]>[number]> & { id: string }>;
     diskRate?: AgentMetricsPayload["diskRate"];
     networkRate?: AgentMetricsPayload["networkRate"];
     power?: AgentMetricsPayload["power"];
@@ -81,7 +81,7 @@ export interface TimeSeriesRecord {
 
 export interface InstanceMetricRecord {
   id: string;
-  name: string;
+  name?: string;
   socketIndex?: number;
   interface?: string;
   macAddress?: string;
