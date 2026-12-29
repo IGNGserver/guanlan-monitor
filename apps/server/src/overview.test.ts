@@ -57,7 +57,7 @@ test("overview preserves per-metric missing quality and valid direct/derived zer
   for (const [i, state] of states.entries()) {
     const point = points[i];
     point.cpuUsagePercent = point.memoryUsedBytes = point.diskUsedBytes = point.networkRxBytesPerSec = point.networkTxBytesPerSec = 0;
-    point.recordedDetails!.memory.usedBytes = 0;
+    point.recordedDetails!.memory!.usedBytes = 0;
     point.disks = point.disks!.map((disk) => ({ ...disk, usedBytes: 0 }));
     point.recordedDetails!.metricQuality = Object.fromEntries(metrics.map((key) => [key, { state }]));
   }
@@ -87,7 +87,7 @@ test("overview keeps old JSON capacities, absent fields, empty and nonempty all-
   const old = mapHistoryRow({ ...source, memoryUsedBytes: undefined, diskUsedBytes: undefined,
     recordedDetailsJson: JSON.stringify(source.recordedDetails), diskInstancesJson: "[]", gpuInstancesJson: "[]" });
   const expectedDisk = source.recordedDetails!.disks!.reduce((total, disk) => total + disk.usedBytes, 0);
-  assert.equal(golden([old]).memoryUsedBytes[0].value, source.recordedDetails!.memory.usedBytes);
+  assert.equal(golden([old]).memoryUsedBytes[0].value, source.recordedDetails!.memory!.usedBytes);
   assert.equal(golden([old]).diskUsedBytes[0].value, expectedDisk);
   old.disks = [{ id: "empty", name: "empty", usedBytes: 0 }, { id: "missing", name: "missing" }];
   assert.equal(golden([old]).diskUsedBytes[0].value, 0, "nonempty all-zero instances must not fall back to detail disks");

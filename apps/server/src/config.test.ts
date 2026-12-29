@@ -84,3 +84,76 @@ test("instance id and Redis TLS URLs are accepted; unsafe MySQL options are reje
   assert.notEqual(unsafeUrl.status, 0);
   assert.match(unsafeUrl.stderr, /must not set the multipleStatements option/);
 });
+
+test("history retention, partitioning, and hourly flush defaults and overrides", () => {
+  const defaults = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--eval",
+      "import('./src/config.ts').then(({ env }) => console.log(JSON.stringify({ prune: env.DSC_HISTORY_PRUNE_ENABLED, minDays: env.DSC_MINUTE_RETENTION_DAYS, hourDays: env.DSC_HOURLY_RETENTION_DAYS, part: env.DSC_MINUTE_PARTITIONING_ENABLED, flushMs: env.DSC_HOURLY_FLUSH_INTERVAL_MS })))"
+    ],
+    {
+      cwd: serverRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        SESSION_SECRET: "stable-session-secret-for-config-tests-123456",
+        ACCESS_KEY: "stable-access-key-123",
+        REDIS_URL: "redis://:StrongRedisSecret_123456@127.0.0.1:6379",
+        MYSQL_URL: "mysql://dsc:StrongDatabaseSecret_123456@127.0.0.1:3306/device_state_console",
+        DSC_RELEASE_CHANNEL: "stable"
+      }
+    }
+  );
+  assert.equal(defaults.status, 0, defaults.stderr);
+  assert.deepEqual(JSON.parse(defaults.stdout.trim().split("\n").at(-1)!), {
+    prune: true,
+    minDays: 3,
+    hourDays: 370,
+    part: true,
+    flushMs: 300_000
+  });
+
+  const overrides = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--eval",
+      "import('./src/config.ts').then(({ env }) => console.log(JSON.stringify({ prune: env.DSC_HISTORY_PRUNE_ENABLED, minDays: env.DSC_MINUTE_RETENTION_DAYS, hourDays: env.DSC_HOURLY_RETENTION_DAYS, part: env.DSC_MINUTE_PARTITIONING_ENABLED, flushMs: env.DSC_HOURLY_FLUSH_INTERVAL_MS })))"
+    ],
+    {
+      cwd: serverRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        SESSION_SECRET: "stable-session-secret-for-config-tests-123456",
+        ACCESS_KEY: "stable-access-key-123",
+        REDIS_URL: "redis://:StrongRedisSecret_123456@127.0.0.1:6379",
+        MYSQL_URL: "mysql://dsc:StrongDatabaseSecret_123456@127.0.0.1:3306/device_state_console",
+        DSC_RELEASE_CHANNEL: "stable",
+        DSC_HISTORY_PRUNE_ENABLED: "false",
+        DSC_MINUTE_RETENTION_DAYS: "14",
+        DSC_HOURLY_RETENTION_DAYS: "180",
+        DSC_MINUTE_PARTITIONING_ENABLED: "false",
+        DSC_HOURLY_FLUSH_INTERVAL_MS: "600000"
+      }
+    }
+  );
+  assert.equal(overrides.status, 0, overrides.stderr);
+  assert.deepEqual(JSON.parse(overrides.stdout.trim().split("\n").at(-1)!), {
+    prune: false,
+    minDays: 14,
+    hourDays: 180,
+    part: false,
+    flushMs: 600_000
+  });
+
+  assert.notEqual(loadConfig({ DSC_MINUTE_RETENTION_DAYS: "0" }).status, 0);
+  assert.notEqual(loadConfig({ DSC_HOURLY_RETENTION_DAYS: "4000" }).status, 0);
+  assert.notEqual(loadConfig({ DSC_HOURLY_FLUSH_INTERVAL_MS: "1000" }).status, 0);
+});

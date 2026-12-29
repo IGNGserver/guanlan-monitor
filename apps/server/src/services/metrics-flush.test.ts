@@ -122,3 +122,33 @@ for (const kind of ["minute", "hour", "raw", "publish"] as const) {
     assert.equal(hour.at(-1)?.sampleCount, 1);
   });
 }
+
+test("includeHourly=false flushes only minute accumulators until hourly flush or rollover", async () => {
+  const { service, minute, hour, at } = fixture();
+  await service.ingest(at(start + 1_000, 30));
+  await service.flushAggregates({ includeHourly: false });
+  assert.equal(minute.length, 1);
+  assert.equal(hour.length, 0);
+
+  await service.flushAggregates({ includeHourly: true });
+  assert.equal(minute.length, 1);
+  assert.equal(hour.length, 1);
+
+  await service.ingest(at(start + 2_000, 50));
+  await service.flushAggregates({ includeHourly: false });
+  assert.equal(minute.length, 2);
+  assert.equal(hour.length, 1);
+
+  // Hour boundary rollover immediately flushes the previous dirty hour.
+  await service.ingest(at(start + 3_601_000, 70));
+  assert.equal(hour.length, 2);
+  assert.deepEqual(hour.map((point) => [point.timestamp, point.cpuUsagePercent, point.sampleCount]), [
+    [start, 30, 1],
+    [start, 40, 2]
+  ]);
+
+  // flushAfterDrain flushes both minute and hourly accumulators.
+  await service.flushAfterDrain();
+  assert.equal(minute.at(-1)?.timestamp, start + 3_600_000);
+  assert.equal(hour.at(-1)?.timestamp, start + 3_600_000);
+});

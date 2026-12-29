@@ -1,4 +1,4 @@
-import type { TimeSeriesRecord } from "../types.js";
+import type { InstanceMetricRecord, TimeSeriesRecord } from "../types.js";
 
 export interface HistoryColumn {
   name: string;
@@ -66,13 +66,296 @@ export function historyInsertSql(table: "device_minute_metrics" | "device_hourly
     ON DUPLICATE KEY UPDATE ${METRIC_UPDATE_ASSIGNMENTS.join(",\n      ")}`;
 }
 
-export function createHistoryTableSql(table: "device_minute_metrics" | "device_hourly_metrics", uniqueKey: string): string {
+export interface CreateHistoryTableOptions {
+  partitioned?: boolean;
+  now?: Date;
+  retentionDays?: number;
+  futureDays?: number;
+}
+
+export interface PartitionDefinition {
+  name: string;
+  lessThan: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_BACKWARD_PARTITIONS = 90;
+const PARTITION_NAME_PATTERN = /^p_(\d{4})(\d{2})(\d{2})$/;
+
+function startOfUtcDay(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+/** Daily partition name for rows falling within the UTC calendar day. */
+export function formatPartitionName(utcDate: Date): string {
+  const year = String(utcDate.getUTCFullYear()).padStart(4, "0");
+  const month = String(utcDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(utcDate.getUTCDate()).padStart(2, "0");
+  return `p_${year}${month}${day}`;
+}
+
+/** Parse a `p_YYYYMMDD` partition name back into UTC midnight milliseconds. */
+export function parsePartitionDate(name: string): number | null {
+  const match = PARTITION_NAME_PATTERN.exec(name);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const check = new Date(ms);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+    return null;
+  }
+  return ms;
+}
+
+/** Exclusive UTC midnight bound formatted for MySQL RANGE COLUMNS(recorded_at). */
+export function formatPartitionBound(utcDate: Date): string {
+  const year = String(utcDate.getUTCFullYear()).padStart(4, "0");
+  const month = String(utcDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(utcDate.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day} 00:00:00`;
+}
+
+/**
+ * Build daily range partitions covering `[startUtcDate, today + futureDays]`.
+ *
+ * `p_YYYYMMDD` stores rows with `YYYY-MM-DD 00:00:00 <= recorded_at < (YYYY-MM-DD + 1 day) 00:00:00`.
+ * Backward span is capped at `MAX_BACKWARD_PARTITIONS` days so large retention
+ * settings never pre-create thousands of empty partitions.
+ */
+export function buildMinutePartitionDefinitions(
+  now: Date,
+  startUtcDate: Date,
+  futureDays = 7
+): PartitionDefinition[] {
+  const today = startOfUtcDay(now);
+  const floor = new Date(today.getTime() - MAX_BACKWARD_PARTITIONS * DAY_MS);
+  const requestedStart = startOfUtcDay(startUtcDate);
+  const effectiveStart = requestedStart.getTime() < floor.getTime()
+    ? floor
+    : requestedStart.getTime() > today.getTime()
+      ? today
+      : requestedStart;
+  const end = new Date(today.getTime() + Math.max(0, Math.floor(futureDays)) * DAY_MS);
+  const definitions: PartitionDefinition[] = [];
+  for (let cursor = effectiveStart.getTime(); cursor <= end.getTime(); cursor += DAY_MS) {
+    const day = new Date(cursor);
+    const nextDay = new Date(cursor + DAY_MS);
+    definitions.push({
+      name: formatPartitionName(day),
+      lessThan: formatPartitionBound(nextDay)
+    });
+  }
+  return definitions;
+}
+
+export function buildMinutePartitionClause(
+  now: Date,
+  startUtcDate: Date,
+  futureDays = 7
+): string {
+  const definitions = buildMinutePartitionDefinitions(now, startUtcDate, futureDays);
+  const lines = definitions.map(
+    (def) => `        PARTITION ${def.name} VALUES LESS THAN ('${def.lessThan}')`
+  );
+  lines.push("        PARTITION p_future VALUES LESS THAN (MAXVALUE)");
+  return `PARTITION BY RANGE COLUMNS(recorded_at) (\n${lines.join(",\n")}\n      )`;
+}
+
+export function createHistoryTableSql(
+  table: "device_minute_metrics" | "device_hourly_metrics",
+  uniqueKey: string,
+  options: CreateHistoryTableOptions = {}
+): string {
   const columnSql = HISTORY_COLUMNS.map((column) => `        ${column.name} ${column.definition}`).join(",\n");
+  if (table === "device_minute_metrics" && options.partitioned) {
+    const now = options.now ?? new Date();
+    const retentionDays = Math.max(1, Math.min(options.retentionDays ?? 3, MAX_BACKWARD_PARTITIONS));
+    const startDate = new Date(startOfUtcDay(now).getTime() - retentionDays * DAY_MS);
+    const partitionClause = buildMinutePartitionClause(now, startDate, options.futureDays ?? 7);
+    return `CREATE TABLE IF NOT EXISTS ${table} (
+        id BIGINT NOT NULL AUTO_INCREMENT,
+${columnSql},
+        PRIMARY KEY (id, recorded_at),
+        UNIQUE KEY ${uniqueKey} (device_id, recorded_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+      ${partitionClause}`;
+  }
   return `CREATE TABLE IF NOT EXISTS ${table} (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
 ${columnSql},
         UNIQUE KEY ${uniqueKey} (device_id, recorded_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`;
+}
+
+function assignDefined<T extends Record<string, unknown>>(target: T, key: string, value: unknown): void {
+  if (value !== undefined) target[key as keyof T] = value as T[keyof T];
+}
+
+function compactDiskInstance(disk: InstanceMetricRecord): Record<string, unknown> {
+  const result: Record<string, unknown> = { id: disk.id, name: disk.name };
+  assignDefined(result, "totalBytes", disk.totalBytes);
+  assignDefined(result, "usagePercent", disk.usagePercent);
+  assignDefined(result, "activePercent", disk.activePercent);
+  assignDefined(result, "usedBytes", disk.usedBytes);
+  assignDefined(result, "readBytesPerSec", disk.readBytesPerSec);
+  assignDefined(result, "writeBytesPerSec", disk.writeBytesPerSec);
+  assignDefined(result, "temperatureC", disk.temperatureC);
+  return result;
+}
+
+function compactGpuInstance(
+  gpu: InstanceMetricRecord,
+  detailGpuBudgetById: Map<string, number>
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { id: gpu.id, name: gpu.name };
+  assignDefined(result, "integrated", gpu.integrated);
+  assignDefined(result, "memoryKind", gpu.memoryKind);
+  assignDefined(result, "usagePercent", gpu.usagePercent);
+  assignDefined(result, "encodePercent", gpu.encodePercent);
+  assignDefined(result, "decodePercent", gpu.decodePercent);
+  assignDefined(result, "frequencyMHz", gpu.frequencyMHz);
+  assignDefined(result, "memoryUsagePercent", gpu.memoryUsagePercent);
+  assignDefined(result, "memoryUsedBytes", gpu.memoryUsedBytes);
+  const memoryTotalBytes = gpu.memoryTotalBytes ?? detailGpuBudgetById.get(gpu.id);
+  assignDefined(result, "memoryTotalBytes", memoryTotalBytes);
+  assignDefined(result, "temperatureC", gpu.temperatureC);
+  assignDefined(result, "temperatureSource", gpu.temperatureSource);
+  return result;
+}
+
+function compactCpuInstance(cpu: InstanceMetricRecord): Record<string, unknown> {
+  const result: Record<string, unknown> = { id: cpu.id, name: cpu.name };
+  assignDefined(result, "socketIndex", cpu.socketIndex);
+  assignDefined(result, "usagePercent", cpu.usagePercent);
+  assignDefined(result, "frequencyMHz", cpu.frequencyMHz);
+  assignDefined(result, "temperatureC", cpu.temperatureC);
+  return result;
+}
+
+function compactNetworkInstance(network: InstanceMetricRecord): Record<string, unknown> {
+  const result: Record<string, unknown> = { id: network.id, name: network.name };
+  assignDefined(result, "rxBytesPerSec", network.rxBytesPerSec);
+  assignDefined(result, "txBytesPerSec", network.txBytesPerSec);
+  assignDefined(result, "trafficRxBytes", network.trafficRxBytes);
+  assignDefined(result, "trafficTxBytes", network.trafficTxBytes);
+  return result;
+}
+
+function compactFanInstance(fan: InstanceMetricRecord): Record<string, unknown> {
+  const result: Record<string, unknown> = { id: fan.id, name: fan.name };
+  assignDefined(result, "interface", fan.interface);
+  assignDefined(result, "rpm", fan.rpm);
+  return result;
+}
+
+export interface CompactHistoryPayload {
+  disks: Array<Record<string, unknown>>;
+  gpus: Array<Record<string, unknown>>;
+  recordedDetails: Record<string, unknown> | null;
+}
+
+/**
+ * Strip static hardware inventory, SMART attributes, and duplicated instance
+ * arrays before persisting a row to MySQL. In-memory and Redis realtime records
+ * stay completely untouched, and existing chart/overview readers remain
+ * compatible with both legacy full rows and compacted rows.
+ */
+export function compactHistoryPoint(point: TimeSeriesRecord): CompactHistoryPayload {
+  const details = point.recordedDetails;
+  const detailGpuBudgetById = new Map<string, number>();
+  for (const gpu of details?.gpus ?? []) {
+    if (typeof gpu.memoryTotalBytes === "number" && Number.isFinite(gpu.memoryTotalBytes)) {
+      detailGpuBudgetById.set(gpu.id, gpu.memoryTotalBytes);
+    }
+  }
+
+  const disks = (point.disks ?? []).map(compactDiskInstance);
+  const gpus = (point.gpus ?? []).map((gpu) => compactGpuInstance(gpu, detailGpuBudgetById));
+
+  if (!details) {
+    return { disks, gpus, recordedDetails: null };
+  }
+
+  const compactDetails: Record<string, unknown> = {};
+  if (details.metricQuality && Object.keys(details.metricQuality).length > 0) {
+    compactDetails.metricQuality = details.metricQuality;
+  }
+  if (details.unavailableMetrics?.length) {
+    compactDetails.unavailableMetrics = details.unavailableMetrics;
+  }
+  if (details.hardwareSampledAt !== undefined) {
+    compactDetails.hardwareSampledAt = details.hardwareSampledAt;
+  }
+  if (details.cpuTemperatureSampledAt !== undefined) {
+    compactDetails.cpuTemperatureSampledAt = details.cpuTemperatureSampledAt;
+  }
+  if (details.memory) {
+    const memory: Record<string, unknown> = {};
+    assignDefined(memory, "usedBytes", details.memory.usedBytes);
+    assignDefined(memory, "availableBytes", details.memory.availableBytes);
+    assignDefined(memory, "cachedBytes", details.memory.cachedBytes);
+    assignDefined(memory, "committedBytes", details.memory.committedBytes);
+    assignDefined(memory, "commitLimitBytes", details.memory.commitLimitBytes);
+    if (Object.keys(memory).length > 0) compactDetails.memory = memory;
+  }
+  if (details.system) {
+    const system: Record<string, unknown> = {};
+    assignDefined(system, "processCount", details.system.processCount);
+    assignDefined(system, "threadCount", details.system.threadCount);
+    assignDefined(system, "handleCount", details.system.handleCount);
+    if (Object.keys(system).length > 0) compactDetails.system = system;
+  }
+  if (details.storagePools?.length) {
+    compactDetails.storagePools = details.storagePools.map((pool) => {
+      const compactPool: Record<string, unknown> = { id: pool.id, name: pool.name };
+      assignDefined(compactPool, "kind", pool.kind);
+      assignDefined(compactPool, "node", pool.node);
+      assignDefined(compactPool, "mountPoint", pool.mountPoint);
+      assignDefined(compactPool, "active", pool.active);
+      assignDefined(compactPool, "shared", pool.shared);
+      assignDefined(compactPool, "totalBytes", pool.totalBytes);
+      assignDefined(compactPool, "usedBytes", pool.usedBytes);
+      assignDefined(compactPool, "availableBytes", pool.availableBytes);
+      return compactPool;
+    });
+  }
+  if (details.temperatureSensors?.length) {
+    compactDetails.temperatureSensors = details.temperatureSensors.map((sensor) => {
+      const compactSensor: Record<string, unknown> = {
+        id: sensor.id,
+        rawName: sensor.rawName,
+        source: sensor.source,
+        backend: sensor.backend,
+        hardware: sensor.hardware,
+        role: sensor.role,
+        confidence: sensor.confidence,
+        status: sensor.status
+      };
+      assignDefined(compactSensor, "displayName", sensor.displayName);
+      assignDefined(compactSensor, "currentC", sensor.currentC);
+      assignDefined(compactSensor, "highC", sensor.highC);
+      assignDefined(compactSensor, "criticalC", sensor.criticalC);
+      assignDefined(compactSensor, "emergencyC", sensor.emergencyC);
+      assignDefined(compactSensor, "observedAt", sensor.observedAt);
+      return compactSensor;
+    });
+  }
+
+  const rawAggregated = details.aggregatedInstances;
+  const cpus = (rawAggregated?.cpus ?? point.cpus ?? []).map(compactCpuInstance);
+  const networks = (rawAggregated?.networks ?? point.networks ?? []).map(compactNetworkInstance);
+  const fans = (rawAggregated?.fans ?? point.fans ?? []).map(compactFanInstance);
+  if (cpus.length || networks.length || fans.length) {
+    compactDetails.aggregatedInstances = { cpus, networks, fans };
+  }
+
+  return {
+    disks,
+    gpus,
+    recordedDetails: Object.keys(compactDetails).length > 0 ? compactDetails : null
+  };
 }
 
 /** DATETIME literal in UTC, independent of the MySQL session time zone. */
@@ -81,6 +364,7 @@ export function formatRecordedAt(timestamp: number): string {
 }
 
 export function historyRowValues(deviceId: string, point: TimeSeriesRecord): unknown[] {
+  const compacted = compactHistoryPoint(point);
   return [
     deviceId,
     formatRecordedAt(point.timestamp),
@@ -102,9 +386,9 @@ export function historyRowValues(deviceId: string, point: TimeSeriesRecord): unk
     point.networkTxBytesPerSec,
     point.trafficRxBytes,
     point.trafficTxBytes,
-    JSON.stringify(point.disks ?? []),
-    JSON.stringify(point.gpus ?? []),
-    JSON.stringify(point.recordedDetails ?? null),
+    JSON.stringify(compacted.disks),
+    JSON.stringify(compacted.gpus),
+    JSON.stringify(compacted.recordedDetails),
     point.sampleCount ?? 1
   ];
 }
@@ -116,12 +400,16 @@ export interface HistoryIndexDefinition {
 
 export const HISTORY_INDEXES: Record<"device_minute_metrics" | "device_hourly_metrics", HistoryIndexDefinition[]> = {
   device_minute_metrics: [
-    { name: "idx_device_minute_recorded_at", definition: "(device_id, recorded_at)" },
     { name: "idx_minute_recorded_at", definition: "(recorded_at)" }
   ],
   device_hourly_metrics: [
-    { name: "idx_device_recorded_at", definition: "(device_id, recorded_at)" },
     { name: "idx_hourly_recorded_at", definition: "(recorded_at)" },
     { name: "idx_hourly_traffic_cover", definition: "(device_id, recorded_at, traffic_rx_bytes, traffic_tx_bytes)" }
   ]
+};
+
+/** Redundant indexes already covered by UNIQUE KEY (device_id, recorded_at). */
+export const LEGACY_DUPLICATE_HISTORY_INDEXES: Record<"device_minute_metrics" | "device_hourly_metrics", readonly string[]> = {
+  device_minute_metrics: ["idx_device_minute_recorded_at"],
+  device_hourly_metrics: ["idx_device_recorded_at"]
 };

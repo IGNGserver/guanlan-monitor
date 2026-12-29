@@ -116,7 +116,11 @@ if (env.MYSQL_URL) {
     app.log.error({ err }, "MySQL pool error");
   });
   const history = new MysqlHistoryRepository(pool, {
-    queryTimeoutMs: env.MYSQL_QUERY_TIMEOUT_MS
+    queryTimeoutMs: env.MYSQL_QUERY_TIMEOUT_MS,
+    pruneEnabled: env.DSC_HISTORY_PRUNE_ENABLED,
+    minuteRetentionDays: env.DSC_MINUTE_RETENTION_DAYS,
+    hourlyRetentionDays: env.DSC_HOURLY_RETENTION_DAYS,
+    minutePartitioningEnabled: env.DSC_MINUTE_PARTITIONING_ENABLED
   });
   const devicesRepo = new MysqlDeviceRepository(pool, {
     listCacheTtlMs: env.DSC_DEVICE_CACHE_TTL_MS
@@ -164,7 +168,11 @@ if (env.MYSQL_URL) {
     cache: { l1: env.DSC_HISTORY_CACHE_TTL_MS > 0, l2: Boolean(sharedCache) }
   }, env.REDIS_URL ? "using redis + mysql repositories" : "using local realtime + mysql history repositories");
 } else {
-  const localHistory = new LocalHistoryRepository(store);
+  const localHistory = new LocalHistoryRepository(store, {
+    pruneEnabled: env.DSC_HISTORY_PRUNE_ENABLED,
+    minuteRetentionDays: env.DSC_MINUTE_RETENTION_DAYS,
+    hourlyRetentionDays: env.DSC_HOURLY_RETENTION_DAYS
+  });
   repositories = {
     realtime,
     history: localHistory,
@@ -318,16 +326,28 @@ const offlineTimer = setInterval(() => {
 }, 5_000);
 
 const aggregateFlushTimer = setInterval(() => {
-  void metricsService.flushAggregates().catch((error) => {
-    app.log.error({ error }, "periodic aggregate flush failed");
+  void metricsService.flushAggregates({ includeHourly: false }).catch((error) => {
+    app.log.error({ error }, "periodic minute aggregate flush failed");
   });
 }, 60_000);
+
+const hourlyFlushTimer = setInterval(() => {
+  void metricsService.flushAggregates({ includeHourly: true }).catch((error) => {
+    app.log.error({ error }, "periodic hourly aggregate flush failed");
+  });
+}, env.DSC_HOURLY_FLUSH_INTERVAL_MS);
 
 const runRetentionCleanup = nonOverlappingTask(async () => {
   const cleanup = repositories.history.runRetentionCleanup;
   if (!cleanup) return;
   await cleanup.call(repositories.history);
 });
+const initialRetentionTimer = setTimeout(() => {
+  void runRetentionCleanup().catch((error) => {
+    app.log.error({ error }, "initial history retention cleanup failed");
+  });
+}, 120_000);
+initialRetentionTimer.unref();
 const retentionTimer = setInterval(() => {
   void runRetentionCleanup().catch((error) => {
     app.log.error({ error }, "history retention cleanup failed");
@@ -341,6 +361,8 @@ const shutdown = async (signal: string) => {
   app.log.info({ signal }, "server shutdown requested");
   clearInterval(offlineTimer);
   clearInterval(aggregateFlushTimer);
+  clearInterval(hourlyFlushTimer);
+  clearTimeout(initialRetentionTimer);
   clearInterval(retentionTimer);
   liveRegistry.close();
   io?.disconnectSockets(true);

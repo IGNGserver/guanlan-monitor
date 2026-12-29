@@ -56,9 +56,9 @@ export class CachedHistoryRepository implements HistoryRepository {
     this.cache.clear();
   }
 
-  async runRetentionCleanup() {
+  async runRetentionCleanup(batchSize?: number, now?: Date) {
     if (!this.inner.runRetentionCleanup) return;
-    await this.inner.runRetentionCleanup.call(this.inner);
+    await this.inner.runRetentionCleanup.call(this.inner, batchSize, now);
     this.cache.clear();
   }
 

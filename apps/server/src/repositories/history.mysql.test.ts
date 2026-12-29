@@ -97,7 +97,7 @@ test("real MySQL: overview JSON-path projection equals legacy five curves for ol
       if (i === 3) instances = [{}];
       if (i === 4) instances = [{ usedBytes: 7 }, { usedBytes: 11 }];
       if (i === 7) {
-        details.memory.usedBytes = 0;
+        details.memory!.usedBytes = 0;
         details.metricQuality = { cpuUsage: { state: "direct" }, memoryUsage: { state: "derived" }, diskUsage: { state: "direct" }, networkRxRate: { state: "direct" }, networkTxRate: { state: "direct" } };
         instances = [{ usedBytes: 0 }];
       }
