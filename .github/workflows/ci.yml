@@ -478,7 +478,7 @@ jobs:
           mkdir -p "$playwright_dir"
           npm init -y --prefix "$playwright_dir" >/dev/null
           npm install --prefix "$playwright_dir" --no-save playwright@1.55.0 >/dev/null
-          "$playwright_dir/node_modules/.bin/playwright" install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium webkit
+          "$playwright_dir/node_modules/.bin/playwright" install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium webkit
 
       - name: Test atomic Workbox versions and private-request isolation
         shell: bash
@@ -589,7 +589,7 @@ jobs:
           mkdir -p "$playwright_dir"
           npm init -y --prefix "$playwright_dir" >/dev/null
           npm install --prefix "$playwright_dir" --no-save playwright@1.55.0 >/dev/null
-          "$playwright_dir/node_modules/.bin/playwright" install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium
+          "$playwright_dir/node_modules/.bin/playwright" install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium
 
       - name: Run Electron shared workspace visual smoke test
         shell: bash

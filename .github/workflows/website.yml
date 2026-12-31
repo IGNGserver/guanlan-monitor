@@ -68,7 +68,7 @@ jobs:
 
       - name: Install Chromium
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-        run: pnpm exec playwright install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium
+        run: pnpm exec playwright install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium
 
       - name: End-to-end tests
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
