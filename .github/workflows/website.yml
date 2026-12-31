@@ -39,6 +39,7 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
+          dest: ${{ runner.temp }}/setup-pnpm
           package_json_file: website/package.json
           run_install: false
 
