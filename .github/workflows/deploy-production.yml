@@ -166,15 +166,11 @@ jobs:
   deploy:
     name: Deploy fixed version
     needs: stage-images
-    runs-on: [self-hosted, linux, x64, nas]
+    # Stage 4 will migrate LAN deploy/inspect jobs to pve1-linux.
+    runs-on: ubuntu-latest
     timeout-minutes: 360
     environment: production
     env:
-      # The NAS runner uses its local Clash proxy for GitHub API and artifact traffic.
-      HTTP_PROXY: http://127.0.0.1:7890
-      HTTPS_PROXY: http://127.0.0.1:7890
-      ALL_PROXY: http://127.0.0.1:7890
-      NO_PROXY: 127.0.0.1,localhost,::1,${{ vars.DSC_HUB_IP }}
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
@@ -205,7 +201,7 @@ jobs:
           case "$DEPLOY_PATH" in
             */../*|*/./*|*/..|*/.) echo "Production deploy path must not contain dot segments." >&2; exit 1 ;;
           esac
-          curl --proxy "$HTTPS_PROXY" --connect-timeout 10 --max-time 30 \
+          curl --connect-timeout 10 --max-time 30 \
             --fail --silent --show-error "${GITHUB_API_URL:-https://api.github.com}/rate_limit" \
             -o "$RUNNER_TEMP/production-proxy-probe.json"
           test -s "$RUNNER_TEMP/production-proxy-probe.json"
@@ -244,7 +240,7 @@ jobs:
           api_url="${GITHUB_API_URL:-https://api.github.com}"
           artifact_name="dsc-production-images-${REQUESTED_VERSION}"
           mkdir -p "$bundle_dir" "$download_dir"
-          curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+          curl --fail --silent --show-error \
             --connect-timeout 30 --max-time 120 \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
@@ -260,7 +256,7 @@ jobs:
           download_complete=0
           for attempt in $(seq 1 12); do
             rm -f "$headers_file"
-            if ! curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+            if ! curl --fail --silent --show-error \
               --connect-timeout 30 --max-time 120 \
               -D "$headers_file" -o /dev/null \
               -H "Authorization: Bearer $GH_TOKEN" \
@@ -276,7 +272,7 @@ jobs:
               sleep 10
               continue
             fi
-            if curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+            if curl --fail --silent --show-error \
               --connect-timeout 30 --max-time 1800 \
               --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 1800 \
               --continue-at - "$location" -o "$archive_zip"; then
@@ -337,7 +333,7 @@ jobs:
             local ref="$2"
             local destination_name="${3:-${path##*/}}"
             local destination="$definition_dir/$destination_name"
-            curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+            curl --fail --silent --show-error \
               --connect-timeout 30 --max-time 120 \
               --retry 3 --retry-all-errors --retry-delay 3 --retry-max-time 60 \
               -H "Authorization: Bearer $GH_TOKEN" \

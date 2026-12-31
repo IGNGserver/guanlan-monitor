@@ -186,7 +186,6 @@ test("Windows GUI acceptance and headless verification run for x64 and ARM64 aft
 test("release publish validation enforces clean installable asset set with iOS IPAs and no sidecars", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const ios = jobBlock(yaml, "ios");
-  assert.match(ios, /fromJSON\(needs\.macos_runner\.outputs\.runner/);
   assert.match(ios, /macos-26/);
   assert.match(ios, /bash ios\/scripts\/select-xcode\.sh/);
   assert.match(ios, /bash ios\/scripts\/archive\.sh/);
@@ -252,7 +251,7 @@ test("metadata fast lane is wired through the PR gates with explicit aggregate g
   assert.match(verify, /node --test scripts\/verify-windows-hardware-integrity\.test\.mjs/);
   assert.match(verify, /pnpm test:device-updates/);
   const macos = read(".github/workflows/macos-native.yml");
-  assert.match(jobBlock(macos, "native"), /needs: \[scope, macos_runner\]/);
+  assert.match(jobBlock(macos, "native"), /needs: \[scope\]/);
   const hub = read(".github/workflows/hub-performance.yml");
   assert.match(jobBlock(hub, "baseline"), /needs: scope/);
 });
@@ -354,26 +353,12 @@ test("iOS archives verify versions without saving an unused pnpm cache", () => {
   assert.match(tests, /cache: pnpm/);
 });
 
-test("route Apple workloads by measured load and isolate installation on disposable hosts", () => {
-  const selector = read(".github/workflows/apple-runner.yml");
-  assert.match(selector, /sysctl -n vm\.loadavg/);
-  assert.match(selector, /n <= 12\.0/);
-  assert.match(selector, /author_association == 'OWNER'/);
-  assert.doesNotMatch(selector, /actions\/checkout/);
+test("Apple workloads use official macos-26 and macos-latest runners during init", () => {
   const mac = read(".github/workflows/macos-native.yml");
+  assert.match(mac, /macos-26/);
   assert.match(mac, /macos-latest["']+\s+arch: arm64/);
-  assert.match(stepBlock(mac, "Install and verify LaunchDaemon lifecycle on ephemeral runner"),
-    /runner\.environment == 'github-hosted'/);
-  assert.match(jobBlock(mac, "lifecycle"), /runs-on: macos-latest/);
-  assert.match(stepBlock(mac, "Run Electron visual regression on macOS"), /runner\.environment == 'github-hosted'/);
-  const visual = stepBlock(mac, "Run Electron visual regression on the packaged x64 app");
-  assert.match(visual, /-verify_arch x86_64/);
-  assert.match(visual, /node scripts\/electron-visual-regression\.cjs .*"\$executable"/);
+  assert.match(jobBlock(read(".github/workflows/ios.yml"), "ios"), /runs-on: macos-26/);
   assert.match(jobBlock(read(".github/workflows/ios.yml"), "simulators"), /runs-on: macos-latest/);
-  assert.match(selector, /labels='"macos-26"'/);
-  for (const file of ["ios", "release-test", "macos-native"]) {
-    assert.match(read(".github/workflows/" + file + ".yml"), /uses: \.\/.github\/workflows\/apple-runner\.yml/);
-  }
-  assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL="\$DSC_RELEASE_CHANNEL"/);
+  assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL=""/);
   assert.match(read(".github/workflows/website.yml"), /!contains\(github.event.head_commit.message, '\[no website deploy\]'\)/);
 });

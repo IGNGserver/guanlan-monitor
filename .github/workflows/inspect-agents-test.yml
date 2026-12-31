@@ -15,7 +15,8 @@ permissions:
 jobs:
   inspect:
     name: Inspect legacy service layout
-    runs-on: [self-hosted, Linux, X64, nas]
+    # Stage 4 will migrate LAN deploy/inspect jobs to pve1-linux.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: test
     steps:

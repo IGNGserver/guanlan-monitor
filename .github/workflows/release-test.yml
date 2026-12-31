@@ -789,18 +789,12 @@ jobs:
           path: release/android/guanlan-android-v*.apk
           if-no-files-found: error
 
-  macos_runner:
-    needs: verify
-    permissions:
-      contents: read
-    uses: ./.github/workflows/apple-runner.yml
-
   ios:
     name: iOS 27 SDK and full Widget archive
-    needs: [verify, macos_runner]
+    needs: [verify]
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(needs.macos_runner.outputs.runner || '"macos-26"') }}
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

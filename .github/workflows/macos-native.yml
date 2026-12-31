@@ -5,10 +5,10 @@ permissions:
 
 on:
   pull_request:
-    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', '.github/workflows/apple-runner.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
+    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
   push:
     branches: [main]
-    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', '.github/workflows/apple-runner.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
+    paths: ['agents/**', 'apps/**', 'packages/**', 'scripts/**', 'deploy/**', '.github/workflows/macos-*.yml', 'package.json', 'pnpm-lock.yaml', 'VERSION']
   workflow_dispatch:
 
 concurrency:
@@ -42,14 +42,9 @@ jobs:
           node scripts/verify-version.mjs
           node scripts/check-release-notes-layout.mjs --require-current
 
-  macos_runner:
-    needs: scope
-    if: ${{ needs.scope.outputs.mode == 'full' }}
-    uses: ./.github/workflows/apple-runner.yml
-
   native:
     name: macOS ${{ matrix.arch }} native tests and unsigned package
-    needs: [scope, macos_runner]
+    needs: [scope]
     if: ${{ needs.scope.outputs.mode == 'full' }}
     runs-on: ${{ fromJSON(matrix.runner) }}
     timeout-minutes: 30
@@ -57,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ${{ needs.macos_runner.outputs.runner || '"macos-26"' }}
+          - runner: '"macos-26"'
             arch: x64
             goarch: amd64
           - runner: '"macos-latest"'
@@ -151,56 +146,12 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  lifecycle:
-    name: Verify self-hosted x64 package on disposable macOS
-    needs: [scope, macos_runner, native]
-    if: ${{ needs.scope.outputs.mode == 'full' && contains(needs.macos_runner.outputs.runner, 'self-hosted') }}
-    # Exercise the downloaded x64 package on a disposable Apple Silicon host.
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: macos-x64-UNSIGNED-validation
-          path: ${{ runner.temp }}/package
-      - name: Run Electron visual regression on the packaged x64 app
-        run: |
-          set -euo pipefail
-          archive="$(find "$RUNNER_TEMP/package" -name '*-Portable-*-UNSIGNED.zip' -print -quit)"
-          test -f "$archive"
-          (cd "$RUNNER_TEMP/package" && shasum -a 256 -c "$(basename "$archive").sha256")
-          ditto -x -k "$archive" "$RUNNER_TEMP/desktop"
-          bundle="$(find "$RUNNER_TEMP/desktop" -maxdepth 1 -name '*.app' -type d -print -quit)"
-          name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
-          executable="$bundle/Contents/MacOS/$name"
-          lipo "$executable" -verify_arch x86_64
-          mkdir -p "$RUNNER_TEMP/guanlan-playwright"
-          npm install --prefix "$RUNNER_TEMP/guanlan-playwright" --no-save playwright@1.55.0
-          NODE_PATH="$RUNNER_TEMP/guanlan-playwright/node_modules" node scripts/electron-visual-regression.cjs "$RUNNER_TEMP/visual" "$executable"
-      - name: Preserve x64 visual evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: macos-x64-visual
-          path: ${{ runner.temp }}/visual
-          if-no-files-found: error
-          retention-days: 3
-      - name: Test the x64 LaunchDaemon on an ephemeral host only
-        run: |
-          package=$(find "$RUNNER_TEMP/package" -name '*-UNSIGNED.pkg' -print -quit)
-          bash deploy/verify-macos-package-lifecycle.sh "$package" "$RUNNER_TEMP/lifecycle"
-
   gate:
     name: Verify planned checks
     runs-on: ubuntu-latest
-    needs: [scope, native, macos_runner, lifecycle]
+    needs: [scope, native]
     if: ${{ always() }}
     steps:
-      - name: Require isolated lifecycle verification when routed to self-hosted
-        if: contains(needs.macos_runner.outputs.runner, 'self-hosted')
-        run: test "${{ needs.lifecycle.result }}" = success
       - name: Checkout gate verifier
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 

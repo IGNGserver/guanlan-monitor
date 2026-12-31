@@ -375,18 +375,11 @@ jobs:
 
   deploy:
     name: Deploy fixed test version
-    runs-on: [self-hosted, Linux, X64, nas]
+    # Stage 4 will migrate LAN deploy/inspect jobs to pve1-linux.
+    runs-on: ubuntu-latest
     needs: stage-images
     timeout-minutes: 360
     environment: test
-    env:
-      # The NAS runner shares the host with Clash. Keep GitHub API and artifact
-      # traffic on the runner's loopback proxy; deployment traffic to the local
-      # Hub remains direct through NO_PROXY.
-      HTTP_PROXY: http://127.0.0.1:7890
-      HTTPS_PROXY: http://127.0.0.1:7890
-      ALL_PROXY: http://127.0.0.1:7890
-      NO_PROXY: 127.0.0.1,localhost,::1,${{ vars.DSC_HUB_IP }}
     steps:
       - name: Validate requested version and channel
         shell: bash
@@ -409,7 +402,7 @@ jobs:
         run: |
           set -euo pipefail
           proxy_probe="$RUNNER_TEMP/guanlan-clash-proxy-check.json"
-          curl --proxy "$HTTPS_PROXY" --connect-timeout 10 --max-time 30 \
+          curl --connect-timeout 10 --max-time 30 \
             --fail --silent --show-error https://api.github.com/rate_limit \
             -o "$proxy_probe"
           test -s "$proxy_probe"
@@ -434,7 +427,7 @@ jobs:
             echo "SSH deploy secrets are not used for the local NAS runner deployment."
           fi
 
-      - name: Download pinned deployment definition through NAS proxy
+      - name: Download pinned deployment definition from runner
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -450,7 +443,7 @@ jobs:
             local path="$1"
             local destination="$DEFINITION_DIR/$path"
             mkdir -p "$(dirname "$destination")"
-            curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+            curl --fail --silent --show-error \
               --connect-timeout 30 --max-time 120 \
               --retry 3 --retry-all-errors --retry-delay 3 --retry-max-time 60 \
               -H "Authorization: Bearer $GH_TOKEN" \
@@ -465,9 +458,9 @@ jobs:
           fetch_release_file scripts/prepare-compose-env.sh
           grep -Fq './data:/app/data' "$DEFINITION_DIR/docker-compose.yml"
           bash -n "$DEFINITION_DIR/scripts/prepare-compose-env.sh"
-          echo "Downloaded deployment files pinned to v$DSC_VERSION through the NAS proxy."
+          echo "Downloaded deployment files pinned to v$DSC_VERSION from runner."
 
-      - name: Download staged image parts through NAS proxy
+      - name: Download staged image parts from runner
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -486,7 +479,7 @@ jobs:
           artifacts_json="$download_dir/artifacts.json"
           mkdir -p "$archive_dir" "$download_dir"
 
-          curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+          curl --fail --silent --show-error \
             --connect-timeout 30 --max-time 120 \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
@@ -528,7 +521,7 @@ jobs:
             mkdir -p "$part_tmp"
             for attempt in $(seq 1 12); do
               rm -f "$headers_file"
-              if ! curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+              if ! curl --fail --silent --show-error \
                 --connect-timeout 30 --max-time 120 \
                 -D "$headers_file" -o /dev/null \
                 -H "Authorization: Bearer $GH_TOKEN" \
@@ -544,7 +537,7 @@ jobs:
                 sleep 10
                 continue
               fi
-              if curl --proxy "$HTTPS_PROXY" --fail --silent --show-error \
+              if curl --fail --silent --show-error \
                 --connect-timeout 30 --max-time 1800 \
                 --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 1800 \
                 --continue-at - \

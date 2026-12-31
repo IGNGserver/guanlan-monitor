@@ -4,7 +4,6 @@ on:
     paths:
       - 'ios/**'
       - 'tests/mobile-contracts/**'
-      - '.github/workflows/apple-runner.yml'
       - '.github/workflows/ios.yml'
       - 'apps/server/**'
       - 'apps/web/branding/icon.png'
@@ -26,13 +25,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos_runner:
-    uses: ./.github/workflows/apple-runner.yml
-
   ios:
     name: iOS 27 SDK and full Widget archive
-    needs: macos_runner
-    runs-on: ${{ fromJSON(needs.macos_runner.outputs.runner || '"macos-26"') }}
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
