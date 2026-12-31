@@ -359,6 +359,6 @@ test("Apple workloads use official macos-26 and macos-latest runners during init
   assert.match(mac, /macos-latest["']+\s+arch: arm64/);
   assert.match(jobBlock(read(".github/workflows/ios.yml"), "ios"), /runs-on: macos-26/);
   assert.match(jobBlock(read(".github/workflows/ios.yml"), "simulators"), /runs-on: macos-latest/);
-  assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL=""/);
+  assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL="\$DSC_RELEASE_CHANNEL"/);
   assert.match(read(".github/workflows/website.yml"), /!contains\(github.event.head_commit.message, '\[no website deploy\]'\)/);
 });
