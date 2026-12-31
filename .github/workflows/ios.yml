@@ -27,12 +27,22 @@ concurrency:
 jobs:
   ios:
     name: iOS 27 SDK and full Widget archive
-    runs-on: macos-26
+    runs-on: ${{ fromJSON((vars.FORCE_OFFICIAL_MACOS == 'true' || vars.PVE1_MACOS_OFFLINE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && '"macos-26"' || '["self-hosted","macOS","X64","pve1-macos26","ios27-sdk"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Configure self-hosted Xcode 26.6 + iOS 27.0 SDK
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /usr/local/etc/xcode-ios27-env.sh
+          printf 'DEVELOPER_DIR=%s\nTOOLCHAINS=%s\n' "$DEVELOPER_DIR" "$TOOLCHAINS" >> "$GITHUB_ENV"
+          printf '%s\n/usr/local/opt/node@24/bin\n/usr/local/bin\n' "$DEVELOPER_DIR/usr/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
       - name: Validate SDK and toolchain
         run: bash ios/scripts/select-xcode.sh
       # verify-version uses Node built-ins. An archive never creates a pnpm store.

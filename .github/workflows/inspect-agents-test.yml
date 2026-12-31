@@ -16,7 +16,7 @@ jobs:
   inspect:
     name: Inspect legacy service layout
     # Stage 4 will migrate LAN deploy/inspect jobs to pve1-linux.
-    runs-on: ubuntu-latest
+    runs-on: ["self-hosted","Linux","X64","pve1-linux"]
     timeout-minutes: 10
     environment: test
     steps:
@@ -117,15 +117,7 @@ jobs:
               *) echo "Unsupported diagnostic target: $target" >&2; exit 1 ;;
             esac
             printf 'target=%s\n' "$target"
-            if [[ "$target" == nas ]]; then
-              if [[ -n "$DEPLOY_PASSWORD" ]]; then
-                { printf '%s\n' "$DEPLOY_PASSWORD"; cat "$inspect_script"; } | sudo -S -p '' bash -s
-              else
-                sudo -n bash -s < "$inspect_script"
-              fi
-            else
-              ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
-                -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/id_ed25519" \
-                "${DEPLOY_USER:-root}@$target" bash -s < "$inspect_script"
-            fi
+            ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/id_ed25519" \
+              "${DEPLOY_USER:-root}@$target" bash -s < "$inspect_script"
           done

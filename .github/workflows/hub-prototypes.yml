@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   independent-research:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON((vars.FORCE_SELF_HOSTED_LINUX == 'true' && vars.PVE1_LINUX_OFFLINE != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && '["self-hosted","Linux","X64","pve1-linux"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 15
     env:
       PYTHONDONTWRITEBYTECODE: '1'

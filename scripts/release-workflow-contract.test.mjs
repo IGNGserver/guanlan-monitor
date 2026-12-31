@@ -186,7 +186,7 @@ test("Windows GUI acceptance and headless verification run for x64 and ARM64 aft
 test("release publish validation enforces clean installable asset set with iOS IPAs and no sidecars", () => {
   const yaml = read(".github/workflows/release-test.yml");
   const ios = jobBlock(yaml, "ios");
-  assert.match(ios, /macos-26/);
+  assert.match(ios, /pve1-macos26/);
   assert.match(ios, /bash ios\/scripts\/select-xcode\.sh/);
   assert.match(ios, /bash ios\/scripts\/archive\.sh/);
   assert.match(ios, /name: ios-release-assets/);
@@ -245,7 +245,7 @@ test("metadata fast lane is wired through the PR gates with explicit aggregate g
   }
   const ci = read(".github/workflows/ci.yml");
   const verify = jobBlock(ci, "verify");
-  assert.match(verify, /needs: scope/);
+  assert.match(verify, /needs: \[linux-route, scope\]/);
   assert.match(verify, /needs\.scope\.outputs\.mode == 'full'/);
   assert.match(ci, /pnpm test:release-scope/);
   assert.match(verify, /node --test scripts\/verify-windows-hardware-integrity\.test\.mjs/);
@@ -353,11 +353,11 @@ test("iOS archives verify versions without saving an unused pnpm cache", () => {
   assert.match(tests, /cache: pnpm/);
 });
 
-test("Apple workloads use official macos-26 and macos-latest runners during init", () => {
+test("Apple x64 workloads prefer pve1-macos26 with macos-26 fallback and keep arm64 on macos-latest", () => {
   const mac = read(".github/workflows/macos-native.yml");
-  assert.match(mac, /macos-26/);
+  assert.match(mac, /pve1-macos26/);
   assert.match(mac, /macos-latest["']+\s+arch: arm64/);
-  assert.match(jobBlock(read(".github/workflows/ios.yml"), "ios"), /runs-on: macos-26/);
+  assert.match(jobBlock(read(".github/workflows/ios.yml"), "ios"), /pve1-macos26/);
   assert.match(jobBlock(read(".github/workflows/ios.yml"), "simulators"), /runs-on: macos-latest/);
   assert.match(read("ios/scripts/archive.sh"), /DSC_RELEASE_CHANNEL="\$DSC_RELEASE_CHANNEL"/);
   assert.match(read(".github/workflows/website.yml"), /!contains\(github.event.head_commit.message, '\[no website deploy\]'\)/);

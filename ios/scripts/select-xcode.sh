@@ -14,7 +14,7 @@ else
   done
 fi
 xcodebuild -version
-sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then sdk=$(xcrun --sdk iphoneos27.0 --show-sdk-version); else sdk=$(xcrun --sdk iphoneos --show-sdk-version); fi
 echo "iPhoneOS SDK $sdk"
 [[ "$sdk" == 27.* ]] || { echo "An iOS 27 device SDK is required"; exit 1; }
 echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   scope:
     name: Classify change scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((vars.FORCE_SELF_HOSTED_LINUX == 'true' && vars.PVE1_LINUX_OFFLINE != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && '["self-hosted","Linux","X64","pve1-linux"]' || '"ubuntu-latest"') }}
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
     steps:
@@ -46,13 +46,13 @@ jobs:
     name: macOS ${{ matrix.arch }} native tests and unsigned package
     needs: [scope]
     if: ${{ needs.scope.outputs.mode == 'full' }}
-    runs-on: ${{ fromJSON(matrix.runner) }}
+    runs-on: ${{ (contains(matrix.runner, 'pve1-macos26') && (vars.FORCE_OFFICIAL_MACOS == 'true' || vars.PVE1_MACOS_OFFLINE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork))) && 'macos-26' || fromJSON(matrix.runner) }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: '"macos-26"'
+          - runner: '["self-hosted","macOS","X64","pve1-macos26","ios27-sdk"]'
             arch: x64
             goarch: amd64
           - runner: '"macos-latest"'
@@ -148,7 +148,7 @@ jobs:
 
   gate:
     name: Verify planned checks
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((vars.FORCE_SELF_HOSTED_LINUX == 'true' && vars.PVE1_LINUX_OFFLINE != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && '["self-hosted","Linux","X64","pve1-linux"]' || '"ubuntu-latest"') }}
     needs: [scope, native]
     if: ${{ always() }}
     steps:

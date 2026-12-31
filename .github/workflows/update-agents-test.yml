@@ -34,7 +34,7 @@ concurrency:
 jobs:
   stage:
     name: Stage Linux Agent package
-    runs-on: ubuntu-latest
+    runs-on: ["self-hosted","Linux","X64","pve1-linux"]
     timeout-minutes: 10
     steps:
       - name: Check out the pinned update script
@@ -182,7 +182,7 @@ jobs:
     name: Update Linux Agents
     needs: stage
     # Stage 4 will migrate LAN deploy/inspect jobs to pve1-linux.
-    runs-on: ubuntu-latest
+    runs-on: ["self-hosted","Linux","X64","pve1-linux"]
     timeout-minutes: 60
     environment: test
     steps:
