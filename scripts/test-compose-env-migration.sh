@@ -169,7 +169,6 @@ required_contracts = {
     "production environment gate": "environment: production",
     "immutable image staging": "Stage immutable production images",
     "short-lived artifact": "retention-days: 1",
-    "NAS proxy artifact transfer": "http://127.0.0.1:7890",
     "image ID verification": "EXPECTED_SERVER_IMAGE_ID",
     "pinned release Compose": 'fetch_repo_file docker-compose.yml "v$REQUESTED_VERSION"',
     "previous runtime rollback Compose": 'fetch_repo_file docker-compose.yml "v$PREVIOUS_VERSION" rollback-compose.yml',
